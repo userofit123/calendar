@@ -1,0 +1,121 @@
+* { box-sizing: border-box; }
+html { color: var(--tx); font-family: var(--font); font-size: var(--fs-body); line-height: 1.4; -webkit-font-smoothing: antialiased; }
+body { margin: 0; min-height: 100dvh; }
+/* The browser's own parts (scroll bars, the text cursor) follow the light or dark mode. */
+html { color-scheme: light; }
+html[data-mode="dark"] { color-scheme: dark; }
+html.dragging, html.dragging * { user-select: none; cursor: grabbing !important; }
+html.dragging iframe { pointer-events: none; }
+button, input, select, textarea { font: inherit; color: inherit; }
+/* what's typed in a field is body text wherever the field sits */
+input, select, textarea { font-size: var(--fs-body); }
+h1, h2, h3, p { margin: 0; }
+.grow { flex: 1; }
+.muted { color: var(--tx2); } /* quiet ink only: it keeps the size of the text around it */
+/* text selection and the caret in the colour set, not the browser's blue */
+::selection { background: color-mix(in srgb, var(--acc) 30%, transparent); color: inherit; }
+input, textarea { caret-color: var(--acc); }
+
+/* keyboard focus: one ring for everything you can reach with Tab, and only once Tab has been pressed (<html> has "kbd"
+   from a Tab until the next tap or click, main.js). Never after a tap or a click, nor when a dialog or menu closes and
+   gives focus back to what opened it: the browser would show its ring then if the dialog was answered with Enter.
+   Fields keep their own ring (below). */
+:where(html.kbd) :where(button, a, [role=menuitem], [role=button], [role=tab], [tabindex], summary, label.btn):focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
+html:not(.kbd) :focus-visible { outline: none !important; }
+:where(input, select, textarea):focus-visible { outline: none; }
+/* checkboxes, radios and sliders have no field ring of their own: they take the Tab ring */
+:where(html.kbd) :where(input[type=checkbox], input[type=radio], input[type=range]):focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
+/* on glass, a soft halo under the ring so it reads on any wallpaper */
+:where(html.kbd) :where(.btn, .ib):focus-visible { box-shadow: var(--focus-halo); }
+.icon { flex: none; }
+
+/* buttons */
+.btn { display: inline-flex; align-items: center; gap: 6px; height: 38px; padding: 0 16px; border-radius: 999px; border: 0;
+  background: var(--fill); cursor: pointer; font-weight: var(--fw-medium);
+  transition: background-color var(--d-hover) ease, color var(--d-hover) ease, transform var(--d-press) var(--ease-out); }
+/* press: a small give under the finger or the mouse, the same everywhere */
+.btn:active:not(:disabled), .ib:active:not(:disabled) { transform: scale(.97); }
+:is(.btn, .ib):disabled { cursor: default; opacity: .5; }
+/* a link made to look like a button: its colour, not the browser's link blue and underline */
+a.btn { color: var(--tx); text-decoration: none; }
+.btn.filled { background: var(--acc); color: var(--on); }
+.btn.tonal { background: var(--accc); color: var(--onc); }
+.btn.ghost { background: transparent; }
+/* small buttons still make a comfortable target for a mouse (34px) */
+.btn.sm { height: 36px; padding: 0 14px; font-size: var(--fs-small); }
+.ib { display: inline-grid; place-items: center; width: 40px; height: 40px; border-radius: 999px; border: 0; background: transparent;
+  cursor: pointer; color: inherit; transition: background-color var(--d-hover) ease, color var(--d-hover) ease, transform var(--d-press) var(--ease-out); }
+.ib.sm { width: 36px; height: 36px; }
+.ib.tonal { background: var(--accc); color: var(--onc); }
+input:not([type=range]) { width: 100%; height: 42px; padding: 0 14px; border-radius: var(--r-sm); border: 1px solid var(--ol);
+  background: var(--s1); outline: none; transition: border-color var(--d-hover) ease, box-shadow var(--d-hover) ease; }
+input:not([type=range], [type=checkbox], [type=radio]):focus { border-color: var(--acc); box-shadow: 0 0 0 3px color-mix(in srgb, var(--acc) 22%, transparent); }
+input[type=range] { accent-color: var(--acc); flex: 1; }
+
+
+body { overflow: hidden; height: 100dvh; }
+.btn.danger { color: var(--down-fg); }
+
+/* hover backgrounds only where there is a real pointer: on touch a tap would leave them stuck on */
+@media (hover: hover) and (pointer: fine) {
+  /* filled, tonal and plain buttons: their own colour, with a wash of their text colour over it */
+  .btn:not(.ghost):not(.danger):not(:disabled):hover, .btn.filled.danger:not(:disabled):hover { background-image: linear-gradient(color-mix(in srgb, currentColor 9%, transparent), color-mix(in srgb, currentColor 9%, transparent)); }
+  .btn.ghost:not(:disabled):hover { background-color: var(--fill); }
+  .ib:hover:not(:disabled) { background-color: var(--hover); }
+  .btn.danger:not(.filled):not(:disabled):hover { background-color: color-mix(in srgb, var(--down) 12%, transparent); }
+}
+
+/* tooltips (core/tip.js): a small frosted label over the control. The first waits half a second and rises
+   2px toward its control; while you move along a row they switch at once, without a fade. */
+.tip { position: fixed; left: 0; top: 0; z-index: calc(var(--z-ask) + 1); max-width: 260px; padding: 6px 10px; border-radius: var(--r-sm);
+  font: var(--fw-medium) var(--fs-label)/1.25 var(--font); color: var(--tx); pointer-events: none; text-wrap: balance;
+  opacity: 0; transform: translateY(var(--tip-from, 0)); transition: opacity 80ms ease; }
+.tip[hidden] { display: none; }
+.tip[data-side="top"] { --tip-from: 2px; } .tip[data-side="bottom"] { --tip-from: -2px; }
+.tip[data-side="right"] { --tip-from: 0; } .tip[data-side="left"] { --tip-from: 0; }
+.tip.in { opacity: 1; transform: none; transition: opacity var(--d-press) var(--ease-out), transform var(--d-press) var(--ease-out); }
+.tip.instant { transition: none; }
+
+/* the frosted material of everything that floats: menus, dialogs, popups. One edge all round, the border:
+   the light inner line it had along the top (--pop-hl, tokens.css) read as a second border there. */
+.glass-pop { background: var(--pop); -webkit-backdrop-filter: var(--pop-fx); backdrop-filter: var(--pop-fx);
+  border: 1px solid var(--pop-bd);
+  box-shadow: var(--pop-hl), 0 24px 60px -18px #0008, 0 2px 8px -2px #0003; }
+
+
+/* Sliding highlight under the chosen segment or tab (core/segGlide.js: every .seg, and v-seg-glide).
+   The highlight is the row's ::before, behind the buttons (isolation keeps it inside the row). */
+.glide { position: relative; isolation: isolate; }
+.glide::before { content: ""; position: absolute; left: 0; top: 0; z-index: -1; pointer-events: none; /* fixed side: measured offsets */
+  width: var(--glide-w, 0); height: var(--glide-h, 0); translate: var(--glide-x, 0) var(--glide-y, 0); opacity: var(--glide-o, 0);
+  border-radius: var(--glide-r, 999px); background: var(--glide-bg, var(--bg));
+  box-shadow: var(--glide-sh, 0 1px 3px color-mix(in srgb, #000 14%, transparent)); }
+.glide.glide-ready::before { transition: translate var(--dur-2) var(--ease-out), width var(--dur-2) var(--ease-out),
+  height var(--dur-2) var(--ease-out), opacity var(--dur-1) ease; }
+/* the pill is the chosen button's background now */
+.glide:not(.glide-line) > :is(button.on, [aria-selected="true"]) { background: transparent; box-shadow: none; }
+/* line: a 2px accent underline that slides */
+.glide-line::before { top: auto; bottom: 0; height: 2px; translate: var(--glide-x, 0) 0; border-radius: 2px; background: var(--glide-line, var(--acc)); box-shadow: none; }
+.glide-line.glide-ready::before { transition: translate var(--dur-2) var(--ease-out), width var(--dur-2) var(--ease-out), opacity var(--dur-1) ease; }
+/* A row of tabs too long for its room (core/segGlide.js: fitRow): the tabs that aren't open show only their icon, a
+   count as a dot on it; the open one keeps its words. Still too long, it scrolls, faded at the side with more. */
+.seg.seg-icons > button:not(.on, [aria-selected="true"]) { position: relative; gap: 0; padding-inline: 10px; font-size: 0; }
+.seg.seg-icons > button:not(.on, [aria-selected="true"]) .n { position: absolute; top: 5px; inset-inline-end: 5px; min-width: 0; width: 8px; height: 8px; padding: 0; font-size: 0; }
+.fade-l { -webkit-mask-image: linear-gradient(to right, transparent, #000 28px); mask-image: linear-gradient(to right, transparent, #000 28px); } /* fixed side: the side that scrolls on, in screen terms */
+.fade-r { -webkit-mask-image: linear-gradient(to left, transparent, #000 28px); mask-image: linear-gradient(to left, transparent, #000 28px); } /* fixed side: as above */
+.fade-l.fade-r { -webkit-mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent);
+  mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent); }
+.fade-t { -webkit-mask-image: linear-gradient(to bottom, transparent, #000 28px); mask-image: linear-gradient(to bottom, transparent, #000 28px); } /* a column: more above (phone dock, landscape) */
+.fade-b { -webkit-mask-image: linear-gradient(to top, transparent, #000 28px); mask-image: linear-gradient(to top, transparent, #000 28px); } /* a column: more below */
+.fade-t.fade-b { -webkit-mask-image: linear-gradient(to bottom, transparent, #000 28px, #000 calc(100% - 28px), transparent);
+  mask-image: linear-gradient(to bottom, transparent, #000 28px, #000 calc(100% - 28px), transparent); }
+/* a field inside a search pill: the pill shows the focus, the field itself none (no second outline inside it) */
+:is(.cal-q, .lg-q, .srv-find, .s-search, .lsearch, .keys-find, .n-find, .n-search) input:focus { border-color: transparent; box-shadow: none; outline: none; }
+/* On a phone a field that has the focus shows no ring and no outline, anywhere: the caret and the keyboard say
+   where you type, as in the phone's own apps. A field with an
+   edge of its own darkens that edge a little (in ink, not the accent); a search pill stays as it is; a field marked
+   wrong keeps its red edge. Stronger than every field's own focus rule (hence !important), checkboxes and sliders aside. */
+html.phone :is(input:not([type=range], [type=checkbox], [type=radio]), textarea):is(:focus, :focus-visible),
+html.phone :is(.cal-q, .lg-q, .srv-find, .s-search, .lsearch, .keys-find, .n-find, .n-search, .qw-field, .pw-add):focus-within { outline: none !important; box-shadow: none !important; }
+html.phone :is(input:not([type=range], [type=checkbox], [type=radio]), textarea):focus:not([aria-invalid="true"], :is(.cal-q, .lg-q, .srv-find, .s-search, .lsearch, .keys-find, .n-find, .n-search, .qw-field, .pw-add) *) {
+  border-color: color-mix(in srgb, var(--tx) 28%, transparent) !important; }

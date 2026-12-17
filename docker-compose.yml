@@ -1,0 +1,49 @@
+services:
+  calendar:
+    build: .
+    restart: unless-stopped
+    ports:
+      # Open on your network at http://<server>:8080. Behind a login proxy (AUTH_HEADER below), publish it on this
+      # computer only ("127.0.0.1:8080:8080") so that it can only be reached through the proxy.
+      - "8080:8080"
+    environment:
+      DATA_DIR: /data
+      # The first account needs a one-time setup code; it's printed in the log (docker compose logs calendar).
+      # To choose it yourself instead:
+      # CALENDAR_SETUP_CODE: a-code-only-you-know
+      # Behind a login proxy, take the person's name from its header, but only from the proxy's own address:
+      # AUTH_HEADER: Remote-User
+      # TRUSTED_PROXIES: 172.30.0.10
+      # Or turn sign-in off (only if something else already protects Calendar):
+      # AUTH: "off"
+      # HTTPS (see the README): behind a reverse proxy that does HTTPS, say so:
+      # BEHIND_HTTPS_PROXY: "1"
+      # or serve HTTPS here with your own certificate (mount it under ./certs):
+      # TLS_CERT: /certs/cert.pem
+      # TLS_KEY: /certs/key.pem
+      # Web Push (reminders while the browser is closed) names this address to the push services; any of yours will do:
+      # PUSH_SUBJECT: mailto:you@example.org
+      # Update notices while the repository is private: a read-only GitHub token (see the README).
+      # RELEASE_TOKEN: github_pat_...
+      # Optional: find CalDAV servers running in other containers on this host (see socket-proxy below).
+      # DOCKER_HOST: http://socket-proxy:2375
+    # Lets Calendar reach a CalDAV server running on this host at http://host.docker.internal:<port>
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./data:/data   # accounts and calendar settings
+      # - ./certs:/certs:ro   # with TLS_CERT and TLS_KEY above
+    labels:
+      calendar.hide: "true"
+
+  # Optional, read only: lets Calendar see the container list so it can suggest CalDAV servers running here.
+  # Remove the # in front of these lines and of DOCKER_HOST above to use it.
+  # socket-proxy:
+  #   image: tecnativa/docker-socket-proxy
+  #   restart: unless-stopped
+  #   environment:
+  #     CONTAINERS: 1
+  #   volumes:
+  #     - /var/run/docker.sock:/var/run/docker.sock:ro
+  #   labels:
+  #     calendar.hide: "true"

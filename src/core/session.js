@@ -1,0 +1,90 @@
+import { api, call, token, setToken, session, setServerBase, serverBase, noServer } from "./server.js";
+
+// Signing in and out. A device remembers who used it last: when someone else signs in,
+// the previous person's setup is cleared from this device first.
+const LAST = "calendar:user";
+// Kept on this device per person; cleared when another person signs in, and on sign-out.
+const PERSONAL = ["calendar:theme", "calendar:view", "calendar:cal-side"];
+const WIPE = "calendar:wipe";
+// What one account (core/accounts.js) keeps apart from the others: the personal keys, plus where its server is,
+// this device's key for it, and who used it last.
+export const ACCOUNT_KEYS = [...PERSONAL, "calendar:server", "calendar:token", LAST];
+const wipe = () => PERSONAL.forEach((k) => localStorage.removeItem(k));
+
+// Runs before any store reads this device's copy (this module is imported first): a sign-out or a change
+// of person asked for a clean start, and anything a closing page wrote back afterwards is dropped here.
+if (localStorage.getItem(WIPE)) { wipe(); localStorage.removeItem(WIPE); }
+
+function startOver() {
+  wipe();
+  localStorage.setItem(WIPE, "1");
+  location.reload();
+}
+
+// The desktop app's local account (core/accounts.js) whose key stopped working: the app signs its person in again.
+// (Not imported from accounts.js: that module needs this one loaded first.)
+let healed = false;
+async function healLocal() {
+  const h = window.calendarApp;
+  if (healed || !h?.desktop || !h.local || !h.localSignIn || serverBase() !== h.local.url) return false;
+  healed = true;
+  const fresh = await h.localSignIn().catch(() => null);
+  if (!fresh?.token) return false;
+  setToken(fresh.token);
+  return true;
+}
+
+let retry;
+export async function checkSession() {
+  clearTimeout(retry);
+  if (noServer()) return (session.status = "away");
+  try {
+    const res = await fetch(api("auth/status"), { headers: token() ? { authorization: "Bearer " + token() } : {} });
+    if (!res.ok) throw new Error();
+    const s = await res.json();
+    session.mode = s.mode;
+    session.via = s.via ?? (s.mode === "off" ? "off" : "password");
+    if (s.user) {
+      // Signed in by a login service (or with sign-in off): no sign-in screen ran, so the check for
+      // "someone else used this device" happens here.
+      const last = localStorage.getItem(LAST);
+      if (last && last !== s.user.id) { localStorage.setItem(LAST, s.user.id); return startOver(); }
+      localStorage.setItem(LAST, s.user.id);
+      Object.assign(session, { status: "in", user: s.user });
+    } else if (!s.setup && (await healLocal())) return checkSession();
+    else session.status = s.setup ? "setup" : "out";
+  } catch {
+    // No server answers (offline, or the preview): work with what this device already has,
+    // and keep asking, so everything comes back by itself when the server does.
+    session.status = "away";
+    retry = setTimeout(checkSession, 15_000);
+  }
+  return session.status;
+}
+addEventListener("online", () => { if (session.status === "away") checkSession(); });
+
+// first: making the very first account. Throws with a plain reason.
+export async function signIn(name, password, { first = false, server } = {}) {
+  if (server !== undefined) setServerBase(server);
+  try {
+    const r = await call(first ? "auth/setup" : "auth/login", { method: "POST", body: { name, password } });
+    setToken(r.token);
+    const last = localStorage.getItem(LAST);
+    localStorage.setItem(LAST, r.user.id);
+    if (last && last !== r.user.id) return startOver();
+    Object.assign(session, { status: "in", user: r.user });
+  } catch (e) {
+    throw new Error(e.status === 401 ? "That name and password don't match."
+      : e.status === 429 ? "Too many tries. Wait a minute, then try again."
+      : e.status === 400 ? "Use a name, and a password of at least 8 characters."
+      : e.status === 409 ? "This server already has an account. Sign in instead."
+      : "Couldn't reach the server. Check the address and try again.");
+  }
+}
+
+export async function signOut(everywhere = false) {
+  await call("auth/logout", { method: "POST", body: { everywhere } }).catch(() => {});
+  setToken(null);
+  localStorage.removeItem(LAST);
+  startOver();
+}

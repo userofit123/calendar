@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The app's own page is https://localhost (a secure page, so notifications and the like work).
+     Self-hosted servers are often plain http:// on the home network, so plain http is still allowed, as in a browser;
+     the app warns that such a connection isn't encrypted. https:// checks certificates against the system's trusted
+     ones and any the person added to the phone (a home server's own, like Caddy's local one). -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors><certificates src="system" /><certificates src="user" /></trust-anchors>
+    </base-config>
+</network-security-config>

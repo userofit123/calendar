@@ -1,0 +1,298 @@
+<script setup>
+import { computed, onMounted, reactive, ref, watch } from "vue";
+import { call, api } from "../../core/server.js";
+import Icon from "../Icon.vue";
+import { prioreKeys, forgetPrioreKeys, keyLabel, keyProblem } from "../../lib/prioreKeys.js";
+import ColorPop from "../fields/ColorPop.vue";
+import { PALETTE, PICKS, colorOf, KIND_LABEL as KIND, problemText } from "../../lib/calendar.js";
+import { ask } from "../../core/ask.js";
+
+// Your calendars, and where to add more: a CalDAV calendar server, holidays (switched on and off), any calendar link,
+// Priore's tasks, and other apps that send their events. Each is set up once and is the same on every device.
+const data = ref(null);
+const err = ref("");
+async function load() {
+  try { data.value = await call(`calendar/sources?tz=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone ?? "")}&lang=${encodeURIComponent(navigator.language ?? "")}`); }
+  catch { err.value = "Can't reach the calendar server."; }
+}
+const list = computed(() => data.value?.sources ?? []);
+const others = computed(() => list.value.filter((s) => s.kind !== "holiday"));
+
+async function patch(s, body) {
+  Object.assign(s, body);
+  try { await call(`calendar/sources?id=${encodeURIComponent(s.id)}`, { method: "PATCH", body }); } catch { err.value = "Couldn't save that change."; }
+}
+const sure = ref(null);
+async function remove(s) {
+  if (sure.value !== s.id) { sure.value = s.id; return; }
+  await call(`calendar/sources?id=${encodeURIComponent(s.id)}`, { method: "DELETE" }).catch(() => {});
+  data.value.sources = list.value.filter((x) => x !== s);
+  sure.value = null;
+}
+const swatch = ref(null); // the calendar whose colours are open
+// the calendar whose "any colour" popup is open, its button, and the colour it had: kept on the server once it closes
+const own = ref(null);
+// pressed again while open, the swatch closes it the way a press outside does: the colour chosen is saved
+function openOwn(s, el) { if (own.value?.id === s.id) closeOwn(s, false); else own.value = { id: s.id, el, was: s.color }; }
+function closeOwn(s, refocus) {
+  const { el, was } = own.value;
+  own.value = null;
+  if (s.color !== was) patch(s, { color: s.color });
+  if (refocus) el.focus();
+}
+
+// ---- Holidays: one switch per list ----
+const holidays = computed(() => {
+  const h = data.value?.holidays;
+  if (!h) return [];
+  const short = (n) => n.replace(/^Holidays in /, "");
+  const countries = h.countries.map((c) => ({ ...c, label: short(c.name) })).sort((a, b) => (b.id === h.suggested) - (a.id === h.suggested) || a.label.localeCompare(b.label));
+  const faiths = h.other.map((c) => ({ ...c, label: c.name, faith: true }));
+  const n = countries[0]?.id === h.suggested ? 1 : 0;
+  return [...countries.slice(0, n), ...faiths, ...countries.slice(n)];
+});
+const holidayOn = (id) => list.value.some((s) => s.holiday === id);
+const allCountries = ref(false);
+const holFind = ref("");
+const shownHolidays = computed(() => {
+  const q = holFind.value.trim().toLowerCase();
+  if (allCountries.value && q) return holidays.value.filter((h) => h.label.toLowerCase().includes(q));
+  return holidays.value.filter((h) => allCountries.value || h.faith || h.id === data.value.holidays.suggested || holidayOn(h.id));
+});
+async function toggleHoliday(id) {
+  const ids = list.value.filter((s) => s.holiday).map((s) => s.holiday);
+  const next = ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id];
+  try { data.value.sources = (await call("calendar/holidays", { method: "PUT", body: { ids: next } })).sources; } catch { err.value = "Couldn't save that change."; }
+}
+
+// ---- The calendar server here ----
+const servers = ref(null);
+const browse = reactive({}); // server id → { state, calendars, user, pass }
+async function loadServers() {
+  try { servers.value = (await call("calendar/servers")).servers; } catch { servers.value = []; return; }
+  for (const s of servers.value) if (s.state !== "unreachable") showCalendars(s);
+}
+async function showCalendars(s, signIn = false) {
+  browse[s.id] ??= { state: "wait", calendars: [], user: "", pass: "", why: "" };
+  const b = browse[s.id];
+  b.state = "wait";
+  try {
+    const r = await call("calendar/browse", { method: "POST", body: { ...(s.address ? { address: s.address } : { server: s.id }), trust: b.trust || undefined, ...(signIn ? { user: b.user, pass: b.pass } : {}) } });
+    Object.assign(b, { state: "ok", calendars: r.calendars });
+  } catch (e) {
+    const code = e.data?.error;
+    if (code === "cert") { Object.assign(b, { state: "cert", cert: e.data }); return; }
+    b.state = code === "too-many" ? "slow" : code === "login" ? (signIn ? "bad" : "login") : "unreachable";
+    b.why = { blocked: "That address can't be used.", address: "That isn't a web address.", "not-caldav": "That address doesn't answer like a calendar server. Try the address of Radicale itself, like https://radicale.example/." }[code] ?? "";
+  }
+}
+// ---- A calendar server somewhere else, by its address (Radicale on another machine, Nextcloud, Baïkal) ----
+// The ones already used by a calendar come back here, so more of their calendars can be added.
+const typed = ref([]);
+const addressOf = (v) => { try { const u = new URL(v.trim()); if (!/^https?:$/.test(u.protocol)) return null; u.hash = ""; u.search = ""; return u.href.replace(/\/?$/, "/"); } catch { return null; } };
+const byAddress = (a) => ({ id: `addr:${a}`, address: a, product: "CalDAV server", name: new URL(a).host });
+const remote = computed(() => {
+  const ids = new Set([...typed.value, ...list.value.filter((x) => x.server?.startsWith("addr:")).map((x) => x.server.slice(5))]);
+  return [...ids].map(byAddress);
+});
+const allServers = computed(() => (servers.value ? [...servers.value, ...remote.value] : null));
+const other = reactive({ url: "", err: "" });
+// A server with its own certificate (a home server's): trusted once you've seen its fingerprint; nothing is sent before.
+function trustCert(s) { const b = browse[s.id]; b.trust = b.cert.fingerprint; showCalendars(s); }
+function connect() {
+  const a = addressOf(other.url);
+  other.err = a ? "" : "Type the server's address, starting with https:// or http://.";
+  if (!a) return;
+  if (!typed.value.includes(a)) typed.value = [...typed.value, a];
+  other.url = "";
+  showCalendars(byAddress(a));
+}
+// A server by address already in use is asked for its calendars with the login kept (server side).
+watch(remote, (l) => l.forEach((s) => { if (!browse[s.id]) showCalendars(s); }), { immediate: true });
+const added = (server, x) => list.value.some((s) => s.kind === "dav" && s.server === server && s.name === x.name);
+// Every calendar of that account not added yet, one after another (each is checked by the server as it goes in).
+const notAdded = (s) => (browse[s.id]?.calendars ?? []).filter((x) => !added(s.id, x));
+async function addAll(s) { for (const x of notAdded(s)) if (!(await addDav(s, x))) break; }
+async function addDav(s, x) {
+  if (added(s.id, x)) return true;
+  const b = browse[s.id];
+  return add({ kind: "dav", name: x.name, dav: { ...(s.address ? { address: s.address } : { server: s.id }), trust: b.trust || undefined, url: x.url, ...(b.user ? { user: b.user, pass: b.pass } : {}) } });
+}
+
+// ---- Adding: a link, Priore, a feed ----
+const link = reactive({ name: "", url: "" });
+const feed = reactive({ name: "", key: "", copied: false });
+const busy = ref(false);
+const focus = reactive({ url: "https://app.priore.app", key: "" });
+const ERR = { "bad-key": "Priore said no to that key. Check it, and that it can read.", key: "Paste the API key.", blocked: "That address can't be used.", "home-only": "Only an admin can add an address on the home network.", name: "Give it a name.", exists: "That calendar is already in your list.", "too-many": "You can have up to 30 calendars.", address: "That calendar isn't on this server any more." };
+async function add(body) {
+  busy.value = true; err.value = "";
+  try {
+    const r = await call("calendar/sources", { method: "POST", body });
+    data.value.sources = [...list.value, r.source];
+    return r;
+  } catch (e) { err.value = ERR[e.data?.error] ?? "Couldn't add it. Try again."; return null; }
+  finally { busy.value = false; }
+}
+async function addLink() { if (await add({ kind: "ics", name: link.name, url: link.url.trim() })) Object.assign(link, { name: "", url: "" }); }
+async function addFocus() { if (await add({ kind: "focus", url: focus.url.trim(), key: focus.key.trim() })) { focus.key = ""; loadKeys(); } }
+// Priore keys typed before: one press adds that account's tasks. Several accounts are fine.
+const keys = ref(null);
+async function loadKeys() { forgetPrioreKeys(); try { keys.value = await prioreKeys(true); } catch { keys.value = []; } }
+const inCalendar = (k) => k.used?.some((x) => x.calendar);
+async function addKept(k) { if (await add({ kind: "focus", keyId: k.id })) loadKeys(); }
+async function addFeed() { const r = await add({ kind: "feed", name: feed.name.trim() }); if (r) Object.assign(feed, { name: "", key: r.key, copied: false }); }
+// A new key stops the app's current one, so it asks first.
+async function newKey(s) {
+  if (!(await ask(`New key for ${s.name}?`, "The key the app has now stops working. You'll need to give the app the new one.", "Make new key"))) return;
+  tab.value = "apps";
+  try { Object.assign(feed, { key: (await call(`calendar/sources/key?id=${encodeURIComponent(s.id)}`, { method: "POST" })).key, copied: false }); } catch {} }
+const feedUrl = computed(() => new URL(api("calendar/feed"), location.href).href);
+async function copy(text) { try { await navigator.clipboard.writeText(text); feed.copied = true; } catch {} }
+const tab = ref("server");
+const TABS = [{ id: "server", label: "Calendar server" }, { id: "holidays", label: "Holidays" }, { id: "link", label: "Web link" }, { id: "focus", label: "Priore" }, { id: "apps", label: "Other apps" }];
+const devices = computed(() => (data.value?.devices ?? []).map((d) => ({ ...d, url: `http://${d.host ?? location.hostname}:${d.port}${d.path}` })));
+const sent = (t) => (t ? `last sent ${new Date(t).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}` : "nothing sent yet");
+onMounted(() => { load(); loadServers(); loadKeys(); });
+</script>
+
+<template>
+  <div class="cs-embed">
+    <div class="cs-body">
+      <p v-if="err" class="srv-err" role="alert">{{ err }}</p>
+      <section class="cs-sec" aria-labelledby="cs-yours">
+        <h3 id="cs-yours">Your calendars</h3>
+        <p class="cs-hint">Every calendar here shows on all your devices.</p>
+        <div v-if="!data && !err" class="w-loading"><i class="sk" /><i class="sk" /></div>
+        <p v-else-if="!list.length" class="cs-hint">None yet. Add one below.</p>
+        <div v-for="s in list" :key="s.id" class="cs-row">
+          <button class="cs-color" :style="{ '--c': colorOf(s.color) }" :aria-label="`Colour of ${s.name}`" :aria-expanded="swatch === s.id" @click="swatch = swatch === s.id ? null : s.id"></button>
+          <span class="cs-name">
+            <input :value="s.name" :aria-label="`Name of ${s.name}`" maxlength="60" dir="auto" @change="patch(s, { name: $event.target.value })" />
+            <small>{{ KIND[s.kind] }}<template v-if="s.host"> · {{ s.host }}</template><template v-if="s.kind === 'feed'"> · {{ sent(s.received) }}</template></small>
+          </span>
+          <button v-if="s.kind === 'feed'" class="btn ghost sm" @click="newKey(s)">New key</button>
+          <label class="tog cs-show"><span>Show</span><input type="checkbox" :checked="!s.hidden" @change="patch(s, { hidden: !$event.target.checked })" /></label>
+          <button class="ib sm" :class="{ danger: sure === s.id }" :aria-label="sure === s.id ? `Remove ${s.name} for good` : `Remove ${s.name}`" :data-tip="sure === s.id ? 'Click again to remove' : 'Remove'" @click="remove(s)"><Icon :name="sure === s.id ? 'trash' : 'close'" :size="15" /></button>
+          <!-- under the row, on a line of its own (it spans every column) -->
+          <p v-if="s.problem && !s.hidden" class="cs-problem" role="note"><Icon name="info" :size="15" /><span><b>{{ problemText(s.problem, s).title }}.</b> {{ problemText(s.problem, s).fix }}</span></p>
+          <div v-if="swatch === s.id" class="cs-swatches" role="radiogroup" :aria-label="`Colour of ${s.name}`">
+            <button v-for="(i, n) in PICKS" :key="i" role="radio" :aria-checked="s.color === i" :aria-label="`Colour ${n + 1}`" :class="{ on: s.color === i }" :style="{ '--c': PALETTE[i] }" @click="patch(s, { color: i }); swatch = null"></button>
+            <!-- any colour: the app's colour popup; the calendar shows it as you move, and keeps it when the popup closes -->
+            <button class="cs-own" :class="{ on: typeof s.color === 'string' }" :style="{ '--c': typeof s.color === 'string' ? s.color : null }" data-tip="Any colour"
+              aria-label="Choose any colour" aria-haspopup="dialog" :aria-expanded="own?.id === s.id" @click="openOwn(s, $event.currentTarget)">
+              <Icon v-if="typeof s.color !== 'string'" name="plus" :size="14" />
+            </button>
+            <ColorPop v-if="own?.id === s.id" :anchor="own.el" :model-value="typeof s.color === 'string' ? s.color : null" :label="`Any colour for ${s.name}`" @update:model-value="s.color = $event" @close="closeOwn(s, $event)" />
+          </div>
+        </div>
+      </section>
+
+      <section class="cs-sec" aria-labelledby="cs-add">
+        <h3 id="cs-add">Add a calendar</h3>
+        <nav class="seg wrap" role="tablist" aria-label="From">
+          <button v-for="t in TABS" :key="t.id" role="tab" :class="{ on: tab === t.id }" :aria-selected="tab === t.id" @click="tab = t.id">{{ t.label }}</button>
+        </nav>
+
+        <div v-if="tab === 'server'" class="cs-pane">
+          <div v-if="!servers" class="w-loading"><i class="sk" /><i class="sk" /></div>
+          <p v-else-if="!servers.length" class="cs-hint">No calendar server is running on this server. Radicale, Baïkal, Nextcloud and other CalDAV servers running in Docker show up here by themselves; one somewhere else can be added by its address, below.</p>
+          <div v-for="s in allServers ?? []" :key="s.id" class="cw-src">
+            <h5><Icon name="server" :size="14" />{{ s.product }}<small v-if="s.name !== s.product">{{ s.name }}</small></h5>
+            <div v-if="browse[s.id]?.state === 'unreachable' || (s.state === 'unreachable' && !browse[s.id])" class="cw-retry">
+              <p class="cs-hint">{{ browse[s.id]?.why || `${s.product} isn't answering.` }}</p>
+              <button class="btn ghost sm" @click="showCalendars(s)">Try again</button>
+            </div>
+            <div v-else-if="browse[s.id]?.state === 'cert'" class="cs-cert">
+              <p class="cs-hint"><b>{{ s.name }} uses its own certificate</b><template v-if="browse[s.id].cert.name"> ({{ browse[s.id].cert.name }})</template>, so it can't be checked the usual way. Trust it only if this is the fingerprint your server shows:</p>
+              <code>{{ browse[s.id].cert.fingerprint }}</code>
+              <button class="btn tonal sm" @click="trustCert(s)">Trust this certificate</button>
+            </div>
+            <form v-else-if="['login', 'bad', 'slow'].includes(browse[s.id]?.state)" class="cw-login" @submit.prevent="showCalendars(s, true)">
+              <input v-model="browse[s.id].user" placeholder="User name" aria-label="User name" autocomplete="username" />
+              <input v-model="browse[s.id].pass" type="password" placeholder="Password" aria-label="Password" autocomplete="current-password" />
+              <button class="btn tonal sm" :disabled="!browse[s.id].user">Sign in</button>
+              <p v-if="browse[s.id].state === 'bad'" class="srv-err" role="alert">That name or password isn't right.</p>
+              <p v-else-if="browse[s.id].state === 'slow'" class="srv-err" role="alert">Too many tries. Wait a minute, then sign in again.</p>
+            </form>
+            <div v-else-if="browse[s.id]?.state === 'wait' || !browse[s.id]" class="chips w-loading" aria-label="Loading"><i class="sk" /><i class="sk" /></div>
+            <p v-else-if="!browse[s.id].calendars.length" class="cs-hint">No calendars on {{ s.product }} yet.</p>
+            <div v-else class="chips">
+              <button v-if="notAdded(s).length > 1" class="btn tonal sm cs-all" :disabled="busy" @click="addAll(s)"><Icon name="plus" :size="14" />Add all {{ notAdded(s).length }}</button>
+              <button v-for="x in browse[s.id].calendars" :key="x.url" class="chip" :class="{ on: added(s.id, x) }" :aria-pressed="added(s.id, x)" :disabled="busy" @click="addDav(s, x)">
+                <Icon :name="added(s.id, x) ? 'check' : 'plus'" :size="13" /><span dir="auto">{{ x.name }}</span>
+              </button>
+            </div>
+          </div>
+          <form class="cs-other" @submit.prevent="connect">
+            <h5><Icon name="link" :size="14" />A calendar server by its address</h5>
+            <p class="cs-hint">Radicale, Nextcloud, Baïkal or any CalDAV server, on this network or elsewhere. Its address, then your user name and password for it: every calendar on that account is listed to add.</p>
+            <div class="cs-inline">
+              <label><span class="sr-only">Server address</span><input v-model="other.url" placeholder="https://radicale.example/" inputmode="url" autocomplete="url" /></label>
+              <button class="btn tonal sm" :disabled="!other.url.trim()">Connect</button>
+            </div>
+            <p v-if="other.err" class="srv-err" role="alert">{{ other.err }}</p>
+          </form>
+          <div v-if="devices.length" class="cs-devices">
+            <h5><Icon name="sync" :size="14" />Use on your devices</h5>
+            <p class="cs-hint">Add the same calendars to your phone and computer, so they stay in step with this app:</p>
+            <code v-for="d in devices" :key="d.url">{{ d.url }}</code>
+            <ul class="cs-hint">
+              <li><b>Android:</b> install DAVx⁵, add an account “with URL and user name”, and paste the address above.</li>
+              <li><b>Linux:</b> GNOME Calendar (Online Accounts → Calendar, Contacts and Files), Thunderbird (New calendar → On the network) or Evolution take the same address.</li>
+              <li><b>iPhone and Mac:</b> Settings → Calendar → Accounts → Add CalDAV account.</li>
+            </ul>
+          </div>
+        </div>
+
+        <div v-else-if="tab === 'holidays'" class="cs-pane">
+          <p class="cs-hint">Turn on the holidays you want to see.</p>
+          <input v-if="allCountries" v-model="holFind" class="cs-holfind" type="search" placeholder="Find a country" aria-label="Find a country" />
+          <div class="cs-hol">
+            <label v-for="h in shownHolidays" :key="h.id" class="tog cs-holrow"><span>{{ h.label }}<small v-if="h.id === data?.holidays.suggested">Where you are</small></span><input type="checkbox" :checked="holidayOn(h.id)" @change="toggleHoliday(h.id)" /></label>
+          </div>
+          <p v-if="allCountries && !shownHolidays.length" class="cs-hint">No country by that name.</p>
+          <button v-if="!allCountries" class="btn ghost sm" @click="allCountries = true"><Icon name="plus" :size="14" />Other countries</button>
+        </div>
+
+        <form v-else-if="tab === 'link'" class="cs-pane cs-form" @submit.prevent="addLink">
+          <p class="cs-hint">Paste a link that ends in .ics or starts with webcal://. For Google Calendar: Settings → your calendar → “Secret address in iCal format”. For Outlook: Settings → Calendar → Shared calendars → Publish.</p>
+          <label><span>Name</span><input v-model="link.name" placeholder="Like Work" maxlength="60" /></label>
+          <label><span>Link</span><input v-model="link.url" placeholder="https://… .ics" inputmode="url" required /></label>
+          <button class="btn filled sm" :disabled="busy || !link.url.trim()">Add</button>
+        </form>
+
+        <form v-else-if="tab === 'focus'" class="cs-pane cs-form" @submit.prevent="addFocus">
+          <p class="cs-hint">Show your Priore tasks on the days they are due. Add as many Priore accounts as you like, each with its own key.</p>
+          <div v-if="keys?.length" class="cs-keys">
+            <h5><Icon name="key" :size="14" />Your saved Priore keys</h5>
+            <div class="chips">
+              <button v-for="k in keys" :key="k.id" type="button" class="chip" :class="{ on: inCalendar(k) }" :aria-pressed="inCalendar(k)" :disabled="busy || inCalendar(k)" :data-tip="keyProblem(k) || (inCalendar(k) ? 'Already in your calendars' : 'Add its tasks')" @click="addKept(k)">
+                <Icon :name="inCalendar(k) ? 'check' : 'plus'" :size="13" /><span dir="auto">{{ keyLabel(k) }}</span>
+              </button>
+            </div>
+            <h5>Or a new key</h5>
+          </div>
+          <p class="cs-hint">In Priore, open Settings → API keys and make a key that can read. It is kept on the calendar server, to pick again for other calendars.</p>
+          <label><span>Priore address</span><input v-model="focus.url" inputmode="url" required /></label>
+          <label><span>API key</span><input v-model="focus.key" placeholder="fcs_…" autocomplete="off" required /></label>
+          <button class="btn filled sm" :disabled="busy || !focus.key.trim()">Add</button>
+        </form>
+
+        <div v-else class="cs-pane">
+          <p class="cs-hint">Other apps and scripts can send their own events here (bills, workouts, reminders). Add a calendar for the app, then give the app its address and key.</p>
+          <form class="cs-form cs-inline" @submit.prevent="addFeed">
+            <label><span>Name</span><input v-model="feed.name" placeholder="Like Bills" maxlength="60" required /></label>
+            <button class="btn filled sm" :disabled="busy || !feed.name.trim()">Add calendar</button>
+          </form>
+          <div v-if="feed.key" class="cs-key" role="status">
+            <p><b>Give these to the app.</b> The key is shown only now.</p>
+            <code>POST {{ feedUrl }}</code>
+            <code>Authorization: Bearer {{ feed.key }}</code>
+            <button class="btn tonal sm" @click="copy(feed.key)"><Icon :name="feed.copied ? 'check' : 'stack'" :size="14" />{{ feed.copied ? "Copied" : "Copy key" }}</button>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+</template>

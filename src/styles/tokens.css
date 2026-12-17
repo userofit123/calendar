@@ -1,0 +1,174 @@
+/* Colours come from core/theme.js. */
+:root {
+  /* the screen's edges the page keeps clear of (the phone's clock, navigation bar, a camera cutout): the browser's
+     safe area, or the sizes the Android app hands over as --nst / --nsb / --nsl / --nsr (older WebViews report none) */
+  --st: max(env(safe-area-inset-top, 0px), var(--nst, 0px));
+  --sb: max(env(safe-area-inset-bottom, 0px), var(--nsb, 0px));
+  --sl: max(env(safe-area-inset-left, 0px), var(--nsl, 0px));
+  --sr: max(env(safe-area-inset-right, 0px), var(--nsr, 0px));
+  --gi: 1;
+  --bg-glow: radial-gradient(70% 58% at 8% -8%,color-mix(in srgb,var(--acc) calc(20% * var(--gi)),transparent),transparent),radial-gradient(58% 58% at 100% 0,color-mix(in srgb,var(--acc2) calc(16% * var(--gi)),transparent),transparent),var(--bg);
+  --bg-mesh: radial-gradient(69% 67% at 0 0,color-mix(in srgb,var(--acc) calc(26% * var(--gi)),transparent),transparent 60%),radial-gradient(62% 67% at 100% 0,color-mix(in srgb,var(--acc2) calc(22% * var(--gi)),transparent),transparent 60%),radial-gradient(69% 78% at 100% 100%,color-mix(in srgb,var(--acc) calc(18% * var(--gi)),transparent),transparent 60%),radial-gradient(62% 67% at 0 100%,color-mix(in srgb,var(--acc2) calc(16% * var(--gi)),transparent),transparent 60%),var(--bg);
+  --bg-diagonal: linear-gradient(155deg,color-mix(in srgb,var(--acc) calc(22% * var(--gi)),var(--bg)) 0%,var(--bg) 42%,color-mix(in srgb,var(--acc2) calc(18% * var(--gi)),var(--bg)) 100%);
+  --bg-spot: radial-gradient(85% 72% at 50% -8%,color-mix(in srgb,var(--acc) calc(30% * var(--gi)),transparent),transparent 70%),var(--bg);
+  --bg-flat: var(--bg);
+  --bg-aurora: radial-gradient(80% 38% at 18% 22%,color-mix(in srgb,var(--acc) calc(30% * var(--gi)),transparent),transparent 70%),radial-gradient(70% 34% at 82% 46%,color-mix(in srgb,var(--acc2) calc(26% * var(--gi)),transparent),transparent 70%),radial-gradient(90% 40% at 30% 88%,color-mix(in srgb,var(--acc) calc(22% * var(--gi)),transparent),transparent 70%),var(--bg);
+  --bg-horizon: radial-gradient(120% 62% at 50% 118%,color-mix(in srgb,var(--acc) calc(34% * var(--gi)),transparent),transparent 70%),radial-gradient(90% 40% at 50% 110%,color-mix(in srgb,var(--acc2) calc(26% * var(--gi)),transparent),transparent 70%),var(--bg);
+  --bg-duo: linear-gradient(180deg,color-mix(in srgb,var(--acc) calc(20% * var(--gi)),var(--bg)) 0%,var(--bg) 50%,color-mix(in srgb,var(--acc2) calc(20% * var(--gi)),var(--bg)) 100%);
+  --bg-corners: radial-gradient(55% 55% at 0 0,color-mix(in srgb,var(--acc) calc(32% * var(--gi)),transparent),transparent 70%),radial-gradient(55% 55% at 100% 100%,color-mix(in srgb,var(--acc2) calc(30% * var(--gi)),transparent),transparent 70%),var(--bg);
+  --bg-sweep: conic-gradient(from 200deg at 50% -10%,color-mix(in srgb,var(--acc) calc(30% * var(--gi)),transparent),transparent 22%,color-mix(in srgb,var(--acc2) calc(26% * var(--gi)),transparent) 50%,transparent 78%,color-mix(in srgb,var(--acc) calc(30% * var(--gi)),transparent)),var(--bg);
+  /* corners: follow the Sharp/Soft setting (the two html[data-rad] blocks below). Pills stay 999px. */
+  --r-xl: 28px; --r-lg: 22px; --r-md: 14px; --r-sm: 10px; --r-xs: 8px;
+  /* type: one scale, the same on a phone and a computer. Body text, fields, menus and buttons are --fs-body;
+     a field's label, sub-lines and meta --fs-small; tags and uppercase section heads --fs-label (nothing under 12px).
+     --fs-row (500) for the title of a list or switch row, --fs-title for a section or card title, --fs-h2 for a sheet's or window's heading, --fs-h1 for a page title (26px on a phone),
+     --fs-xl for an article's title on a computer and big figures, --fs-display for the clock; --fs-read for reading. */
+  --fs-display: 36px; --fs-xl: 30px; --fs-h1: 30px; --fs-h2: 17px; --fs-title: 16px; --fs-read: 16px;
+  --fs-row: 15px; --fs-body: 14px; --fs-small: 12.5px; --fs-label: 12px;
+  --fw-light: 300; --fw-regular: 450; --fw-row: 500; --fw-medium: 600; --fw-bold: 650;
+  /* status: up (answering, ok), soon (a warning), down (not answering, an error). The plain colour is for dots,
+     rings and fills; the -fg one is for text on --bg/--s1 (4.5:1, darker in light mode, lighter in dark). */
+  --up: #30a46c; --soon: #e5a23d; --down: #e5484d;
+  --up-fg: #1d7a4c; --soon-fg: #a35d00; --down-fg: #c4262c;
+  --ok: var(--up); --warn: var(--soon); --danger: var(--down);
+  --ok-fg: var(--up-fg); --warn-fg: var(--soon-fg); --danger-fg: var(--down-fg);
+  /* the dim layer behind dialogs and folders */
+  --scrim: color-mix(in srgb, #000 38%, transparent);
+  /* keyboard focus: a ring in the accent, with a soft halo under it so it reads on any wallpaper */
+  --focus-ring: 2px solid var(--acc);
+  --focus-halo: 0 0 0 4px color-mix(in srgb, var(--bg) 70%, transparent);
+  /* What sits over what, lowest first. Windows stay inside their own band (each window adds its place, 1..n,
+     to --z-win and never goes past --z-win-top), so the taskbar, menus, dialogs and the lock screen are always above them. */
+  --z-win: 100; --z-win-top: 1099;
+  --z-phone-split: 1100; /* the line between two apps on a phone */
+  --z-phone-nav: 1150;   /* the bar on a phone, on every screen but home (Back, the dock's apps, Home, open apps) */
+  --z-pill: 1200;        /* the desktop's name, shown for a moment */
+  --z-folder: 1300;
+  --z-phone-switch: 4000; --z-phone-notes: 4500;
+  --z-phone-nav-over: 4600; /* that bar over all apps, the open apps or notifications */
+  --z-phone-quick: 4650; /* quick settings, pulled down over everything on the phone, that bar too */
+  --z-mini: 4700; --z-snap: 4800; --z-launcher: 4900; --z-notes: 4900;
+  --z-taskbar: 5000;
+  --z-offline: 7900; --z-toast: 8000; --z-menu: 9000; --z-ask: 9200; --z-gate: 9500; --z-lock: 9600;
+  /* motion. Enter and exit use --ease-out (exit ~30% shorter); things moving across the screen use --ease-in-out;
+     sheets and pushes --ease-drawer; --ease-settle (a ~3% overshoot) ONLY for a drop settling and the badge bump.
+     Hover and colour changes: plain `ease` at --d-hover. Nothing on screen uses ease-in; never `transition: all`. */
+  --ease-out: cubic-bezier(.23, 1, .32, 1);
+  --ease-in-out: cubic-bezier(.77, 0, .175, 1);
+  --ease-drawer: cubic-bezier(.32, .72, 0, 1);
+  --ease-settle: cubic-bezier(.34, 1.18, .64, 1);
+  --ease: var(--ease-out);     /* old name, kept working */
+  --spring: var(--ease-settle); /* old name, softened: no more 40% overshoot */
+  /* the --d-* names follow Settings → Appearance → Animations too (--motion-scale, set below) */
+  --d-press: calc(120ms * var(--motion-scale)); --d-hover: calc(120ms * var(--motion-scale)); --d-xs: calc(100ms * var(--motion-scale));
+  --d-s: calc(160ms * var(--motion-scale)); --d-m: calc(220ms * var(--motion-scale)); --d-l: calc(320ms * var(--motion-scale));
+  --d-toast: calc(400ms * var(--motion-scale));
+  /* hover: one ink wash for every row, tile and icon button under the pointer */
+  --hover: color-mix(in srgb, var(--tx) 8%, transparent);
+  --noise: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 .5 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+html[data-rad="soft"] { --r-xl: 16px; --r-lg: 12px; --r-md: 9px; --r-sm: 7px; --r-xs: 6px; }
+html[data-rad="sharp"] { --r-xl: 6px; --r-lg: 4px; --r-md: 3px; --r-sm: 2px; --r-xs: 2px; }
+html[data-mode="dark"] {
+  /* light text on a dark page looks heavier than it is, so body text is a touch lighter in weight here */
+  --fw-regular: 420;
+  --up-fg: #5fd49a; --soon-fg: #f5b95f; --down-fg: #ff7a7e;
+  --scrim: color-mix(in srgb, #000 55%, transparent);
+}
+
+/* the page backdrop. --wall is the picture itself, so the phone's frosted glass can draw a blurred copy of it
+   (.wall-frost, base.css) */
+html { --wall: var(--bg-glow); }
+html[data-bg="mesh"] { --wall: var(--bg-mesh); }
+html[data-bg="diagonal"] { --wall: var(--bg-diagonal); }
+html[data-bg="spot"] { --wall: var(--bg-spot); }
+html[data-bg="aurora"] { --wall: var(--bg-aurora); }
+html[data-bg="horizon"] { --wall: var(--bg-horizon); }
+html[data-bg="duo"] { --wall: var(--bg-duo); }
+html[data-bg="corners"] { --wall: var(--bg-corners); }
+html[data-bg="sweep"] { --wall: var(--bg-sweep); }
+html[data-bg="flat"] { --wall: var(--bg-flat); }
+html::before { content: ""; position: fixed; inset: 0; z-index: -3; pointer-events: none; background: var(--wall); transition: background .4s; }
+
+/* texture over the backdrop. --tsc is its density (1 = default, more = finer), --toa its strength (1 = default, 2 at most);
+   both come from theme.js. The phone's Appearance preview (.lp-tex) draws the same layer. */
+:root { --tsc: 1; --toa: 1; }
+body::before { content: ""; position: fixed; inset: 0; z-index: -2; pointer-events: none; display: none; }
+html[data-tex="dots"] { --texi: radial-gradient(color-mix(in srgb,var(--tx) calc(14% * var(--toa)),transparent) 1.2px,transparent 1.8px); --texs: calc(22px / var(--tsc)) calc(22px / var(--tsc)); }
+html[data-tex="stripes"] { --texi: repeating-linear-gradient(135deg,color-mix(in srgb,var(--tx) calc(5% * var(--toa)),transparent) 0 2px,transparent 2px calc(16px / var(--tsc))); --texs: auto; }
+html[data-tex="grid"] { --texi: linear-gradient(color-mix(in srgb,var(--tx) calc(6% * var(--toa)),transparent) 1px,transparent 1px), linear-gradient(90deg,color-mix(in srgb,var(--tx) calc(6% * var(--toa)),transparent) 1px,transparent 1px);
+  --texs: calc(28px / var(--tsc)) calc(28px / var(--tsc)); }
+html[data-tex="static"] { --texi: var(--noise); --texs: calc(160px / var(--tsc)) calc(160px / var(--tsc)); }
+html:is([data-tex="dots"],[data-tex="stripes"],[data-tex="grid"],[data-tex="static"]) body::before,
+html:is([data-tex="dots"],[data-tex="stripes"],[data-tex="grid"],[data-tex="static"]) .lp-tex { display: block; background-image: var(--texi); background-size: var(--texs); background-position: 0 0; }
+/* the static texture is one picture, so its strength is the layer's opacity */
+html[data-tex="static"] body::before, html[data-tex="static"] .lp-tex { opacity: min(1, calc(.35 * var(--toa))); }
+
+/* surfaces: what blocks, windows and panels are made of */
+:root {
+  --card: var(--s1);
+  --card-bd: 1px solid var(--ol);
+  --card-sh: 0 1px 2px color-mix(in srgb,#000 6%,transparent);
+  --card-fx: none;
+  --pop: color-mix(in srgb,var(--bg) 92%,transparent);
+  --pop-fx: blur(24px) saturate(1.6);
+  /* open apps and pages: frosted, so the wallpaper shows through softly */
+  --app-bg: color-mix(in srgb,var(--bg) 74%,transparent);
+  --app-fx: blur(34px) saturate(1.7);
+  /* sticky bars inside apps (News list and post headers, the Settings preview): what scrolls under them blurs */
+  --bar-bg: color-mix(in srgb,var(--bg) 70%,transparent);
+  --bar-fx: blur(20px) saturate(1.5);
+  /* one-off frosts: the lock screen, the phone's open-apps switcher, folder icons, scrims, a dragged tile, the video play button */
+  --lock-fx: blur(40px) saturate(1.2);
+  --switch-fx: blur(20px);
+  --folder-fx: blur(14px);
+  --ghost-fx: blur(8px);
+  --scrim-fx: blur(6px);
+  --pop-bd: color-mix(in srgb, var(--tx) 12%, transparent); /* the floating surfaces' edge */
+}
+/* phones: one lighter frost, so stacked blurs stay smooth on small GPUs */
+/* a page title on a phone is smaller (30px on a computer, 26px on a phone) */
+html.phone { --fs-h1: 26px; }
+html.phone { --app-fx: blur(24px) saturate(1.5); --bar-fx: blur(16px) saturate(1.4); }
+/* the floating material's light inner line along the top (.glass-pop, base.css, and windows) is off: drawn just inside
+   the 1px border it read as a second, lighter border along the top edge only, on a phone (the dock, dialogs,
+   menus) and the same on a computer's 2x screen (taskbar, menus, windows). The border is the one edge. A transparent
+   shadow, so the lists of shadows that start with it stay valid. */
+:root { --pop-hl: 0 0 #0000; }
+/* asked for less see-through: solid ground instead of frost */
+@media (prefers-reduced-transparency: reduce) {
+  html:root, html.phone { --pop: var(--bg); --pop-fx: none; --app-bg: var(--bg); --app-fx: none; --bar-bg: var(--bg); --bar-fx: none;
+    --lock-fx: none; --switch-fx: none; --folder-fx: none; --ghost-fx: none; --scrim-fx: none; }
+}
+html[data-surf="outline"] { --card: transparent; --card-bd: 1.5px solid color-mix(in srgb,var(--tx) 18%,transparent); --card-sh: none; }
+html[data-surf="raised"] { --card: var(--s1); --card-bd: 1px solid transparent; --card-sh: 0 1px 2px color-mix(in srgb,#000 8%,transparent), 0 8px 28px -6px color-mix(in srgb,#000 18%,transparent); }
+html[data-surf="glass"] {
+  --card: color-mix(in srgb,var(--s1) calc(var(--gop) * 100%),transparent);
+  --card-bd: 1px solid color-mix(in srgb,var(--tx) 10%,transparent);
+  /* no inset top highlight: on top of the 1px border it drew a second line along the top edge only */
+  --card-sh: 0 8px 32px -12px color-mix(in srgb,#000 30%,transparent);
+  --card-fx: blur(var(--gbl)) saturate(1.5);
+  --pop: color-mix(in srgb,var(--bg) 78%,transparent);
+}
+
+/* Your own photo as the wallpaper, dimmed a little so text stays readable (more in dark mode) */
+html[data-bg="photo"] { --wall: linear-gradient(rgb(0 0 0 / var(--pdim)), rgb(0 0 0 / var(--pdim))), var(--photo) center / cover no-repeat, var(--bg); }
+html[data-bg="photo"][data-mode="dark"] { --wall: linear-gradient(rgb(0 0 0 / calc(var(--pdim) + .2)), rgb(0 0 0 / calc(var(--pdim) + .2))), var(--photo) center / cover no-repeat, var(--bg); }
+
+/* ===== how much things move (Settings → Appearance → Motion; theme.js sets html[data-motion]) =====
+   --dur-1 … --dur-4: durations for small (press, hover), medium (menus, pop-ups), large (windows, panels, pages)
+   and long (things crossing the screen) moves; they scale with the level. --move is how far things travel as
+   they come and go (use it for translate distances), --zoom the scale they grow from (use it as scale(var(--zoom))).
+   With "calm" movement is small, so things mostly fade; with "off" nothing moves or fades at all.
+   In JS (Web Animations, FLIP) use core/motion.js: motionMs(ms) and moves(). */
+:root {
+  --motion-scale: 1; --move: 12px; --zoom: .96;
+  --dur-1: calc(120ms * var(--motion-scale)); --dur-2: calc(200ms * var(--motion-scale));
+  --dur-3: calc(320ms * var(--motion-scale)); --dur-4: calc(480ms * var(--motion-scale));
+}
+html[data-motion="lively"] { --motion-scale: 1.15; --move: 16px; --zoom: .94; }
+html[data-motion="calm"] { --motion-scale: .6; --move: 4px; --zoom: .99; }
+html[data-motion="off"] { --motion-scale: 0; --move: 0px; --zoom: 1;
+  --d-press: 0ms; --d-hover: 0ms; --d-xs: 0ms; --d-s: 0ms; --d-m: 0ms; --d-l: 0ms; --d-toast: 0ms; }
+html[data-motion="off"] *, html[data-motion="off"] *::before, html[data-motion="off"] *::after {
+  transition-duration: 0s !important; transition-delay: 0s !important; animation-duration: 0s !important; animation-delay: 0s !important; }

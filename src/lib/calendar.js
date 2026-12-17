@@ -1,0 +1,212 @@
+// Dates for the calendar: weeks, days, and where each event sits.
+// Events come from the server (/api/calendar/events). Timed events have `at` and `end` (ms); whole-day events also
+// carry `day` and `endDay` ("YYYY-MM-DD", the end not included), which mean the same date wherever you are.
+
+// One colour per calendar, picked by number. Roles only, so they follow the atmosphere: the accent first, then the
+// status hues (here they read as colours, not states), then blends of them.
+export const PALETTE = [
+  // 0-7: the look's own colours, from before. Kept so calendars that have one still show it, but not offered any
+  // more: they change with the look and some came out almost the same as each other.
+  "var(--acc)", "var(--up)", "var(--soon)", "var(--down)", "var(--acc2)",
+  "color-mix(in srgb, var(--acc) 50%, var(--acc2))", "color-mix(in srgb, var(--down) 55%, var(--soon))", "color-mix(in srgb, var(--tx2) 80%, var(--acc))",
+  // 8-21: what is offered: twelve hues evenly around the colour wheel (30° apart, same lightness and strength in OKLCH,
+  // so no two look alike and all read on light and dark), then a brown and a grey
+  ...[25, 55, 85, 115, 145, 175, 205, 235, 265, 295, 325, 355].map((h) => `oklch(0.68 0.16 ${h})`),
+  "oklch(0.6 0.06 60)", "oklch(0.62 0.02 260)",
+];
+// The colours offered, by their number in PALETTE.
+export const PICKS = PALETTE.map((_, i) => i).slice(8);
+// What kind of calendar it is, in a word (the event panel and the calendars sheet).
+export const KIND_LABEL = { dav: "On this server", ics: "Link", holiday: "Holidays", focus: "Priore", feed: "App" };
+// A calendar's colour: one of the palette's (a number) or its own ("#rrggbb", from the colour picker).
+// An event's own colour is written as a colour's name (iCalendar's COLOR), one for each colour offered: the names
+// are the nearest to the offered ones, and shown as the offered ones. A name another app wrote shows as itself.
+export const EVENT_COLORS = ["crimson", "orangered", "orange", "gold", "limegreen", "mediumseagreen", "lightseagreen", "deepskyblue",
+  "royalblue", "slateblue", "orchid", "hotpink", "sienna", "gray"];
+export const colorOf = (n) => (typeof n === "string" && /^#[0-9a-f]{6}$/i.test(n) ? n
+  : typeof n === "string" && /^[a-z]{3,30}$/.test(n) ? (EVENT_COLORS.includes(n) ? PALETTE[8 + EVENT_COLORS.indexOf(n)] : n)
+  : PALETTE[(Number(n) || 0) % PALETTE.length]);
+
+// ---- Reminders: minutes before an event starts (for a whole-day event, before its midnight) ----
+export const TIMED_REMINDERS = [0, 5, 10, 15, 30, 60, 120, 1440, 2880, 10080];
+// a whole day's: on the day at 9:00 (-540), the day before at 18:00 (360) or 9:00 (900), two days or a week before at 9:00
+export const DAY_REMINDERS = [-540, 360, 900, 2340, 9540];
+const clock = (min) => new Date(2000, 0, 1, 0, min).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+export function reminderText(min, allDay = false) {
+  if (allDay) {
+    const days = Math.ceil(min / 1440), at = days * 1440 - min;
+    return days <= 0 ? `On the day at ${clock(-min)}` : `${days === 1 ? "The day before" : days === 7 ? "A week before" : `${days} days before`} at ${clock(at)}`;
+  }
+  if (min === 0) return "When it starts";
+  if (min < 0) return `${-min} minutes after it starts`;
+  const n = (v, one) => `${v} ${one}${v === 1 ? "" : "s"} before`;
+  return min % 10080 === 0 ? n(min / 10080, "week") : min % 1440 === 0 ? n(min / 1440, "day") : min % 60 === 0 ? n(min / 60, "hour") : n(min, "minute");
+}
+
+// ---- Time zones: a day and time on another zone's clock ----
+const wallParts = (ms, zone) => {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })
+    .formatToParts(ms).map((x) => [x.type, x.value]));
+  return { day: `${p.year}-${p.month}-${p.day}`, hm: `${p.hour}:${p.minute}` };
+};
+// ms → { day: "YYYY-MM-DD", hm: "HH:MM" } on that zone's clock
+export const inZone = (ms, zone) => wallParts(ms, zone);
+// "YYYY-MM-DD" + "HH:MM" on that zone's clock → ms
+export function atZone(day, hm, zone) {
+  if (!zone) return atTime(day, hm);
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day ?? "");
+  if (!m) return null;
+  const want = Date.UTC(+m[1], m[2] - 1, +m[3], +hm.slice(0, 2) || 0, +hm.slice(3, 5) || 0);
+  let t = want;
+  for (let i = 0; i < 3; i++) {
+    const w = wallParts(t, zone), got = Date.UTC(+w.day.slice(0, 4), +w.day.slice(5, 7) - 1, +w.day.slice(8, 10), +w.hm.slice(0, 2), +w.hm.slice(3, 5));
+    if (got === want) break;
+    t += want - got;
+  }
+  return t;
+}
+export const zones = () => { try { return Intl.supportedValuesOf("timeZone"); } catch { return []; } };
+
+// Why a calendar couldn't be read (the server's reason code) in plain words: { title, fix }.
+// f: { error, status, stale } from /api/calendar/events, or a source's `problem`; s: the calendar ({ kind, host }).
+export function problemText(f, s = {}) {
+  const code = typeof f === "string" ? f : f?.error, status = typeof f === "object" ? f?.status : null;
+  const where = s.host || "its server";
+  const T = {
+    login: s.kind === "ics"
+      ? ["Needs a sign-in", "A link can't sign in. If this calendar is on your calendar server, remove it here and add it under This server with its name and password."]
+      : ["Name or password not accepted", "The calendar server turned down the saved sign-in. Add the calendar again under This server and sign in."],
+    "not-found": ["Not found", "Nothing is at that address now. Copy the calendar's link again and add it."],
+    freebusy: ["Free/busy link", "This is a free/busy link: it shows when you're busy, not your events. Use the calendar's own link."],
+    "not-calendar": ["Not a calendar", "That address opens a web page, not a calendar file. Use the calendar's .ics or webcal link."],
+    key: ["Priore didn't accept the key", "The API key is wrong or was turned off. Make a new key in Priore and paste it under Priore."],
+    "not-focus": ["Not Priore", "That address didn't answer like Priore does. Check the Priore address."],
+    timeout: ["Too slow", `${where} didn't answer within 8 seconds. Calendar tries again in a minute. If this keeps happening, check that the server is up.`],
+    unreachable: ["Can't reach it", `Calendar couldn't connect to ${where}. Check that it's running and that the calendar server can reach it.`],
+    "server-error": ["Its server had a problem", `${where} answered with an error${status ? ` (${status})` : ""}. Try again later.`],
+    refused: ["Refused", `${where} answered ${status ?? "with an error"}. Check the address.`],
+    "too-big": ["Too big", "The calendar is bigger than Calendar can read at once. Use a link to a smaller calendar."],
+    blocked: ["Address not allowed", "Calendar doesn't read calendars from that address."],
+    elsewhere: ["Sent to another server", "The calendar server pointed somewhere else, so the password wasn't sent there. Add the calendar again under This server."],
+  };
+  const [title, fix] = T[code] ?? T.unreachable;
+  return { title, fix: f?.stale ? `${fix} Until then you see what it had last time.` : fix };
+}
+
+const DAY = 86400_000;
+export const startOfDay = (t) => { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); };
+export const addDays = (t, n) => { const d = new Date(t); d.setDate(d.getDate() + n); return d.getTime(); };
+export const addMonths = (t, n) => { const d = new Date(t); const day = d.getDate(); d.setDate(1); d.setMonth(d.getMonth() + n); d.setDate(Math.min(day, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate())); return d.getTime(); };
+export const sameDay = (a, b) => startOfDay(a) === startOfDay(b);
+export const dayKey = (t) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+// Minutes since this device's midnight, read off the clock (not counted in ms: on the day the clocks change, a day
+// isn't 24 hours long). atTime("2027-03-28", "10:00") is that time on this device's clock.
+export const minutesOf = (t) => { const d = new Date(t); return d.getHours() * 60 + d.getMinutes(); };
+export const atTime = (key, hm = "00:00") => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(key ?? ""); return m ? new Date(+m[1], m[2] - 1, +m[3], +hm.slice(0, 2) || 0, +hm.slice(3, 5) || 0).getTime() : null; };
+export const fromKey = (s) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s ?? ""); return m ? new Date(+m[1], m[2] - 1, +m[3]).getTime() : null; };
+
+// The first day of the week, from the language's region (Monday in most of the world, Sunday in the US, Japan...).
+export const weekStart = (() => {
+  try { const w = new Intl.Locale(navigator.language).getWeekInfo?.() ?? new Intl.Locale(navigator.language).weekInfo; if (w?.firstDay) return w.firstDay % 7; } catch {}
+  return /-(US|CA|IL|JP|BR|MX|PH|KR|TW|IN|ZA|SA)$/i.test(navigator.language ?? "") || navigator.language === "en" ? 0 : 1;
+})();
+export const startOfWeek = (t) => { const d = new Date(startOfDay(t)); return addDays(d.getTime(), -((d.getDay() - weekStart + 7) % 7)); };
+
+// The 6 weeks a month grid shows (always 6 rows, so the grid doesn't jump from month to month).
+export function monthDays(t) {
+  const first = new Date(t); first.setDate(1); first.setHours(0, 0, 0, 0);
+  const start = startOfWeek(first.getTime());
+  return Array.from({ length: 42 }, (_, i) => addDays(start, i));
+}
+
+// When an event starts and ends on this device: whole days become this device's midnights.
+export function span(e) {
+  if (e.allDay) {
+    const s = fromKey(e.day) ?? startOfDay(e.at);
+    const end = fromKey(e.endDay) ?? addDays(s, 1);
+    return { s, e: Math.max(end, addDays(s, 1)) };
+  }
+  return { s: e.at, e: Math.max(e.end ?? e.at, e.at) };
+}
+// Does it show on the day that starts at `d`? (A timed event that ends at midnight doesn't spill onto the next day.)
+export const onDay = (ev, d) => { const { s, e } = span(ev); const n = addDays(d, 1); return s < n && (e > d || (s === e && s >= d)); };
+// Whole-day, or long enough to be shown across the top of the week like one.
+export const isLong = (ev) => ev.allDay || span(ev).e - span(ev).s >= DAY;
+
+// The day's events, whole-day ones first, then by time.
+// A day's events: whole-day ones first, in the order of their calendars (as dragged in the sidebar; so), a Priore task
+// by its priority (pri) within its calendar; then the rest by time.
+export const byPlace = (a, b) => (a.so ?? 99) - (b.so ?? 99) || (a.pri ?? 4) - (b.pri ?? 4);
+export const eventsOn = (list, d) => list.filter((e) => onDay(e, d)).sort((a, b) => (isLong(b) - isLong(a)) || (isLong(a) ? byPlace(a, b) : 0) || span(a).s - span(b).s || (a.title ?? "").localeCompare(b.title ?? ""));
+
+// Timed events in a day column: side by side where they overlap. Gives { ev, top, height, col, cols } in minutes.
+export function layoutDay(list, d) {
+  const items = list.filter((e) => !isLong(e) && onDay(e, d)).map((ev) => {
+    const { s, e } = span(ev);
+    const top = s <= d ? 0 : minutesOf(s), bottom = e >= addDays(d, 1) ? 1440 : minutesOf(e);
+    return { ev, top, height: Math.max(bottom - top, 20) };
+  }).sort((a, b) => a.top - b.top || b.height - a.height);
+  // Groups of events that overlap each other share the width; each takes the first free column.
+  let group = [], end = -1;
+  const done = () => { const cols = Math.max(...group.map((g) => g.col)) + 1; for (const g of group) g.cols = cols; group = []; };
+  for (const it of items) {
+    if (it.top >= end && group.length) done();
+    const used = new Set(group.filter((g) => g.top + g.height > it.top).map((g) => g.col));
+    let c = 0; while (used.has(c)) c++;
+    it.col = c; group.push(it); end = Math.max(end, it.top + it.height);
+  }
+  if (group.length) done();
+  return items;
+}
+
+const tf = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+export const timeOf = (t) => tf.format(t);
+export function whenText(e) {
+  const { s, e: end } = span(e);
+  const date = (t, o = {}) => new Date(t).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric", ...o });
+  if (e.allDay) {
+    const last = addDays(end, -1);
+    return sameDay(s, last) ? date(s) : `${date(s, { weekday: "short", month: "short" })} – ${date(last, { weekday: "short", month: "short" })}`;
+  }
+  if (sameDay(s, end) || end - s < 60_000) return `${date(s)} · ${timeOf(s)}${end > s ? ` – ${timeOf(end)}` : ""}`;
+  return `${date(s, { weekday: "short", month: "short" })} ${timeOf(s)} – ${date(end, { weekday: "short", month: "short" })} ${timeOf(end)}`;
+}
+
+// Search: events whose name, place or notes hold every word typed (anywhere, any case). What's still to come is
+// soonest first; what's over is latest first. { next, past }
+export function searchEvents(list, q, now = Date.now()) {
+  const ws = String(q ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+  const next = [], past = [];
+  if (!ws.length) return { next, past };
+  for (const e of list ?? []) {
+    const t = `${e.title ?? ""}\n${e.where ?? ""}\n${e.notes ?? ""}`.toLowerCase();
+    if (ws.every((w) => t.includes(w))) (span(e).e > now ? next : past).push(e);
+  }
+  next.sort((a, b) => span(a).s - span(b).s);
+  past.sort((a, b) => span(b).s - span(a).s);
+  return { next, past };
+}
+
+// How far off an event is, in a few words: "Now", "In 25 min", "In 3 hours", "Tomorrow", "In 4 days", "Yesterday"…
+export function relText(ev, now = Date.now()) {
+  const { s, e } = span(ev);
+  if (s <= now && e > now) return ev.allDay || isLong(ev) ? "Today" : "Now";
+  const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+  if (s > now) {
+    const days = Math.round((startOfDay(s) - startOfDay(now)) / DAY);
+    const m = Math.max(1, Math.round((s - now) / 60_000));
+    if (!ev.allDay && m < 60) return `In ${m} min`;
+    if (!ev.allDay && days === 0) return `In ${plural(Math.round(m / 60), "hour")}`;
+    if (days <= 0) return "Today";
+    if (days === 1) return "Tomorrow";
+    if (days < 14) return `In ${days} days`;
+    if (days < 60) return `In ${Math.round(days / 7)} weeks`;
+    return `In ${plural(Math.round(days / 30.4), "month")}`;
+  }
+  const ago = Math.round((startOfDay(now) - startOfDay(Math.max(s, e - 1))) / DAY);
+  if (ago <= 0) return "Earlier today";
+  if (ago === 1) return "Yesterday";
+  if (ago < 14) return `${ago} days ago`;
+  if (ago < 60) return `${Math.round(ago / 7)} weeks ago`;
+  return `${plural(Math.round(ago / 30.4), "month")} ago`;
+}

@@ -1,0 +1,307 @@
+<script setup>
+import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { call } from "../../core/server.js";
+import PrioreTask from "../priore/PrioreTask.vue";
+import Icon from "../Icon.vue";
+import DateField from "../fields/DateField.vue";
+import TimeField from "../fields/TimeField.vue";
+import SelectBox from "../fields/SelectBox.vue";
+import { noteParts, callLink } from "../../lib/noteText.js";
+import { colorOf, whenText, relText, dayKey, fromKey, addDays, span, atTime, KIND_LABEL as KIND,
+  EVENT_COLORS, TIMED_REMINDERS, DAY_REMINDERS, reminderText, inZone, atZone, zones } from "../../lib/calendar.js";
+import { remind } from "../../core/reminders.js";
+
+// One event: what it is, and for a calendar on a CalDAV server, changing or removing it. Also the form for a new one.
+// On a computer it is a panel at the side of the view; on a narrow window a sheet from the bottom.
+const props = defineProps({ ev: Object, mode: String, sources: Array, now: Number });
+const emit = defineEmits(["close", "update:mode", "copy"]);
+const src = computed(() => props.sources.find((s) => s.id === props.ev.src));
+// A Priore task: shown in full (its description, status, list...), read from Priore with the calendar's key.
+const prioreId = computed(() => (props.ev.task && src.value?.kind === "focus" ? /^focus-(.+)$/.exec(props.ev.uid ?? "")?.[1] ?? null : null));
+// kept as the same objects while the event is the same, so the task isn't read again when the calendar is drawn again
+const prioreFrom = computed(() => ({ src: props.ev.src }));
+const prioreFirst = computed(() => ({ title: props.ev.title, url: props.ev.link }));
+const editable = computed(() => !!src.value?.writable && !!props.ev.ref);
+// A repeating event is changed or deleted for this time, this and the ones after, or every time (asked on save/delete).
+// From its first time on is every time, so that choice isn't offered there.
+const isFirst = computed(() => props.ev.first != null && String(props.ev.first) === String(props.ev.rid));
+const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+const writable = computed(() => props.sources.filter((s) => s.writable));
+
+// ---- The form ----
+const pad = (n) => String(n).padStart(2, "0");
+const hm = (t) => { const d = new Date(t); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+const f = ref(null);
+const err = ref("");
+const busy = ref(false);
+const sure = ref(false); // "Delete" asks once more
+const ask = ref(null); // a repeating event: "save" or "delete" waits for which times
+// How it repeats, said with its day: "Every week on Tuesday"
+const repeats = computed(() => {
+  const d = new Date(fromKey(f.value?.day) ?? Date.now()), every = props.ev.repeat?.every ?? 1;
+  const n = (one, many) => (every > 1 && props.ev.repeat?.kind === one ? `Every ${every} ${many}` : null);
+  const list = [
+    ["none", "Doesn't repeat"],
+    ["daily", n("daily", "days") ?? "Every day"],
+    ["weekdays", "Every weekday (Monday to Friday)"],
+    ["weekly", `${n("weekly", "weeks") ?? "Every week"} on ${d.toLocaleDateString(undefined, { weekday: "long" })}`],
+    ["monthly", `${n("monthly", "months") ?? "Every month"} on day ${d.getDate()}`],
+    ["yearly", `${n("yearly", "years") ?? "Every year"} on ${d.toLocaleDateString(undefined, { month: "long", day: "numeric" })}`],
+  ];
+  if (props.ev.repeat?.kind === "custom") list.push(["custom", "As it repeats now (set in another app)"]);
+  return list;
+});
+const repeatChanged = computed(() => f.value && f.value.repeat !== (props.ev.repeat?.kind ?? "none"));
+// The times a change can apply to: one time can't stop or change how the series repeats.
+const scopes = computed(() => {
+  const all = [["one", "This event"], ["following", "This and following events"], ["all", "All events"]];
+  return all.filter(([k]) => !(isFirst.value && k === "following") && !(ask.value === "save" && repeatChanged.value && k === "one"));
+});
+// ---- Reminders, colour, link, guests, time zone ----
+// alarms: null = the usual ones (Settings → Notifications), [] = none, else minutes before
+const usual = (allDay) => remind.settings?.[allDay ? "allDay" : "timed"] ?? (allDay ? [900] : [10]);
+const usualText = (allDay) => { const u = usual(allDay); return u.length ? u.map((m) => reminderText(m, allDay)).join(", ") : "none"; };
+const reminderChoices = computed(() => {
+  const all = f.value?.allDay, have = f.value?.alarms ?? [];
+  return (all ? DAY_REMINDERS : TIMED_REMINDERS).filter((m) => !have.includes(m)).map((m) => [m, reminderText(m, all)]);
+});
+const remindKind = computed({
+  get: () => (f.value.alarms === null ? "usual" : f.value.alarms.length ? "own" : "none"),
+  set: (k) => { f.value.alarms = k === "usual" ? null : k === "none" ? [] : ownStart(f.value.allDay); },
+});
+// its own reminders start as the usual ones (or one, if the usual are none)
+const ownStart = (allDay) => { const u = usual(allDay); return u.length ? [...u] : [allDay ? 900 : 10]; };
+// a whole-day event's reminders mean something else than a timed one's: switching, its own ones start again
+watch(() => f.value?.allDay, (now, was) => { if (was !== undefined && now !== was && f.value.alarms?.length) f.value.alarms = ownStart(now); });
+function addAlarm(m) { if (m == null || f.value.alarms.includes(+m) || f.value.alarms.length >= 5) return; f.value.alarms = [...f.value.alarms, +m].sort((a, b) => a - b); }
+const dropAlarm = (m) => { f.value.alarms = f.value.alarms.filter((x) => x !== m); };
+const guestText = ref("");
+const EMAIL = /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/;
+function addGuest() {
+  const v = guestText.value.trim().replace(/^mailto:/i, "");
+  if (!v) return;
+  if (!EMAIL.test(v)) { err.value = "That isn't an email address."; return; }
+  if (!f.value.guests.some((g) => g.email.toLowerCase() === v.toLowerCase())) f.value.guests = [...f.value.guests, { email: v, name: null, status: "needs-action" }];
+  guestText.value = ""; err.value = "";
+}
+const dropGuest = (g) => { f.value.guests = f.value.guests.filter((x) => x !== g); };
+const allZones = zones();
+const STATUS = { accepted: "Going", declined: "Not going", tentative: "Maybe", "needs-action": "" };
+const more = ref(false); // link, guests and time zone, folded away until asked for (or the event has them)
+// shown: its own reminders, or the usual ones (only while this device or another gets them)
+const shownAlarms = computed(() => (props.ev.alarms ? props.ev.alarms.map((m) => reminderText(m, props.ev.allDay)).join(", ") || null
+  : props.ev.alarms === undefined && !props.ev.task && remind.settings && !remind.settings.off?.includes(props.ev.src) ? `Usual: ${usualText(props.ev.allDay)}` : null));
+const otherZone = computed(() => (props.ev.zone && !props.ev.allDay && props.ev.zone !== tz ? props.ev.zone : null));
+const zoneTimes = computed(() => {
+  if (!otherZone.value) return "";
+  const { s, e } = span(props.ev), a = inZone(s, otherZone.value), b = inZone(e, otherZone.value);
+  return `${a.hm} to ${b.hm} in ${otherZone.value.replace(/_/g, " ")}`;
+});
+const urlOk = (u) => /^https?:\/\/\S+$/i.test(u ?? "");
+
+function startEdit() {
+  const e = props.ev, { s, e: end } = span(e), zone = !e.allDay && e.zone ? e.zone : tz;
+  const ws = zone === tz ? { day: dayKey(s), hm: hm(s) } : inZone(s, zone), we = zone === tz ? { day: dayKey(e.allDay ? addDays(end, -1) : end), hm: hm(end) } : inZone(end, zone);
+  f.value = { src: e.src, title: e.title ?? "", where: e.where ?? "", notes: e.notes ?? "", allDay: !!e.allDay,
+    day: ws.day, endDay: e.allDay ? dayKey(addDays(end, -1)) : we.day, from: ws.hm, to: we.hm,
+    repeat: props.mode === "new" ? "none" : e.repeat?.kind ?? "none",
+    alarms: e.alarms ? [...e.alarms] : null, color: e.ownColor ?? "", url: e.url ?? "",
+    guests: (e.guests ?? []).map((g) => ({ ...g })), zone };
+  first = JSON.stringify(extras(f.value));
+  more.value = !!(e.url || e.guests?.length || (e.zone && e.zone !== tz));
+  guestText.value = "";
+  ask.value = null;
+  err.value = "";
+  emit("update:mode", props.mode === "new" ? "new" : "edit");
+}
+// Shown: the panel takes the focus, so Tab goes on from it and a screen reader reads the event.
+const box = ref(null);
+onMounted(() => { if (props.mode !== "show") startEdit(); else nextTick(() => box.value?.focus({ preventScroll: true })); });
+const soon = computed(() => relText(props.ev, props.now ?? Date.now()));
+// A place that is a web address (a video call) opens; any other place can be looked up on a map.
+const whereLink = computed(() => {
+  const w = props.ev.where?.trim();
+  if (!w) return null;
+  if (/^https?:\/\/\S+$/i.test(w)) return { href: w, label: "Join" };
+  return { href: `https://www.openstreetmap.org/search?query=${encodeURIComponent(w)}`, label: "Map" };
+});
+// The notes as text and links (HTML from Google and others is never shown as code); a call link in them gets a Join button.
+const notes = computed(() => noteParts(props.ev.notes));
+const join = computed(() => (whereLink.value?.label === "Join" ? null : callLink(notes.value)));
+// Copy what it says (name, when, where, notes) as plain text, to paste into a message.
+const copied = ref(false);
+async function copyText() {
+  const e = props.ev, text = [e.title || "(No title)", whenText(e), e.where, notes.value.map((n) => n.href ?? n.text).join("")].filter(Boolean).join("\n");
+  try { await navigator.clipboard.writeText(text); copied.value = true; setTimeout(() => (copied.value = false), 1600); } catch { err.value = "Couldn't copy it."; }
+}
+defineExpose({ startEdit, get canEdit() { return editable.value; } });
+const at = (day, time, zone) => (zone && zone !== tz ? atZone(day, time, zone) : atTime(day, time)); // on the clock, so a day the clocks change keeps its times
+// What the form says of the event's extras; only what changed is sent, so what another app wrote stays as it was.
+const extras = (x) => ({ alarms: x.alarms, color: x.color || "", url: x.url.trim(), guests: x.guests, zone: x.allDay ? "" : x.zone });
+let first = "";
+async function save(scope) {
+  const x = f.value;
+  if (!x.title.trim()) { err.value = "Give it a name."; return; }
+  if (x.url.trim() && !urlOk(x.url.trim())) { err.value = "The link has to start with https:// or http://."; return; }
+  if (guestText.value.trim()) { addGuest(); if (err.value) return; }
+  if (!x.allDay && x.zone !== tz && !allZones.includes(x.zone) && !(() => { try { return new Intl.DateTimeFormat("en", { timeZone: x.zone }), true; } catch { return false; } })()) { err.value = "Pick a time zone from the list."; return; }
+  if (!x.allDay && !x.zone) x.zone = tz;
+  const body = { src: x.src, title: x.title, where: x.where, notes: x.notes, allDay: x.allDay };
+  if (x.allDay) Object.assign(body, { day: x.day, endDay: dayKey(addDays(fromKey(x.endDay < x.day ? x.day : x.endDay), 1)) });
+  else {
+    Object.assign(body, { at: at(x.day, x.from, x.zone), end: at(x.endDay, x.to, x.zone) });
+    if (body.end < body.at) { err.value = "It ends before it starts."; return; }
+  }
+  body.repeat = x.repeat === "custom" ? "keep" : x.repeat;
+  body.tz = tz;
+  // the extras: all of them for a new event, only the changed ones for a change
+  const now = extras(x), was = props.mode === "new" ? {} : JSON.parse(first || "{}");
+  for (const k of Object.keys(now)) {
+    if (props.mode !== "new" && JSON.stringify(now[k]) === JSON.stringify(was[k])) continue;
+    if (k === "alarms") { if (now.alarms !== null || props.mode !== "new") body.alarms = now.alarms; }
+    else if (k === "zone") { if (now.zone && (now.zone !== tz || props.mode !== "new")) body.zone = now.zone; }
+    else if (props.mode !== "new" || (k === "guests" ? now.guests.length : now[k])) body[k] = now[k];
+  }
+  if (props.mode === "edit") {
+    Object.assign(body, { ref: props.ev.ref, uid: props.ev.uid, rid: props.ev.rid });
+    if (props.ev.rep && typeof scope !== "string") {
+      // asked only when there is a choice (from its first time on, after changing how it repeats, it's every time)
+      if (scopes.value.length > 1) { ask.value = "save"; return; }
+      scope = "all";
+    }
+    body.scope = props.ev.rep ? scope : "all";
+  }
+  ask.value = null;
+  busy.value = true; err.value = "";
+  try { await call("calendar/event", { method: props.mode === "edit" ? "PUT" : "POST", body }); emit("close", true); }
+  catch (e) { err.value = MSG[e.data?.error] ?? "Couldn't save it. Try again."; }
+  finally { busy.value = false; }
+}
+async function remove(scope) {
+  if (props.ev.rep && typeof scope !== "string") { ask.value = "delete"; return; }
+  if (!props.ev.rep && !sure.value) { sure.value = true; return; }
+  ask.value = null;
+  busy.value = true;
+  try { await call("calendar/event", { method: "DELETE", body: { src: props.ev.src, ref: props.ev.ref, uid: props.ev.uid, rid: props.ev.rid, scope: props.ev.rep ? scope : "all" } }); emit("close", true); }
+  catch (e) { err.value = MSG[e.data?.error] ?? "Couldn't delete it. Try again."; sure.value = false; }
+  finally { busy.value = false; }
+}
+const MSG = {
+  changed: "It was changed somewhere else since you opened it. Close it and open it again.",
+  "not-found": "It isn't there any more. Close it; the calendar shows what is there now.",
+  login: "The calendar server refused the password. Check it under Add or change calendars.",
+  unreachable: "The calendar server isn't answering.",
+  "read-only": "That calendar can't be changed from here.",
+};
+</script>
+
+<template>
+  <aside ref="box" class="cal-panel" tabindex="-1" :aria-label="mode === 'new' ? 'New event' : ev.title || 'Event'" @keydown.esc.stop="emit('close')">
+    <!-- showing an event, its title is the heading: the close button sits beside it instead of on an empty line above -->
+    <header :class="{ bare: mode === 'show' }">
+      <h3 v-if="mode !== 'show'">{{ mode === "new" ? "New event" : "Change event" }}</h3>
+      <button class="ib sm" aria-label="Close" data-tip="Shortcut: Esc" @click="emit('close')"><Icon name="close" :size="16" /></button>
+    </header>
+
+    <div v-if="mode === 'show' && prioreId" class="cp-show">
+      <PrioreTask :from="prioreFrom" :id="prioreId" :first="prioreFirst" />
+    </div>
+    <div v-else-if="mode === 'show'" class="cp-show">
+      <h2 :class="{ none: !ev.title }"><i :style="{ background: colorOf(ev.color) }"></i><span dir="auto">{{ ev.title || "(No title)" }}</span></h2>
+      <p class="cp-row"><Icon name="clock" :size="16" /><span>{{ ev.task ? "Due " : "" }}{{ whenText(ev) }}<small>{{ soon }}{{ ev.rep ? " · Repeats" : "" }}</small></span></p>
+      <p v-if="ev.where" class="cp-row"><Icon name="pin" :size="16" /><span dir="auto">{{ ev.where }}</span>
+        <a v-if="whereLink" class="btn ghost sm cp-go" :href="whereLink.href" target="_blank" rel="noopener noreferrer">{{ whereLink.label }}<Icon name="external" :size="13" /></a></p>
+      <p v-if="zoneTimes" class="cp-row"><Icon name="auto" :size="16" /><span>{{ zoneTimes }}<small>Its own time zone</small></span></p>
+      <p v-if="src" class="cp-row"><Icon name="calendar" :size="16" /><span>{{ src.name }}<small>{{ KIND[src.kind] }}</small></span></p>
+      <p v-if="shownAlarms" class="cp-row"><Icon name="bell" :size="16" /><span>{{ shownAlarms }}<small v-if="!remind.on">Reminders are off on this device</small></span></p>
+      <p v-if="ev.url && urlOk(ev.url)" class="cp-row"><Icon name="link" :size="16" /><span><a class="cp-link" :href="ev.url" target="_blank" rel="noopener noreferrer">{{ ev.url }}</a></span></p>
+      <div v-if="ev.guests?.length || ev.organizer" class="cp-row"><Icon name="user" :size="16" />
+        <ul class="cp-guests">
+          <li v-if="ev.organizer">{{ ev.organizer.name || ev.organizer.email }}<small>Organiser</small></li>
+          <li v-for="g in ev.guests" :key="g.email">{{ g.name || g.email }}<small v-if="STATUS[g.status]">{{ STATUS[g.status] }}</small></li>
+        </ul>
+      </div>
+      <a v-if="join" class="btn tonal sm" :href="join" target="_blank" rel="noopener noreferrer"><Icon name="video" :size="15" />Join the call</a>
+      <p v-if="notes.length" class="cp-notes" dir="auto"><template v-for="(n, i) in notes" :key="i"><a v-if="n.href" :href="n.href" :title="n.href" target="_blank" rel="noopener noreferrer">{{ n.text }}</a><template v-else>{{ n.text }}</template></template></p>
+      <a v-if="ev.link" class="btn tonal sm" :href="ev.link" target="_blank" rel="noopener"><Icon name="external" :size="15" />Open in Priore</a>
+      <p v-if="src && !src.writable" class="cp-hint">{{ src.kind === "focus" ? "Change the task in Priore." : "Read only. Change it where it comes from." }}</p>
+      <p v-if="err" class="srv-err" role="alert">{{ err }}</p>
+      <div v-if="ask === 'delete'" class="cp-which" role="group" aria-label="Delete which?">
+        <p>Delete which?</p>
+        <button v-for="[k, label] in scopes" :key="k" class="btn ghost sm danger" :disabled="busy" @click="remove(k)">{{ label }}</button>
+        <button class="btn plain sm" @click="ask = null">Cancel</button>
+      </div>
+      <!-- the small actions as icons at the start, the main one (Change, or Copy to my calendar) at the end: one line -->
+      <div v-else class="cp-btns cp-acts">
+        <button v-if="editable && !sure" class="ib sm cp-del" aria-label="Delete" data-tip="Delete" :disabled="busy" @click="remove"><Icon name="trash" :size="16" /></button>
+        <button v-else-if="editable" class="btn ghost sm danger" :disabled="busy" @click="remove"><Icon name="trash" :size="15" />Delete for good?</button>
+        <button class="ib sm" :aria-label="copied ? 'Copied' : 'Copy as text'" :data-tip="copied ? 'Copied' : 'Copy as text'" @click="copyText"><Icon :name="copied ? 'check' : 'stack'" :size="16" /></button>
+        <button v-if="editable && !ev.task" class="ib sm" aria-label="Duplicate" data-tip="Duplicate" @click="emit('copy', ev)"><Icon name="dup" :size="16" /></button>
+        <button v-if="editable" class="btn tonal sm cp-main" data-tip="Shortcut: E" @click="startEdit"><Icon name="edit" :size="15" />Change</button>
+        <button v-else-if="writable.length && !ev.task" class="btn tonal sm cp-main" @click="emit('copy', ev)"><Icon name="plus" :size="15" />Copy to my calendar</button>
+      </div>
+    </div>
+
+    <form v-else-if="f" class="cp-form" @submit.prevent="save">
+      <input v-model="f.title" class="cp-name" placeholder="Name" aria-label="Name" maxlength="200" autofocus dir="auto" />
+      <label class="tog cp-allday"><input v-model="f.allDay" type="checkbox" /><span>All day</span></label>
+      <div class="cp-when">
+        <!-- not labels: a label sends a press anywhere in it (the time's frame, the name) to its first field, the day -->
+        <div role="group" aria-label="Starts"><span aria-hidden="true">Starts</span><DateField v-model="f.day" label="Start day" @update:model-value="f.endDay < $event && (f.endDay = $event)" /><TimeField v-if="!f.allDay" v-model="f.from" label="Start time" /></div>
+        <div role="group" aria-label="Ends"><span aria-hidden="true">Ends</span><DateField v-model="f.endDay" :min="f.day" label="End day" /><TimeField v-if="!f.allDay" v-model="f.to" label="End time" /></div>
+      </div>
+      <label><span>Repeats</span>
+        <SelectBox v-model="f.repeat" :options="repeats" label="Repeats" />
+      </label>
+      <label><span>Where</span><input v-model="f.where" placeholder="Optional" maxlength="200" dir="auto" /></label>
+      <div class="cp-field" role="group" aria-label="Reminders"><span aria-hidden="true">Reminders</span>
+        <SelectBox v-model="remindKind" :options="[['usual', `Usual (${usualText(f.allDay)})`], ['own', 'Its own'], ['none', 'None']]" label="Reminders" />
+        <ul v-if="f.alarms?.length" class="cp-chips">
+          <li v-for="m in f.alarms" :key="m">{{ reminderText(m, f.allDay) }}<button type="button" class="ib xs" :aria-label="`Remove ${reminderText(m, f.allDay)}`" @click="dropAlarm(m)"><Icon name="close" :size="12" /></button></li>
+        </ul>
+        <SelectBox v-if="f.alarms?.length && f.alarms.length < 5 && reminderChoices.length" :model-value="null" :options="reminderChoices" placeholder="Add a reminder" label="Add a reminder" class="cp-add" @update:model-value="addAlarm" />
+      </div>
+      <div class="cp-field" role="radiogroup" aria-label="Colour"><span aria-hidden="true">Colour</span>
+        <div class="cp-colors">
+          <button type="button" role="radio" class="cp-sw own" :aria-checked="!f.color" aria-label="The calendar's colour" data-tip="The calendar's colour"
+            :style="{ background: colorOf(sources.find((s) => s.id === f.src)?.color) }" @click="f.color = ''"></button>
+          <button v-for="c in EVENT_COLORS" :key="c" type="button" role="radio" class="cp-sw" :aria-checked="f.color === c" :aria-label="c" :data-tip="c"
+            :style="{ background: colorOf(c) }" @click="f.color = c"></button>
+        </div>
+      </div>
+      <button v-if="!more" type="button" class="btn plain sm cp-more" @click="more = true"><Icon name="plus" :size="14" />Link, guests, time zone</button>
+      <template v-else>
+        <label><span>Link</span><input v-model="f.url" type="url" inputmode="url" placeholder="https://" maxlength="1000" /></label>
+        <div class="cp-field" role="group" aria-label="Guests"><span aria-hidden="true">Guests</span>
+          <ul v-if="f.guests.length" class="cp-chips">
+            <li v-for="g in f.guests" :key="g.email">{{ g.name || g.email }}<button type="button" class="ib xs" :aria-label="`Remove ${g.email}`" @click="dropGuest(g)"><Icon name="close" :size="12" /></button></li>
+          </ul>
+          <div class="cp-guest-add">
+            <input v-model="guestText" type="email" inputmode="email" placeholder="Email address" aria-label="Guest's email address" maxlength="250" @keydown.enter.prevent="addGuest" />
+            <button type="button" class="btn ghost sm" @click="addGuest">Add</button>
+          </div>
+          <small class="cp-hint">Listed on the event. Nobody is emailed from here.</small>
+        </div>
+        <label v-if="!f.allDay"><span>Time zone</span>
+          <input v-model="f.zone" list="cp-zones" maxlength="64" autocomplete="off" spellcheck="false" />
+          <datalist id="cp-zones"><option v-for="z in allZones" :key="z" :value="z" /></datalist>
+          <small v-if="f.zone !== tz" class="cp-hint">The times above are on this zone's clock.</small>
+        </label>
+      </template>
+      <label v-if="mode === 'new' && writable.length > 1"><span>Calendar</span>
+        <SelectBox v-model="f.src" :options="writable.map((s) => [s.id, s.name])" label="Calendar" />
+      </label>
+      <label><span>Notes</span><textarea v-model="f.notes" rows="4" maxlength="4000" dir="auto"></textarea></label>
+      <p v-if="err" class="srv-err" role="alert">{{ err }}</p>
+      <div v-if="ask === 'save'" class="cp-which" role="group" aria-label="Change which?">
+        <p>Change which?</p>
+        <button v-for="[k, label] in scopes" :key="k" type="button" class="btn tonal sm" :disabled="busy" @click="save(k)">{{ label }}</button>
+        <button type="button" class="btn plain sm" @click="ask = null">Cancel</button>
+      </div>
+      <div v-else class="cp-btns">
+        <button type="button" class="btn ghost sm" @click="mode === 'new' ? emit('close') : emit('update:mode', 'show')">Cancel</button>
+        <button class="btn filled sm" :disabled="busy">{{ mode === "new" ? "Add" : "Save" }}</button>
+      </div>
+    </form>
+  </aside>
+</template>

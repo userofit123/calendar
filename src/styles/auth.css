@@ -1,0 +1,103 @@
+/* ===== sign-in and lock screens ===== */
+
+.gate { position: fixed; inset: 0; z-index: var(--z-gate); display: grid; place-items: center; align-content: center; gap: 28px; padding: 24px 20px;
+  overflow-y: auto; }
+/* "safe": when the card is taller than the screen it starts at the top and scrolls, instead of being cut off above */
+.gate { align-content: safe center; }
+.gate-clock, .lock-clock { display: grid; justify-items: center; gap: 2px; color: var(--tx); text-align: center;
+  text-shadow: 0 1px 12px color-mix(in srgb, var(--bg) 70%, transparent); }
+.gate-clock b, .lock-clock b { font-size: var(--fs-display); font-weight: var(--fw-light); letter-spacing: -.03em; line-height: 1.05; font-variant-numeric: tabular-nums; }
+.gate-clock span, .lock-clock span { font-size: var(--fs-body); color: var(--tx2); }
+.gate-card { width: min(380px, 100%); display: grid; gap: 14px; padding: 28px 24px 24px; border-radius: var(--r-xl); }
+.gate-head { display: grid; justify-items: center; gap: 8px; text-align: center; margin-block-end: 6px; }
+.gate-head .logo { margin-block-end: 4px; }
+.gate-head h1 { font-size: var(--fs-h1); font-weight: var(--fw-bold); letter-spacing: -.02em; text-wrap: balance; }
+.gate-head p { font-size: var(--fs-small); text-wrap: balance; }
+.gate-card .fld { display: grid; gap: 6px; font-size: var(--fs-small); font-weight: var(--fw-medium); color: var(--tx2); }
+.gate-card .fld > small { font-weight: var(--fw-regular); color: var(--tx2); line-height: 1.4; }
+.gate-card .fld input { color: var(--tx); font-weight: var(--fw-regular); }
+.gate-card .err { color: var(--down-fg); font-size: var(--fs-small); }
+.gate-card .btn { justify-self: stretch; justify-content: center; height: 44px; margin-top: 4px; }
+.small { font-size: var(--fs-small); }
+@media (max-height: 640px) { .gate-clock { display: none; } }
+
+.lockscreen { position: fixed; inset: 0; z-index: var(--z-lock); display: grid; grid-template-rows: auto 1fr; justify-items: center; outline: none;
+  padding: max(56px, calc(var(--st) + 40px)) 20px max(24px, var(--sb)); overflow-y: auto;
+  background: color-mix(in srgb, var(--bg) 82%, transparent); -webkit-backdrop-filter: var(--lock-fx); backdrop-filter: var(--lock-fx); }
+@media (prefers-reduced-transparency: reduce) { .lockscreen { background: var(--bg); } }
+.lockscreen.m-fade-enter-active { transition: opacity var(--d-m) var(--ease-out); }
+/* unlocking: the lock screen lifts away quickly, the home behind it is already there */
+.lockscreen.m-fade-leave-active { transition: opacity var(--dur-2) var(--ease-out); }
+.lock-in { align-self: center; display: grid; justify-items: center; gap: 10px; text-align: center; color: var(--tx); padding-block: 24px; }
+.lock-ic { color: var(--tx2); }
+.lock-in h1 { font-size: var(--fs-h2); font-weight: var(--fw-medium); }
+.lock-in > .muted { font-size: var(--fs-small); min-height: 1.3em; }
+.dots { display: flex; gap: 14px; height: 24px; align-items: center; margin-block: 4px; }
+.dots i { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--tx2);
+  transition: background-color var(--d-xs) ease, border-color var(--d-xs) ease, transform var(--d-s) var(--ease-out); }
+.dots i.on { background: var(--tx); border-color: var(--tx); transform: scale(1.08); }
+/* a wrong PIN: a side-to-side shake that dies down (design 4.11) */
+/* never longer than 360ms: LockScreen.vue empties the dots after 380ms */
+.dots.shake { animation: pin-shake calc(360ms * min(var(--motion-scale), 1)) var(--ease-out); }
+.dots.shake i { border-color: var(--down); }
+.dots.shake i.on { background: var(--down); }
+@keyframes pin-shake { 15% { transform: translateX(-8px); } 35% { transform: translateX(7px); } 55% { transform: translateX(-5px); } 75% { transform: translateX(3px); } }
+.pad { display: grid; grid-template-columns: repeat(3, 72px); gap: 14px 22px; margin: 14px 0 8px; }
+.pad > * { width: 72px; height: 72px; }
+.pad button { display: grid; place-items: center; border: 0; border-radius: 50%; font-size: var(--fs-h1); font-weight: var(--fw-regular); cursor: pointer; font-variant-numeric: tabular-nums;
+  background: color-mix(in srgb, var(--tx) 9%, transparent); color: inherit; transition: background-color var(--d-xs) ease, transform var(--d-press) var(--ease-out), opacity var(--d-s) ease; }
+.pad button:active:not(:disabled) { transform: scale(.94); background: color-mix(in srgb, var(--tx) 20%, transparent); }
+.pad button:disabled { opacity: .4; cursor: default; }
+/* the keys that aren't numbers (fingerprint, delete) have no disc: they read as tools beside the numbers */
+.pad .pad-fn { background: transparent; }
+.pad .pad-del:disabled { opacity: 0; }
+@media (hover: hover) and (pointer: fine) { .pad button:hover:not(:disabled) { background: color-mix(in srgb, var(--tx) 14%, transparent); } }
+@media (max-height: 700px) { .lock-clock b { font-size: var(--fs-h1); } .pad { gap: 10px 18px; } .pad > * { width: 64px; height: 64px; } .pad { grid-template-columns: repeat(3, 64px); } }
+
+/* ===== "are you sure?" ===== */
+.ask-catch { position: fixed; inset: 0; z-index: var(--z-ask); display: grid; place-items: center; padding: 20px; background: var(--scrim); }
+.ask { width: min(400px, 100%); max-height: calc(100vh - 40px); max-height: calc(100dvh - 40px); overflow-y: auto; display: grid; gap: 10px; padding: 22px; border-radius: var(--r-xl); }
+.ask p { overflow-wrap: anywhere; }
+.ask h2 { font-size: var(--fs-h2); font-weight: var(--fw-bold); text-wrap: balance; }
+.ask p { line-height: 1.4; text-wrap: pretty; }
+.ask-in { margin-top: 4px; }
+.ask-btns { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+/* on a phone: two big buttons side by side, each a full finger tall */
+html.phone .ask-btns .btn { height: var(--ph-btn-lg); flex: 1; justify-content: center; }
+.btn.filled.danger { background: var(--down); color: #fff; }
+/* design 4.10: the scrim fades, the box grows from 96% from the centre; it leaves faster than it came */
+.ask-enter-active { transition: opacity var(--dur-2) var(--ease-out); }
+.ask-enter-active .ask { transition: opacity var(--dur-2) var(--ease-out), transform var(--dur-2) var(--ease-out); }
+.ask-leave-active { transition: opacity var(--dur-1) var(--ease-out); }
+.ask-leave-active .ask { transition: opacity var(--dur-1) var(--ease-out), transform var(--dur-1) var(--ease-out); }
+.ask-enter-from, .ask-leave-to { opacity: 0; }
+.ask-enter-from .ask { opacity: 0; transform: scale(var(--zoom)); }
+.ask-leave-to .ask { opacity: 0; transform: scale(calc((1 + var(--zoom)) / 2)); }
+@media (prefers-reduced-motion: reduce) {
+  .ask-enter-from .ask, .ask-leave-to .ask { transform: none; }
+  .dots.shake { animation: none; }
+}
+@media (prefers-reduced-motion: reduce) { .pad button:active:not(:disabled), .dots i.on { transform: none; } }
+/* The apps: the other accounts on this device, under the sign-in button (core/accounts.js). */
+.gate-switch { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 6px; padding-block-start: 10px; border-block-start: 1px solid var(--ol); font-size: var(--fs-small); }
+.gate-switch .btn { justify-self: auto; max-width: 100%; height: 36px; margin-top: 0; }
+/* a long name ends in "…" instead of being cut off */
+.gate-switch .btn > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* The apps' first start: where Calendar runs (auth/ChooseWhere.vue) */
+.gate-card.choose { width: min(420px, 100%); }
+.pick { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 14px; width: 100%; padding: 14px 14px 14px 16px; text-align: start;
+  border: 0; border-radius: var(--r-md); background: var(--s2); color: var(--tx); font: inherit; cursor: pointer;
+  transition: background var(--d-hover) var(--ease-out), transform var(--d-press) var(--ease-out); }
+@media (hover: hover) and (pointer: fine) { .pick:hover { background: color-mix(in srgb, var(--tx) 10%, var(--s2)); } }
+.pick:active { transform: scale(.985); }
+.pick:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
+.pick-ic { display: grid; place-items: center; width: 40px; height: 40px; border-radius: var(--r-sm); background: color-mix(in srgb, var(--acc) 18%, transparent); color: var(--acc); }
+.pick-txt { display: grid; gap: 3px; }
+.pick-txt b { font-weight: var(--fw-medium); }
+.pick-txt small { font-size: var(--fs-small); color: var(--tx2); line-height: 1.4; text-wrap: pretty; }
+.pick-go { color: var(--tx2); }
+[dir=rtl] .pick-go { transform: scaleX(-1); }
+.choose-form { display: grid; gap: 14px; }
+.gate-card .choose-form .back { justify-self: center; height: 36px; margin-top: 0; }
+@media (prefers-reduced-motion: reduce) { .pick { transition: background var(--d-hover) linear; } .pick:active { transform: none; } }

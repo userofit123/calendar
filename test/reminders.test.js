@@ -1,0 +1,125 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { Readable } from "node:stream";
+import { encrypt, endpointOk, loadKeys, vapidHeader } from "../server/webpush.js";
+import { createReminders, firesOf } from "../server/reminders.js";
+import { parseIcs, upcoming } from "../server/ics.js";
+import { newEvent, changeEvent } from "../server/icsEdit.js";
+import { eventInput } from "../server/calendar.js";
+
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "cal-rem-"));
+const b64u = (b) => Buffer.from(b).toString("base64url");
+
+// What a browser does with a message: its own key pair and secret, then decrypting (RFC 8291).
+function browser() {
+  const ecdh = crypto.createECDH("prime256v1");
+  ecdh.generateKeys();
+  const auth = crypto.randomBytes(16);
+  return { sub: { endpoint: "https://fcm.googleapis.com/fcm/send/abc", keys: { p256dh: b64u(ecdh.getPublicKey()), auth: b64u(auth) } }, ecdh, auth };
+}
+const hmac = (k, d) => crypto.createHmac("sha256", k).update(d).digest();
+function decrypt(buf, b) {
+  const salt = buf.subarray(0, 16), idlen = buf[20], asPublic = buf.subarray(21, 21 + idlen), text = buf.subarray(21 + idlen);
+  const shared = b.ecdh.computeSecret(asPublic);
+  const ikm = hmac(hmac(b.auth, shared), Buffer.concat([Buffer.from("WebPush: info\0"), b.ecdh.getPublicKey(), asPublic, Buffer.from([1])]));
+  const prk = hmac(salt, ikm);
+  const cek = hmac(prk, Buffer.concat([Buffer.from("Content-Encoding: aes128gcm\0"), Buffer.from([1])])).subarray(0, 16);
+  const nonce = hmac(prk, Buffer.concat([Buffer.from("Content-Encoding: nonce\0"), Buffer.from([1])])).subarray(0, 12);
+  const d = crypto.createDecipheriv("aes-128-gcm", cek, nonce);
+  d.setAuthTag(text.subarray(text.length - 16));
+  const out = Buffer.concat([d.update(text.subarray(0, text.length - 16)), d.final()]);
+  assert.equal(out[out.length - 1], 2); // the last record's mark
+  return out.subarray(0, -1).toString();
+}
+
+test("web push: a message is encrypted so only that browser reads it, and signed by this server", () => {
+  const b = browser();
+  const msg = JSON.stringify({ title: "Dentist", body: "10:00" });
+  assert.equal(decrypt(encrypt(msg, b.sub), b), msg);
+  const keys = loadKeys(tmp());
+  const h = vapidHeader(keys, b.sub.endpoint, "https://example.com/app", 1_800_000_000_000);
+  const [, jwt, k] = /^vapid t=([^,]+), k=(.+)$/.exec(h);
+  const [head, body, sig] = jwt.split(".");
+  assert.equal(JSON.parse(Buffer.from(body, "base64url")).aud, "https://fcm.googleapis.com");
+  const pub = crypto.createPublicKey({ key: { kty: "EC", crv: "P-256", x: b64u(Buffer.from(k, "base64url").subarray(1, 33)), y: b64u(Buffer.from(k, "base64url").subarray(33)) }, format: "jwk" });
+  assert.ok(crypto.verify("sha256", Buffer.from(`${head}.${body}`), { key: pub, dsaEncoding: "ieee-p1363" }, Buffer.from(sig, "base64url")));
+});
+
+test("web push: only the browsers' own push services are sent to", () => {
+  assert.ok(endpointOk("https://fcm.googleapis.com/fcm/send/x"));
+  assert.ok(endpointOk("https://updates.push.services.mozilla.com/wpush/v2/x"));
+  assert.ok(endpointOk("https://web.push.apple.com/x"));
+  assert.ok(endpointOk("https://wns2-db5p.notify.windows.com/w/?token=x"));
+  for (const bad of ["http://fcm.googleapis.com/x", "https://example.com/x", "https://fcm.googleapis.com.evil.example/x", "https://u:p@fcm.googleapis.com/x", "https://fcm.googleapis.com:8443/x", "https://192.0.2.2/x"])
+    assert.equal(endpointOk(bad), false, bad);
+});
+
+test("reminders: an event's own come from its calendar, the usual ones fill in, and 'none' is kept", () => {
+  const at = Date.UTC(2027, 0, 5, 9);
+  const own = newEvent("a@x", eventInput({ title: "Own", at, end: at + 3600e3, alarms: [30, 1440] }));
+  const none = newEvent("b@x", eventInput({ title: "None", at, end: at + 3600e3, alarms: [] }));
+  const plain = newEvent("c@x", eventInput({ title: "Plain", at, end: at + 3600e3 }));
+  const day = newEvent("d@x", eventInput({ title: "Day", allDay: true, day: "2027-01-05", endDay: "2027-01-06" }));
+  const s = { timed: [10], allDay: [900] };
+  const list = (t) => upcoming(parseIcs(t).events, at - 9e8, at + 9e8).map((e) => ({ ...e, uid: "x", src: "s" }));
+  assert.deepEqual(firesOf(list(own)[0], s).map((f) => f.at), [at - 30 * 60e3, at - 1440 * 60e3]);
+  assert.deepEqual(firesOf(list(none)[0], s), []);
+  assert.deepEqual(firesOf(list(plain)[0], s).map((f) => f.at), [at - 10 * 60e3]);
+  // a whole day's: the day before at 9:00 on the person's clock
+  assert.deepEqual(firesOf(list(day)[0], s, "UTC").map((f) => new Date(f.at).toISOString()), ["2027-01-04T09:00:00.000Z"]);
+  // changing the name leaves the reminders as they are
+  const again = changeEvent(own, { e: eventInput({ title: "Renamed", at, end: at + 3600e3 }), scope: "all" }).text;
+  assert.deepEqual(list(again)[0].alarms, [30, 1440]);
+  // back to the usual ones: its own are taken away, and "none" too
+  const usualAgain = changeEvent(own, { e: eventInput({ title: "Own", at, end: at + 3600e3, alarms: null }), scope: "all" }).text;
+  assert.equal(list(usualAgain)[0].alarms, undefined);
+  assert.doesNotMatch(changeEvent(none, { e: eventInput({ title: "None", at, end: at + 3600e3, alarms: null }), scope: "all" }).text, /VALARM/);
+  // its own colour, link and time zone
+  const zoned = newEvent("z@x", eventInput({ title: "Call", at, end: at + 3600e3, color: "orchid", url: "https://example.com/m", zone: "America/New_York" }));
+  const z = list(zoned)[0];
+  assert.equal(z.ownColor, "orchid"); assert.equal(z.url, "https://example.com/m"); assert.equal(z.zone, "America/New_York"); assert.equal(z.at, at);
+});
+
+test("reminders: another app's reminder (before the end, at a set time) and an event's link, colour and guests are read", () => {
+  const ics = ["BEGIN:VCALENDAR", "BEGIN:VEVENT", "UID:e@x", "DTSTART:20270105T090000Z", "DTEND:20270105T100000Z", "SUMMARY:Talk",
+    "URL:https://example.com/talk", "COLOR:url(https://tracker.example/x)", "ORGANIZER;CN=Sam:mailto:sam@example.com",
+    "ATTENDEE;CN=Ann;PARTSTAT=ACCEPTED:mailto:ann@example.com",
+    "BEGIN:VALARM", "ACTION:DISPLAY", "TRIGGER;RELATED=END:-PT15M", "END:VALARM",
+    "BEGIN:VALARM", "ACTION:AUDIO", "TRIGGER;VALUE=DATE-TIME:20270105T080000Z", "END:VALARM",
+    "END:VEVENT", "END:VCALENDAR"].join("\r\n");
+  const [e] = upcoming(parseIcs(ics).events, 0, Date.UTC(2028, 0));
+  assert.deepEqual(e.alarms, [-45, 60]);
+  assert.equal(e.url, "https://example.com/talk");
+  assert.equal(e.ownColor, undefined); // not a colour: never used as one
+  assert.deepEqual(e.organizer, { email: "sam@example.com", name: "Sam" });
+  assert.deepEqual(e.guests, [{ email: "ann@example.com", name: "Ann", status: "accepted" }]);
+});
+
+test("reminders: due ones go to the person's browsers once, and a dropped subscription is forgotten", async () => {
+  const at = Date.UTC(2027, 0, 5, 9);
+  const calendar = { events: async () => ({ events: [{ uid: "a", src: "s1", title: "Dentist", at, end: at + 3600e3, rid: at, alarms: [10] }, { uid: "b", src: "s2", title: "Hidden", at, end: at, rid: at }] }) };
+  const sent = [];
+  const fetcher = async (url, o) => { sent.push(url); return { status: url.endsWith("gone") ? 410 : 201 }; };
+  const r = createReminders(tmp(), { calendar, fetcher, look: 0 });
+  const req = (body) => Object.assign(Readable.from([Buffer.from(JSON.stringify(body))]), { user: { id: "me" } });
+  const json = (res, code, data) => Object.assign(res, { code, data });
+  const b = browser();
+  await r["POST /api/reminders/push"](req({ subscription: b.sub }), {}, null, json);
+  await r["POST /api/reminders/push"](req({ subscription: { ...b.sub, endpoint: "https://fcm.googleapis.com/fcm/send/gone" } }), {}, null, json);
+  const bad = {};
+  await r["POST /api/reminders/push"](req({ subscription: { ...b.sub, endpoint: "https://evil.example/x" } }), bad, null, json);
+  assert.equal(bad.code, 400);
+  await r["PUT /api/reminders/settings"](req({ off: ["s2"] }), {}, null, json);
+  await r.tick(at - 10 * 60e3 - 30e3); // not yet
+  assert.equal(sent.length, 0);
+  await r.tick(at - 10 * 60e3 + 5e3);
+  assert.deepEqual(sent.sort(), ["https://fcm.googleapis.com/fcm/send/abc", "https://fcm.googleapis.com/fcm/send/gone"]);
+  await r.tick(at - 10 * 60e3 + 65e3); // already sent: not again; the gone one isn't asked again
+  assert.equal(sent.length, 2);
+  await r["POST /api/reminders/test"](req({}), {}, null, json);
+  assert.equal(sent.filter((u) => u.endsWith("gone")).length, 1);
+});

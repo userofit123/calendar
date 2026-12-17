@@ -1,0 +1,57 @@
+<script setup>
+import { ref, reactive, watch, onMounted, onUnmounted } from "vue";
+import { session } from "./core/server.js";
+import { checkSession } from "./core/session.js";
+import { choosing } from "./core/accounts.js";
+import { startLive, stopLive, tellChanged } from "./core/live.js";
+import { startDesktopApp } from "./core/desktopApp.js";
+import { startReminders, stopReminders } from "./core/reminders.js";
+import { startUpdateCheck } from "./core/update.js";
+import { startSegGlide } from "./core/segGlide.js";
+import SignIn from "./components/auth/SignIn.vue";
+import ChooseWhere from "./components/auth/ChooseWhere.vue";
+import AskDialog from "./components/AskDialog.vue";
+import CalendarApp from "./components/calendar/CalendarApp.vue";
+import SettingsPage from "./components/app/SettingsPage.vue";
+import Toasts from "./components/app/Toasts.vue";
+
+// The whole app: the calendar, full screen. Before it: where the calendar is kept (the apps' first start) and the
+// sign-in. Over it: Settings, the "are you sure?" window and the pop-ups.
+const gated = () => session.status === "out" || session.status === "setup";
+
+// The view on show (month, week, day, list), kept on this device.
+const VIEW = "calendar:view";
+const win = reactive({ cview: localStorage.getItem(VIEW) || "month" });
+watch(() => win.cview, (v) => localStorage.setItem(VIEW, v));
+
+// Settings: null when shut, else the tab to open on ("" = where it was last left).
+const settings = ref(null);
+function openSettings(tab = "") { settings.value = tab; }
+// Calendars may have changed in Settings: the calendar loads them again.
+function closeSettings() { settings.value = null; tellChanged("calendar"); }
+// Ctrl+, (Command+, on a Mac): Settings
+function down(e) {
+  if (e.key === "," && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && !gated() && !choosing()) { e.preventDefault(); settings.value === null ? openSettings() : closeSettings(); }
+}
+
+// Live updates (a change made on another device shows here at once) while signed in.
+watch(() => session.status, (s) => (s === "in" ? startLive() : stopLive()), { immediate: true });
+// Reminders on this device (core/reminders.js), while signed in.
+watch(() => session.status, (s) => (s === "in" ? startReminders() : stopReminders()), { immediate: true });
+watch(() => session.status, (s) => { if (s === "in") startUpdateCheck(); }, { immediate: true });
+
+onMounted(() => { startSegGlide(); checkSession(); startDesktopApp(); addEventListener("keydown", down); });
+onUnmounted(() => removeEventListener("keydown", down));
+</script>
+
+<template>
+  <ChooseWhere v-if="choosing()" />
+  <SignIn v-else-if="gated()" />
+  <div v-else-if="session.status === 'unknown'" class="boot" aria-busy="true" aria-label="Loading your calendar"></div>
+  <div v-else class="app">
+    <CalendarApp :win="win" @settings="openSettings" />
+    <SettingsPage v-if="settings !== null" :tab="settings" @close="closeSettings" />
+  </div>
+  <AskDialog />
+  <Toasts />
+</template>

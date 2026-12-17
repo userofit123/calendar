@@ -1,0 +1,42 @@
+{
+  "name": "calendar-desktop",
+  "productName": "Calendar",
+  "version": "0.1.0",
+  "description": "Calendar for Linux, Windows and Mac",
+  "private": true,
+  "main": "main.js",
+  "desktopName": "calendar.desktop",
+  "author": "userofit123",
+  "scripts": {
+    "start": "node prepare.mjs && electron .",
+    "files": "node prepare.mjs",
+    "dist:linux": "node prepare.mjs && electron-builder --linux --x64 --publish never",
+    "dist:win": "node prepare.mjs && electron-builder --win --x64 --publish never",
+    "dist:mac": "node prepare.mjs && electron-builder --mac --publish never"
+  },
+  "devDependencies": {
+    "electron": "^44.7.0",
+    "electron-builder": "^26.0.0"
+  },
+  "build": {
+    "appId": "app.calendar.desktop",
+    "productName": "Calendar",
+    "directories": { "output": "dist" },
+    "files": ["main.js", "preload.js", "local-server.js", "icon.png", "package.json"],
+    "extraResources": [
+      { "from": "build/web", "to": "web" },
+      { "from": "build/server", "to": "server" }
+    ],
+    "linux": {
+      "target": ["AppImage", "deb", "rpm"],
+      "category": "Office",
+      "icon": "icons",
+      "executableName": "calendar",
+      "maintainer": "userofit123 <45289144+userofit123@users.noreply.github.com>"
+    },
+    "win": { "target": ["nsis"], "icon": "icon.png" },
+    "nsis": { "oneClick": true, "perMachine": false, "artifactName": "Calendar-Setup-${version}.exe" },
+    "mac": { "target": ["dmg", "zip"], "category": "public.app-category.productivity", "icon": "icon.png" },
+    "rpm": { "fpm": ["--rpm-rpmbuild-define", "_build_id_links none"] }
+  }
+}

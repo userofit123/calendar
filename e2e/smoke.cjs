@@ -1,0 +1,94 @@
+const { chromium, devices } = require("playwright");
+// A first look at the real app in a browser: the four views, the one Settings page and its tabs, and the sidebar
+// closing cleanly. Run against a server with sign-in off and an empty data folder:
+//   npm run build && AUTH=off DATA_DIR=$(mktemp -d) PORT=8099 node server/index.js &
+//   CALENDAR_URL=http://localhost:8099/ node e2e/smoke.cjs
+const U = process.env.CALENDAR_URL ?? "http://localhost:8099/";
+let fails = 0;
+const res = (ok, m) => { if (!ok) fails++; console.log((ok ? "PASS " : "FAIL ") + m); };
+
+async function views(p, name) {
+  for (const [label, cls] of [["Week", "v-week"], ["Day", "v-day"], ["List", "v-agenda"], ["Month", "v-month"]]) {
+    await p.locator(".cal-views [role=tab]", { hasText: label === "Week" ? /Week|3 days/ : label }).click();
+    res(await p.locator(`.cal-view.${cls}`).isVisible(), `${name}: the ${label} view shows`);
+  }
+  // the keys: m w d a
+  await p.locator(".cal").focus();
+  await p.keyboard.press("w");
+  res(await p.locator(".cal-view.v-week").isVisible(), `${name}: W turns to the week`);
+  await p.keyboard.press("m");
+}
+
+async function settings(p, name) {
+  await p.locator(".cal-set").click();
+  const tabs = p.locator(".set-navb");
+  await tabs.first().waitFor();
+  const labels = (await tabs.allInnerTexts()).map((t) => t.trim());
+  res(["Calendars", "Notifications", "Appearance", "Backup", "Account", "This device"].every((l) => labels.includes(l)), `${name}: one Settings page with every tab (${labels.join(", ")})`);
+  for (const l of labels) {
+    await tabs.filter({ hasText: l }).click();
+    res(await p.locator(".set-body").isVisible(), `${name}: the ${l} tab opens`);
+  }
+  await p.locator("[aria-label='Close settings']").click();
+  res(await p.locator(".set-navb").count() === 0, `${name}: Settings closes`);
+}
+
+async function sidebar(p) {
+  const btn = p.locator(".cal-sidebtn");
+  if (await p.locator(".cal").evaluate((e) => e.classList.contains("side-shut"))) await btn.click();
+  await p.waitForTimeout(600);
+  await btn.click();
+  // 60 ms into closing: nothing of the side may show over the month
+  await p.waitForTimeout(60);
+  const over = await p.evaluate(() => {
+    const side = document.querySelector(".cal-side").getBoundingClientRect(), view = document.querySelector(".cal-view").getBoundingClientRect();
+    const st = getComputedStyle(document.querySelector(".cal-side"));
+    return { gap: side.right - view.left, clip: st.overflow === "clip" || st.overflowX === "clip" || st.overflow === "hidden" };
+  });
+  res(over.gap <= 1 && over.clip, `desktop: the sidebar stays out of the month while it closes (${JSON.stringify(over)})`);
+  await btn.click();
+}
+
+// The phone: the whole-screen month first, a day's list after a tap, Back to the whole month; the sidebar over
+// the whole screen, closed by a tap beside it.
+async function phoneMonth(p) {
+  await p.locator(".cal-views button", { hasText: "Month" }).click();
+  res(await p.locator(".mg.named").isVisible() && (await p.locator(".cal-daylist").count()) === 0, "phone: the month fills the screen");
+  await p.locator(".mg-day").nth(10).click();
+  res(await p.locator(".cal-daylist").isVisible(), "phone: a tapped day shows its list");
+  await p.goBack();
+  await p.waitForTimeout(300);
+  res(await p.locator(".mg.named").isVisible(), "phone: Back goes to the whole month");
+  await p.locator(".cal-sidebtn").click();
+  await p.waitForTimeout(500);
+  const box = await p.locator(".cal-side").boundingBox(), page = await p.locator(".cal").boundingBox();
+  res(Math.abs(box.y - page.y) < 2 && Math.abs(box.height - page.height) < 2, "phone: the sidebar is full height");
+  await p.locator(".cal-scrim").click({ position: { x: page.width - 10, y: page.height / 2 } });
+  await p.waitForTimeout(500);
+  res(!(await p.locator(".cal-side.open").count()), "phone: a tap beside the sidebar closes it");
+}
+
+(async () => {
+  const b = await chromium.launch();
+  try {
+    const errors = [];
+    const desk = await b.newPage({ viewport: { width: 1280, height: 800 } });
+    desk.on("pageerror", (e) => errors.push(e.message));
+    await desk.goto(U);
+    await desk.locator(".cal-views").waitFor({ timeout: 15000 });
+    await views(desk, "desktop");
+    await settings(desk, "desktop");
+    await sidebar(desk);
+    const ctx = await b.newContext({ ...devices["Pixel 7"] });
+    const phone = await ctx.newPage();
+    phone.on("pageerror", (e) => errors.push(e.message));
+    await phone.goto(U);
+    await phone.locator(".cal-views").waitFor({ timeout: 15000 });
+    await views(phone, "phone");
+    await phoneMonth(phone);
+    res(errors.length === 0, `no errors in the page${errors.length ? ": " + errors.join(" | ") : ""}`);
+  } catch (e) { fails++; console.log("FAIL " + e.message); }
+  await b.close();
+  console.log(fails ? `${fails} failed` : "all passed");
+  process.exit(fails ? 1 : 0);
+})();
