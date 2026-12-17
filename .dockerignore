@@ -1,0 +1,13 @@
+# Only what the image needs: the app's source and the server. Never your data or local builds.
+.git
+.github
+node_modules
+android
+desktop
+dist
+data
+test
+*.log
+.env
+.env.*
+docker-compose*.yml

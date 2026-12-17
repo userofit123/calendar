@@ -1,0 +1,304 @@
+// Who may use Calendar. People sign in with a name and password; the first person to open a new server
+// creates the first account (and may add others). Behind a login service (Authelia, Authentik...) the name
+// can come from its header instead (AUTH_HEADER=Remote-User), but only on requests that come through the
+// proxies listed in TRUSTED_PROXIES: anyone else could simply send that header. AUTH=off turns sign-in off.
+import fs from "node:fs";
+import net from "node:net";
+import path from "node:path";
+import crypto from "node:crypto";
+import { promisify } from "node:util";
+import { bodyJson } from "./net.js";
+
+const DAY = 86_400_000;
+const KEEP = 90 * DAY; // a device stays signed in this long after it was last used
+const scrypt = promisify(crypto.scrypt);
+// scrypt runs in the thread pool: many sign-in attempts don't hold up everyone else.
+const hashOf = async (pw, salt) => (await scrypt(String(pw), salt, 64)).toString("hex");
+const sameName = (a, b) => String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
+
+// "::ffff:10.0.0.2" (IPv4 seen by an IPv6 socket) is the same address as "10.0.0.2".
+const plainIp = (a) => String(a ?? "").replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/i, "");
+
+// TRUSTED_PROXIES: "172.18.0.0/16, 10.0.0.5, fd00::/8" → a test for an address, or null when the list is empty.
+export function proxyList(spec) {
+  const list = new net.BlockList();
+  let any = false;
+  for (const part of String(spec ?? "").split(/[\s,]+/).filter(Boolean)) {
+    let [ip, bits] = part.split("/");
+    if (plainIp(ip) !== ip) { ip = plainIp(ip); if (bits !== undefined) bits = Number(bits) - 96; } // ::ffff:a.b.c.d/120
+    const type = net.isIPv6(ip) ? "ipv6" : net.isIPv4(ip) ? "ipv4" : null;
+    if (!type || (bits !== undefined && !(Number(bits) >= 0))) continue;
+    if (bits === undefined) list.addAddress(ip, type); else list.addSubnet(ip, Number(bits), type);
+    any = true;
+  }
+  if (!any) return null;
+  return (addr) => {
+    const a = plainIp(addr);
+    return net.isIPv4(a) ? list.check(a, "ipv4") : net.isIPv6(a) ? list.check(a, "ipv6") : false;
+  };
+}
+
+// For the desktop app's local account (desktop/local-server.js), only while its server isn't running: makes sure
+// the person named (or else the first admin with a password) has this password, setting it when it doesn't match.
+// Returns that person's name, or null when there is nobody yet (the server's setup makes them).
+export async function ensurePassword(dir, name, password) {
+  const f = path.join(dir, "users.json");
+  let users;
+  try { users = JSON.parse(fs.readFileSync(f, "utf8")); } catch { return null; }
+  if (!Array.isArray(users)) return null;
+  const u = users.find((x) => x.hash && sameName(x.name, name)) ?? users.find((x) => x.hash && x.id === "me") ?? users.find((x) => x.hash && x.admin);
+  if (!u) return null;
+  const a = Buffer.from(await hashOf(password, u.salt), "hex"), b = Buffer.from(u.hash, "hex");
+  if (a.length === b.length && crypto.timingSafeEqual(a, b)) return u.name;
+  u.salt = crypto.randomBytes(16).toString("hex");
+  u.hash = await hashOf(password, u.salt);
+  fs.writeFileSync(f + ".tmp", JSON.stringify(users, null, 1), { mode: 0o600 });
+  fs.renameSync(f + ".tmp", f);
+  return u.name;
+}
+
+export function createAuth(dir, {
+  mode = process.env.AUTH ?? "on", header = process.env.AUTH_HEADER, trustedProxies = process.env.TRUSTED_PROXIES,
+  log = () => {}, warn = (m) => console.warn(m), say = (m) => console.log(m),
+  setupCode = process.env.CALENDAR_SETUP_CODE,
+} = {}) {
+  const file = (n) => path.join(dir, n);
+  const read = (n, def) => { try { return JSON.parse(fs.readFileSync(file(n), "utf8")); } catch { return def; } };
+  // Only the server's own user can read these (passwords' hashes, sessions, keys).
+  const write = (n, v) => { fs.writeFileSync(file(n) + ".tmp", JSON.stringify(v, null, 1), { mode: 0o600 }); fs.renameSync(file(n) + ".tmp", file(n)); };
+  let users = read("users.json", []);
+  // Calendar is for one person: the account made first (id "me"; from an older data folder, the first admin).
+  // Nobody else can sign in, and there is no way to add anyone.
+  const owner = () => users.find((x) => x.id === "me") ?? users.find((x) => x.admin) ?? null;
+  if (users.length > 1) warn(`Calendar is for one person. Only the first account can sign in; the other ${users.length - 1} in users.json are not used.`);
+  // Sessions are kept by their token's fingerprint (sha256), never the token itself: a copy of sessions.json
+  // can't be used to sign in. Tokens kept by older versions are changed over on start.
+  const sha = (t) => crypto.createHash("sha256").update(String(t)).digest("hex");
+  let sessions = read("sessions.json", {});
+  if (Object.keys(sessions).some((k) => !/^[a-f0-9]{64}$/.test(k))) {
+    sessions = Object.fromEntries(Object.entries(sessions).map(([k, v]) => [/^[a-f0-9]{64}$/.test(k) ? k : sha(k), v]));
+    write("sessions.json", sessions);
+  }
+
+  const off = mode === "off";
+  const trusted = proxyList(trustedProxies);
+  const fromProxy = (req) => !!trusted && trusted(req.socket?.remoteAddress);
+  if (header && !off && !trusted) {
+    warn(`Calendar: AUTH_HEADER is set but TRUSTED_PROXIES is not, so the ${header} header is ignored and people sign in with a password. ` +
+      "Set TRUSTED_PROXIES to your login proxy's address (for example 172.18.0.0/16) to use it.");
+    header = null;
+  }
+
+  const DUMMY = { salt: "0".repeat(32), hash: "0".repeat(128) };
+  const okPassword = async (u, pw) => {
+    const a = Buffer.from(await hashOf(pw, (u ?? DUMMY).salt), "hex"), b = Buffer.from((u ?? DUMMY).hash, "hex");
+    return !!u && a.length === b.length && crypto.timingSafeEqual(a, b);
+  };
+  const pub = (u) => u && { id: u.id, name: u.name, admin: !!u.admin };
+  const ME = { id: "me", name: "Me", admin: true, via: "off" };
+  const same = sameName;
+
+  // Too many wrong passwords: from one address (8 a minute), or for one name from anywhere (20 in 15 minutes).
+  const tries = new Map();
+  const blocked = (k) => { const t = tries.get(k); return !!t && t.n >= t.max && Date.now() - t.at < t.win; };
+  const failed = (k, max, win) => { const t = tries.get(k); tries.set(k, t && Date.now() - t.at < win ? { ...t, n: t.n + 1 } : { n: 1, at: Date.now(), max, win }); };
+
+  // Old sessions and old counts are forgotten, so neither grows forever.
+  function prune() {
+    let gone = 0;
+    for (const [t, s] of Object.entries(sessions)) if (Date.now() - s.at > KEEP) { delete sessions[t]; gone++; }
+    if (gone) write("sessions.json", sessions);
+    for (const [k, t] of tries) if (Date.now() - t.at >= t.win) tries.delete(k);
+  }
+  prune();
+  setInterval(prune, 3_600_000).unref?.();
+
+  // The device a sign-in came from, as its browser describes itself (kept with the session).
+  const deviceOf = (req) => String(req.headers?.["user-agent"] ?? "").slice(0, 160) || null;
+  function newSession(u, req) {
+    const token = crypto.randomBytes(32).toString("base64url");
+    sessions[sha(token)] = { user: u.id, at: Date.now(), made: Date.now(), device: String(req.headers["user-agent"] ?? "").slice(0, 160) };
+    write("sessions.json", sessions);
+    return token;
+  }
+  // The token goes in the Authorization header. Only the live connection and wallpaper pictures can't send
+  // headers (EventSource, <img>), so only they may carry it in the address, where it can end up in logs.
+  const IN_ADDRESS = ["/api/events", "/api/wallpaper"];
+  const tokenOf = (req, url) => req.headers.authorization?.match(/^Bearer (.+)$/)?.[1]
+    ?? ((req.method ?? "GET") === "GET" && IN_ADDRESS.includes(url.pathname) ? url.searchParams.get("token") : null);
+
+  // The person named by the login service's header: only accounts it made (never a password account).
+  const clashed = new Set(); // said once, not on every request
+  function proxyUser(name) {
+    name = String(name).trim().slice(0, 40);
+    if (!name) return null;
+    let u = owner();
+    if (u && !same(u.name, name)) { if (!clashed.has("other:" + name)) clashed.add("other:" + name) && warn("Calendar: the login service names someone other than this calendar's owner; only the owner can use it."); return null; }
+    if (u && !u.proxy) { if (!clashed.has(u.id)) clashed.add(u.id) && warn(`Calendar: the login service says "${name}", but that is a password account here, so it isn't used.`); return null; }
+    if (!u) {
+      u = { id: "me", name, admin: true, proxy: true };
+      users.push(u); write("users.json", users);
+      code = null; fs.rmSync(codeFile, { force: true }); // the account is made: no setup code any more
+      log({ user: u.name, what: "Signed in for the first time through the login service" });
+    }
+    return u;
+  }
+
+  // The login service signs people in itself, so Calendar only sees their requests: each person from each address
+  // is logged as signed in once every 12 hours (at most 500 remembered).
+  const seen = new Map();
+  function seenThroughProxy(u, req) {
+    const ip = ipOf(req), key = u.id + " " + ip;
+    if (Date.now() - (seen.get(key) ?? 0) < 12 * 3600_000) return;
+    seen.delete(key); seen.set(key, Date.now());
+    if (seen.size > 500) seen.delete(seen.keys().next().value);
+    log({ kind: "signin", user: u.name, what: "Signed in through the login service", ip, device: deviceOf(req) });
+  }
+
+  // The person making this request, or null. `via` says how they were recognised: "header" (the login
+  // service), "password" (this device signed in) or "off" (sign-in is off).
+  function who(req, url) {
+    if (off) return ME;
+    if (header && fromProxy(req)) {
+      const name = req.headers[header.toLowerCase()];
+      const u = name && proxyUser(name);
+      if (u) { seenThroughProxy(u, req); return { ...pub(u), via: "header" }; }
+    }
+    const t = tokenOf(req, url);
+    const s = t && sessions[sha(t)];
+    if (!s || Date.now() - s.at > KEEP) return null;
+    const u = owner();
+    if (!u || u.id !== s.user) return null;
+    if (Date.now() - s.at > DAY) { s.at = Date.now(); write("sessions.json", sessions); }
+    return { ...pub(u), via: "password" };
+  }
+
+  const body = (req) => bodyJson(req, 20_000);
+  // The visitor's address. X-Forwarded-For is only believed when a trusted proxy sent it (anyone can write one);
+  // read from the right, the first address that isn't one of our proxies is the visitor.
+  function ipOf(req) {
+    const sock = plainIp(req.socket?.remoteAddress);
+    if (!fromProxy(req) || !req.headers["x-forwarded-for"]) return sock;
+    const chain = String(req.headers["x-forwarded-for"]).split(",").map((s) => plainIp(s.trim())).filter(Boolean);
+    for (let i = chain.length - 1; i >= 0; i--) if (!trusted(chain[i])) return chain[i];
+    return chain[0] ?? sock;
+  }
+  const goodName = (n) => typeof n === "string" && n.trim().length >= 1 && n.trim().length <= 40;
+  const goodPw = (p) => typeof p === "string" && p.length >= 8;
+  let settingUp = false;
+
+  // The very first account needs a one-time code from the server's log (or CALENDAR_SETUP_CODE), so nobody else on
+  // the network, or a web page the owner happens to visit, can make it first. Also kept in DATA_DIR/setup-code.txt.
+  let code = null;
+  const codeFile = file("setup-code.txt");
+  if (!off && !users.length) {
+    code = String(setupCode ?? "").trim() || crypto.randomBytes(6).toString("hex").toUpperCase().replace(/(.{4})(?=.)/g, "$1-");
+    try { fs.writeFileSync(codeFile, code + "\n", { mode: 0o600 }); } catch {}
+    say(`Calendar: no account yet. The setup code for the first account is ${code}`);
+  }
+  // Dashes, spaces and small letters don't matter when it's typed.
+  const norm = (c) => Buffer.from(String(c ?? "").toUpperCase().replace(/[^A-Z0-9]/g, ""));
+  const codeOk = (c) => { const a = norm(c), b = norm(code); return !!code && a.length === b.length && crypto.timingSafeEqual(a, b); };
+
+  // Attempts in progress, per address and per name: a flood sent all at once is turned away, not raced past the count.
+  const busy = new Map();
+  const take = (keys) => { if (keys.some((k) => (busy.get(k) ?? 0) >= 2)) return false; for (const k of keys) busy.set(k, (busy.get(k) ?? 0) + 1); return true; };
+  const give = (keys) => { for (const k of keys) { const n = (busy.get(k) ?? 1) - 1; if (n > 0) busy.set(k, n); else busy.delete(k); } };
+  // An attempt is counted before the password is checked; a right one gives back only its own count.
+  const unfail = (k) => { const t = tries.get(k); if (t && t.n > 1) t.n--; else tries.delete(k); };
+  // What a wrong sign-in logs as the name: an account's own name, or what was typed, shortened. Nothing when it
+  // looks like a password typed into the wrong box (spaces, or long).
+  const shownName = (typed) => {
+    const t = String(typed ?? "").trim();
+    const u = users.find((x) => same(x.name, t));
+    if (u) return u.name;
+    return /\s/.test(t) || t.length > 40 ? "(not shown)" : t.slice(0, 20);
+  };
+
+  const routes = {
+    // What the sign-in screen needs to know. Open to everyone.
+    "GET /api/auth/status": (req, res, url, send) => {
+      const user = who(req, url);
+      send(res, 200, { mode: off ? "off" : "on", setup: !off && !users.length, user, via: user?.via ?? null });
+    },
+    // The very first account (only while there is none). Two people trying at once: only the first one wins.
+    "POST /api/auth/setup": async (req, res, url, send) => {
+      if (off || users.length || settingUp) return send(res, 409, { error: "already-set-up" });
+      const ip = ipOf(req);
+      if (blocked("ip:" + ip)) return send(res, 429, { error: "wait" });
+      settingUp = true;
+      try {
+        const b = await body(req);
+        if (!codeOk(b.code)) {
+          failed("ip:" + ip, 8, 60_000);
+          log({ kind: "signin", user: shownName(b.name), what: "Wrong setup code", ip, device: deviceOf(req), level: "warn" });
+          return send(res, 403, { error: "setup-code" });
+        }
+        if (!goodName(b.name) || !goodPw(b.password)) return send(res, 400, { error: "weak" });
+        const salt = crypto.randomBytes(16).toString("hex");
+        const u = { id: "me", name: b.name.trim(), salt, hash: await hashOf(b.password, salt), admin: true };
+        if (users.length) return send(res, 409, { error: "already-set-up" }); // a login-service account came first
+        users.push(u); write("users.json", users);
+        code = null; fs.rmSync(codeFile, { force: true });
+        log({ user: u.name, what: "Created the first account" });
+        send(res, 200, { token: newSession(u, req), user: pub(u) });
+      } finally { settingUp = false; }
+    },
+    "POST /api/auth/login": async (req, res, url, send) => {
+      const ip = ipOf(req);
+      if (blocked("ip:" + ip)) return send(res, 429, { error: "wait" });
+      const b = await body(req);
+      const name = String(b.name ?? "").trim().toLowerCase().slice(0, 40);
+      const keys = ["ip:" + ip, "name:" + name];
+      if (blocked(keys[1]) || !take(keys)) return send(res, 429, { error: "wait" });
+      try {
+        failed(keys[0], 8, 60_000);
+        failed(keys[1], 20, 15 * 60_000);
+        const o = owner(), u = o?.hash && same(o.name, name) ? o : null;
+        if (!(await okPassword(u, b.password ?? ""))) { // unknown names take as long as known ones
+          log({ user: shownName(b.name), what: "Wrong name or password", ip, device: deviceOf(req), level: "warn" });
+          return send(res, 401, { error: "wrong" });
+        }
+        // the address's earlier wrong tries still count: one good account doesn't reset them for everyone there
+        unfail(keys[0]); tries.delete(keys[1]);
+        log({ user: u.name, what: "Signed in", ip, device: deviceOf(req) });
+        send(res, 200, { token: newSession(u, req), user: pub(u) });
+      } finally { give(keys); }
+    },
+    "POST /api/auth/logout": async (req, res, url, send) => {
+      const b = await body(req);
+      const me = who(req, url);
+      if (b.everywhere && me) { for (const [t, s] of Object.entries(sessions)) if (s.user === me.id) delete sessions[t]; }
+      else { const t = tokenOf(req, url); if (t) delete sessions[sha(t)]; }
+      write("sessions.json", sessions);
+      if (me) log({ user: me.name, what: b.everywhere ? "Signed out on every device" : "Signed out" });
+      send(res, 200, { ok: true });
+    },
+    // A new password signs out every other device (someone who knew the old one may be signed in there).
+    "POST /api/auth/password": async (req, res, url, send) => {
+      const me = users.find((x) => x.id === who(req, url)?.id);
+      if (!me?.hash) return send(res, 401, { error: "wrong" });
+      const key = "name:" + me.name.toLowerCase();
+      if (blocked(key) || !take([key])) return send(res, 429, { error: "wait" });
+      try {
+        const b = await body(req);
+        failed(key, 20, 15 * 60_000);
+        if (!(await okPassword(me, b.old ?? ""))) return send(res, 401, { error: "wrong" });
+        unfail(key);
+        if (!goodPw(b.password)) return send(res, 400, { error: "weak" });
+        const salt = crypto.randomBytes(16).toString("hex");
+        me.hash = await hashOf(b.password, salt); me.salt = salt;
+        write("users.json", users);
+        const mine = sha(tokenOf(req, url));
+        for (const [t, s] of Object.entries(sessions)) if (s.user === me.id && t !== mine) delete sessions[t];
+        write("sessions.json", sessions);
+        log({ user: me.name, what: "Changed their password" });
+        send(res, 200, { ok: true });
+      } finally { give([key]); }
+    },
+  };
+  return {
+    routes, who, off, ipOf, setupCode: () => code,
+    list: () => (off ? [pub(ME)] : owner() ? [pub(owner())] : []),
+  };
+}

@@ -1,0 +1,76 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { Readable } from "node:stream";
+import { createAuth } from "../server/auth.js";
+
+const dir = () => fs.mkdtempSync(path.join(os.tmpdir(), "hd-auth-"));
+function caller(auth) {
+  return (key, { body, token, query = "" } = {}) => new Promise((resolve) => {
+    // the first account needs the setup code from the server's log
+    if (key === "POST /api/auth/setup" && body) body = { code: auth.setupCode(), ...body };
+    const req = Readable.from(body ? [JSON.stringify(body)] : []);
+    req.headers = token ? { authorization: "Bearer " + token } : {};
+    req.socket = { remoteAddress: "10.0.0.9" };
+    auth.routes[key](req, {}, new URL("http://x/" + query), (_, code, data) => resolve({ code, data }));
+  });
+}
+
+test("the one account: set up, sign in, wrong password, sign out everywhere", async () => {
+  const log = [];
+  const auth = createAuth(dir(), { mode: "on", log: (e) => log.push(e.what) });
+  const call = caller(auth);
+  assert.equal((await call("GET /api/auth/status")).data.setup, true);
+  assert.equal((await call("POST /api/auth/setup", { body: { name: "Dana", password: "short" } })).code, 400);
+  const first = await call("POST /api/auth/setup", { body: { name: "Dana", password: "a long secret" } });
+  assert.equal(first.data.user.id, "me");
+  assert.equal(first.data.user.admin, true);
+  assert.equal((await call("POST /api/auth/setup", { body: { name: "Eve", password: "another one" } })).code, 409, "only once");
+  assert.equal((await call("POST /api/auth/login", { body: { name: "dana", password: "nope nope" } })).code, 401);
+  const again = await call("POST /api/auth/login", { body: { name: "dana", password: "a long secret" } });
+  assert.equal(again.code, 200);
+  const who = (token) => auth.who({ headers: { authorization: "Bearer " + token } }, new URL("http://x/"));
+  assert.equal(who(again.data.token).name, "Dana");
+  assert.equal(who("made-up"), null);
+  assert.equal(auth.routes["POST /api/auth/users"], undefined, "nobody else can be added");
+  await call("POST /api/auth/logout", { token: first.data.token, body: { everywhere: true } });
+  assert.equal(who(again.data.token), null, "signed out on every device");
+  assert.ok(log.includes("Wrong name or password"));
+});
+
+test("too many wrong passwords: wait", async () => {
+  const auth = createAuth(dir(), { mode: "on" });
+  const call = caller(auth);
+  await call("POST /api/auth/setup", { body: { name: "Dana", password: "a long secret" } });
+  for (let i = 0; i < 8; i++) await call("POST /api/auth/login", { body: { name: "Dana", password: "wrong guess" } });
+  assert.equal((await call("POST /api/auth/login", { body: { name: "Dana", password: "a long secret" } })).code, 429);
+});
+
+test("sign-in off, and the name from a login service", () => {
+  assert.equal(createAuth(dir(), { mode: "off" }).who({ headers: {} }, new URL("http://x/")).id, "me");
+  const auth = createAuth(dir(), { mode: "on", header: "Remote-User", trustedProxies: "10.0.0.1" });
+  const viaProxy = (name) => auth.who({ headers: { "remote-user": name }, socket: { remoteAddress: "10.0.0.1" } }, new URL("http://x/"));
+  assert.equal(viaProxy("kim").admin, true, "the first one is the owner");
+  assert.equal(viaProxy("kim").id, "me");
+  assert.equal(viaProxy("lee"), null, "nobody else, even through the login service");
+});
+
+test("a data folder with more than one account: only the owner signs in", async () => {
+  const d = dir();
+  const auth0 = createAuth(d, { mode: "on" });
+  const call0 = caller(auth0);
+  await call0("POST /api/auth/setup", { body: { name: "Dana", password: "a long secret" } });
+  const users = JSON.parse(fs.readFileSync(path.join(d, "users.json"), "utf8"));
+  users.push({ ...users[0], id: "someone", name: "Sam", admin: false }); // the same password, from an older version
+  fs.writeFileSync(path.join(d, "users.json"), JSON.stringify(users));
+  const warned = [];
+  const auth = createAuth(d, { mode: "on", warn: (m) => warned.push(m) });
+  const call = caller(auth);
+  assert.equal((await call("POST /api/auth/login", { body: { name: "Sam", password: "a long secret" } })).code, 401);
+  assert.equal((await call("POST /api/auth/login", { body: { name: "Dana", password: "a long secret" } })).code, 200);
+  assert.deepEqual(auth.list().map((u) => u.id), ["me"]);
+  assert.ok(warned.some((m) => m.includes("for one person")));
+});
+

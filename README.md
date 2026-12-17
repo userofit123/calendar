@@ -1,0 +1,127 @@
+# Calendar
+
+A self-hosted calendar that brings your calendars together in one place: CalDAV calendars you can read and edit,
+`.ics` / webcal links, public holidays, and events that other apps send in.
+
+It runs as a small Node server (no runtime dependencies) with a web app on top, and installs on every device:
+a Docker container for the server, a web app you can install from the browser, desktop apps for Linux, Windows and
+macOS, and an Android app.
+
+## Run the server with Docker
+
+```sh
+git clone https://github.com/userofit123/calendar.git
+cd calendar
+docker compose up -d --build
+docker compose logs calendar   # shows the one-time setup code for the first account
+```
+
+Open `http://<server>:8080`, enter the setup code and choose a name and password. Your settings are kept in `./data`.
+
+Options are in [`docker-compose.yml`](docker-compose.yml): your own setup code (`CALENDAR_SETUP_CODE`), sign-in through a
+login proxy (`AUTH_HEADER` with `TRUSTED_PROXIES`), and an optional read-only Docker socket proxy that lets Calendar
+suggest CalDAV servers running in other containers.
+
+### HTTPS
+
+Calendar's sign-in sends a password and then a sign-in key with every request, so anything other than your own
+computer should reach it over HTTPS. Two ways:
+
+- **A reverse proxy** (Caddy, Traefik, nginx, Nginx Proxy Manager…) that does HTTPS in front of Calendar. Keep port
+  8080 closed to everything but the proxy, and set `BEHIND_HTTPS_PROXY=1` to hush the start-up warning.
+- **Its own certificate:** set `TLS_CERT` and `TLS_KEY` to a certificate and its key (PEM files, mounted into the
+  container), and Calendar serves HTTPS itself on the same port.
+
+Browsers only show notifications, and only install the web app, on an https address (or `localhost`). The app warns
+on the sign-in screen and in Settings when the connection is plain http.
+
+### Saved passwords
+
+CalDAV passwords and Priore keys that Calendar keeps are encrypted in its settings files, with a key in
+`data/secret.key` (made the first time). Keep that file with your backups of `data/`, or set `CALENDAR_SECRET_KEY`
+(64 hex characters, for example from `openssl rand -hex 32`) to keep the key apart from the data.
+
+### One person
+
+Calendar is for one person: the account made on the first start is the only one that can sign in (through a login
+service too), and there is no way to add anyone else. That person can add as many calendars as they like.
+
+CalDAV servers that Calendar finds in Docker and that use a certificate of their own are trusted the first time they
+are used, and from then on only that certificate is accepted.
+
+### Updates
+
+Settings → This device shows when a newer Calendar is out, and the desktop and Android apps say so once. While the
+repository is private, GitHub only answers with a token: set `RELEASE_TOKEN` (a fine-grained token that can only read
+this repository's contents), or paste one in that settings tab. It stays on the server.
+
+## Install it on your devices
+
+- **Any browser (PWA):** open the server's address and choose *Install* (Chrome, Edge) or *Add to Home Screen* (Safari).
+- **Desktop (Linux, Windows, macOS):** download the installer from the repository's Releases, or build it (below).
+  The desktop app can connect to your server, or keep a calendar on the computer itself with its own built-in server.
+- **Android:** install the APK from Releases, or build it (below), then enter your server's address.
+
+## Calendars you can add
+
+- **CalDAV** (Radicale, Baïkal, Nextcloud and others): read and write.
+- **Links** (`.ics` / webcal, such as a shared Google or Outlook calendar): read only.
+- **Public holidays:** pick the countries you want.
+- **Feeds:** another app sends events with `POST /api/calendar/feed`, using the key the calendar shows once:
+
+  ```sh
+  curl -X POST http://<server>:8080/api/calendar/feed \
+    -H "Authorization: Bearer <calendar key>" -H "Content-Type: application/json" \
+    -d '{"events":[{"id":"1","title":"Example","start":"2027-01-01"}]}'
+  ```
+
+## Develop
+
+Needs Node 22.
+
+```sh
+npm install
+npm start        # the server on :8080 (data in ./data)
+npm run dev      # the web app with live reload, in another terminal
+npm test
+npm run build    # the web app into dist/
+npm run build:demo  # a demo with no server into dist-demo/ (made-up events, kept in the browser)
+```
+
+Screen checks (needs Playwright: `npm i --no-save playwright && npx playwright install chromium`):
+
+```sh
+npm run build && AUTH=off DATA_DIR=$(mktemp -d) PORT=8099 node server/index.js &
+CALENDAR_URL=http://localhost:8099/ node e2e/smoke.cjs
+```
+
+GitHub can run the tests, both builds, the screen checks and an Android compile: Actions › Checks › Run workflow.
+
+### Desktop app
+
+```sh
+npm run build
+cd desktop && npm install
+npm start                  # run it
+npm run dist:linux         # AppImage, deb, rpm   (also dist:win, dist:mac)
+```
+
+Installers are written to `desktop/dist/`.
+
+### Android app
+
+Needs the Android SDK and Java 17.
+
+```sh
+npm run build
+cd android && npm install && npm run sync
+cd android && ./gradlew assembleDebug   # app/build/outputs/apk/debug/app-debug.apk
+```
+
+To sign a release build, set `CALENDAR_KEYSTORE`, `CALENDAR_KEYSTORE_PASSWORD` and optionally `CALENDAR_KEY_ALIAS` /
+`CALENDAR_KEY_PASSWORD`, then run `./gradlew assembleRelease`.
+
+### Releases
+
+The GitHub Actions workflows run only when started by hand: **CI** tests and builds everything, and **Release** builds
+every installer for a version tag (for example `v0.2.0`) and attaches them to a GitHub release.

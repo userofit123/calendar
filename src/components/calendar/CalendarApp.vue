@@ -1,0 +1,851 @@
+<script setup>
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { call } from "../../core/server.js";
+import Icon from "../Icon.vue";
+import MonthGrid from "./MonthGrid.vue";
+import EventPanel from "./EventPanel.vue";
+import { phone } from "../../core/device.js";
+import { useSheetSwipe } from "../../lib/sheetSwipe.js";
+import { canShift, shiftEvent, shiftedDays } from "../../lib/calendarMove.js";
+import { useDayDrag } from "../../lib/dayDrag.js";
+import { useListDrag } from "../../lib/listDrag.js";
+import { notes, toast } from "../../stores/notes.js";
+import { useChanges } from "../../core/live.js";
+import PrioreMark from "./PrioreMark.vue";
+import PriorePlace from "../priore/PriorePlace.vue";
+import { isPrioreEvent } from "../../lib/priore.js";
+import { forApp } from "../../lib/appKeys.js";
+import { useBack, useBackTrail } from "../../core/back.js";
+import { animate, movePx, moves, EASE } from "../../core/motion.js";
+import { addDays, addMonths, startOfDay, startOfWeek, monthDays, eventsOn, layoutDay, isLong, span, timeOf, colorOf, sameDay, dayKey, minutesOf, problemText, searchEvents, byPlace } from "../../lib/calendar.js";
+
+// The Calendar app: every calendar the person has (server, holidays, links, Priore tasks, other apps) in one place,
+// as a month, a week, a day or a list of what's coming. CalDAV calendars can be written to.
+const props = defineProps({ win: Object });
+const emit = defineEmits(["settings"]);
+// Adding or changing calendars happens in Settings, on its Calendars tab.
+const manage = () => emit("settings", "calendars");
+const win = props.win ?? reactive({});
+win.cview ??= "month";
+const label = (v) => (v.id === "week" && small.value ? "3 days" : v.label);
+const VIEWS = [{ id: "month", label: "Month", key: "m" }, { id: "week", label: "Week", key: "w" }, { id: "day", label: "Day", key: "d" }, { id: "agenda", label: "List", key: "a" }];
+const at = ref(startOfDay(Date.now())); // the day the view is around (and the selected day)
+// A narrow view (a phone): the week is three days from the selected one (seven columns are too thin to read), a tap
+// on the month picks a day and lists it under the month, and a sideways swipe goes back or forward.
+const small = ref(false);
+const WEEK_DAYS = () => (small.value ? 3 : 7);
+const weekStart = (d) => (small.value ? d : startOfWeek(d));
+const now = ref(Date.now());
+const today = computed(() => startOfDay(now.value));
+
+// ---- What's on screen ----
+const range = computed(() => {
+  if (win.cview === "month") { const d = monthDays(at.value); return [d[0], addDays(d[41], 1)]; }
+  if (win.cview === "week") { const s = weekStart(at.value); return [s, addDays(s, WEEK_DAYS())]; }
+  if (win.cview === "day") return [at.value, addDays(at.value, 1)];
+  return [at.value, addDays(at.value, 60)];
+});
+// The period's name: a month (September 2026), a day (Wednesday, September 30), or a range of days (Sep 28 – Oct 4, 2026);
+// a week within one month is named as its month.
+const nameOf = (view, from, days) => {
+  const d = new Date(from), last = new Date(addDays(from, days - 1));
+  if (view === "month") return d.toLocaleDateString(undefined, { month: "long", year: "numeric" });
+  if (view === "day") return d.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
+  if (view === "week" && d.getMonth() === last.getMonth()) return d.toLocaleDateString(undefined, { month: "long", year: "numeric" });
+  return `${d.toLocaleDateString(undefined, { month: "short", day: "numeric" })} – ${last.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}`;
+};
+const title = computed(() => nameOf(win.cview, win.cview === "week" ? range.value[0] : at.value, win.cview === "week" ? WEEK_DAYS() : win.cview === "agenda" ? 60 : 1));
+// Every name the bar may show this year, in every view it has: each month; each month's days on each day of the week
+// (the 22nd to the 28th); ranges from each month's 28th, which run into the next month. The longest of them sets the
+// bar's lines (fitBar), so they follow the window and never the view or the date shown.
+// The names of one view are also the title's width (viewNames): the arrows either side of it stay put while paging.
+const year = computed(() => new Date(at.value).getFullYear());
+const namesOf = (view) => {
+  const out = new Set();
+  for (let m = 0; m < 12; m++) {
+    const first = new Date(year.value, m, 1).getTime();
+    if (view === "day") for (let i = 21; i < 28; i++) out.add(nameOf(view, addDays(first, i), 1));
+    else if (view === "month") out.add(nameOf(view, first, 1));
+    else out.add(nameOf(view, addDays(first, 27), view === "week" ? 7 : 60));
+  }
+  return [...out];
+};
+const allNames = computed(() => [...new Set(VIEWS.map((v) => v.id).flatMap(namesOf))]);
+const viewNames = computed(() => namesOf(win.cview));
+// The same, shorter, for when the whole of it doesn't fit: Sep 2026; Wed, Sep 16; Sep 16 – Nov 14.
+const shortTitle = computed(() => {
+  const d = new Date(at.value), say = (t, o) => new Date(t).toLocaleDateString(undefined, o);
+  if (win.cview === "month") return say(d, { month: "short", year: "numeric" });
+  if (win.cview === "day") return say(d, { weekday: "short", month: "short", day: "numeric" });
+  const [s, e] = range.value, last = addDays(e, -1);
+  if (win.cview === "week" && new Date(s).getMonth() === new Date(last).getMonth()) return say(s, { month: "short", year: "numeric" });
+  return `${say(s, { month: "short", day: "numeric" })} – ${say(last, { month: "short", day: "numeric" })}`;
+});
+const titleEl = ref(null), barEl = ref(null), nowEl = ref(null), allEl = ref(null);
+const titleCut = ref(false);
+const barTwo = ref(false); // the bar in two lines (calendar.css, .cal-bar.two)
+// One line or two. One line holds every item at its full size and the longest name in allNames (measured in a hidden copy
+// of the title, at one line's size); where it doesn't, two lines: the sidebar's button, the name between its arrows and
+// Today, then the views, search, Refresh, the calendars and + (calendar.css). Today keeps its place while it is hidden
+// (the date on show has today in it), so it never changes the lines. So the lines change with the window only, never
+// with the view or the date, and Refresh is never dropped to make one line. The one line's need is measured with the
+// bar put in one line at its own width for that moment (no element is added or removed, nothing is painted in between); while searching
+// the box stands in the name's place, so the need measured before it opened is kept.
+// In two lines (and a phone's grid, always two lines), the name has what the first line leaves it: there the short name
+// (Wed, Sep 30) shows only when the whole name of the date on show doesn't fit.
+// Run when the window, an item's size, the names (a font loading) or the bar's items change, and at once: so nothing is
+// painted in a layout it then leaves.
+let oneNeeds = 0;
+function fitBar() {
+  const bar = barEl.value, h = titleEl.value;
+  if (!bar || !h || !allEl.value) return;
+  const grid = getComputedStyle(bar).display === "grid";
+  if (!grid && !searching.value) {
+    bar.classList.remove("two");
+    bar.style.width = "max-content"; // (its own width: no free room shared out to the items' auto margins, nothing squeezed)
+    let lo = Infinity, hi = -Infinity;
+    for (const e of bar.children) {
+      const r = e.getBoundingClientRect(), cs = getComputedStyle(e);
+      if (!r.width || cs.position === "absolute") continue;
+      lo = Math.min(lo, r.left - parseFloat(cs.marginLeft)); hi = Math.max(hi, r.right + parseFloat(cs.marginRight));
+    }
+    oneNeeds = hi - lo - h.getBoundingClientRect().width + allEl.value.getBoundingClientRect().width;
+    bar.style.width = "";
+  }
+  const bs = getComputedStyle(bar), two = grid || oneNeeds > bar.clientWidth - parseFloat(bs.paddingLeft) - parseFloat(bs.paddingRight) + 0.5;
+  bar.classList.toggle("two", two);
+  barTwo.value = two;
+  const hs = getComputedStyle(h);
+  titleCut.value = two && nowEl.value.getBoundingClientRect().width > h.clientWidth - parseFloat(hs.paddingLeft) - parseFloat(hs.paddingRight) + 0.5;
+  showView();
+}
+// The view tabs scroll sideways where they are too narrow for their names: the chosen one is brought to the middle.
+// (Only the tabs are scrolled: scrollIntoView could move the whole page too.)
+const viewsEl = ref(null);
+function showView() {
+  const el = viewsEl.value, on = el?.querySelector(".on");
+  if (on && el.scrollWidth > el.clientWidth) el.scrollLeft = on.offsetLeft - (el.clientWidth - on.offsetWidth) / 2;
+}
+
+// ---- Events ----
+const events = ref([]);
+const sources = ref(null);
+const failed = ref([]);
+const state = ref("wait"); // wait | ok | off (the server can't be reached)
+let asked = 0, loading = null; // loading: the latest load, which a Refresh waits for when one takes its place
+// Calendars come in as they are read: the first ask waits a moment, then shows whatever is ready (what was read
+// before shows at once); while some are still coming (`pending`), it asks again, and that ask waits for them.
+// Resolves to false when a newer load took its place before it finished (what is shown is then that one's).
+function load(fresh = false) { return (loading = loadNow(fresh)); }
+async function loadNow(fresh) {
+  const [from, to] = wanted.value, n = ++asked;
+  if (!events.value.length) state.value = "wait";
+  const tz = encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone ?? "");
+  for (let round = 0; round < 4; round++) {
+    try {
+      const r = await call(`calendar/events?from=${from}&to=${to}&tz=${tz}&wait=${round ? 9000 : 700}${fresh && !round ? "&now" : ""}`);
+      if (n !== asked) return false;
+      events.value = r.events; failed.value = r.failed; sources.value = r.sources; pending.value = r.pending ?? []; state.value = "ok";
+      if (!pending.value.length) break;
+    } catch { if (n === asked) state.value = "off"; return n === asked; }
+  }
+  return true;
+}
+const pending = ref([]);
+// Refresh: every calendar is read again now (the server reads each one again, at most every 10 seconds), and the
+// button turns until they are all in. A load started meanwhile (another month, the 2-minute look) takes its place;
+// the server makes that one wait for the new copies too, so the button turns until it is done. A calendar that
+// couldn't be read is named in a message.
+const refreshing = ref(false);
+async function refresh() {
+  if (refreshing.value) return;
+  refreshing.value = true;
+  try { let done = await load(true); while (!done) done = await loading; } finally { refreshing.value = false; }
+  if (pool.value) forgetPool();
+  if (state.value === "off") toast("Couldn't refresh your calendars", { message: "The calendar server isn't answering.", level: "warn" });
+  else if (failed.value.length) toast("Couldn't refresh every calendar", { message: `${failed.value.map((f) => f.name).join(", ")} couldn't be read. See why under Calendars.`, level: "warn" });
+}
+const failedOf = (s) => failed.value.find((f) => f.id === s.id);
+const why = ref(null); // the calendar whose reason is open in the side
+function showWhy() { const f = failed.value[0]; if (!f) return; why.value = f.id; if (narrow.value) sideOpen.value = true; else sideShown.value = true; }
+// Live: a change made through Calendar (here, in a widget, or on another device) shows at once; a change made
+// elsewhere (in Priore, on the phone's calendar) within 2 minutes while the app is on screen, and on coming back to it.
+useChanges(["calendar", "priore"], () => { load(true); forgetPool(); });
+let every;
+const again = () => { if (document.visibilityState === "visible") load(); };
+onMounted(() => { every = setInterval(again, 2 * 60_000); document.addEventListener("visibilitychange", again); });
+onBeforeUnmount(() => { clearInterval(every); document.removeEventListener("visibilitychange", again); });
+const shownSources = computed(() => (sources.value ?? []));
+// The calendars' order (a day's whole-day events show in it): rows dragged into place in the sidebar.
+const listEl = ref(null);
+const srcDrag = useListDrag({
+  rows: () => [...(listEl.value?.querySelectorAll(".cal-src[data-id]") ?? [])],
+  drop: async (id, index) => {
+    const was = sources.value, rest = was.filter((x) => x.id !== id), moved = was.find((x) => x.id === id);
+    if (!moved) return;
+    const next = [...rest.slice(0, index), moved, ...rest.slice(index)];
+    if (next.every((x, i) => x === was[i])) return;
+    sources.value = next;
+    try { await call("calendar/sources/order", { method: "PUT", body: { ids: next.map((x) => x.id) } }); load(true); forgetPool(); }
+    catch { sources.value = was; toast("Couldn't change the order", { message: "The calendar server isn't answering.", level: "warn" }); }
+  },
+});
+// the rows as shown while dragging: the dragged one hidden in its place, a slot where it would go
+const srcRows = computed(() => {
+  const list = shownSources.value, x = srcDrag.drag.value;
+  if (!x) return list.map((s) => ({ s }));
+  const out = [];
+  let n = 0;
+  for (const s of list) {
+    if (s.id !== x.id && n++ === x.index) out.push({ slot: true });
+    out.push({ s, lifted: s.id === x.id });
+  }
+  if (x.index >= n) out.push({ slot: true });
+  return out;
+});
+const noToggle = (e) => { if (srcDrag.quiet()) { e.preventDefault(); e.stopPropagation(); } };
+const writable = computed(() => shownSources.value.filter((s) => s.writable));
+async function toggleSource(s) {
+  s.hidden = !s.hidden;
+  try { await call(`calendar/sources?id=${encodeURIComponent(s.id)}`, { method: "PATCH", body: { hidden: s.hidden } }); load(); forgetPool(); } catch { s.hidden = !s.hidden; }
+}
+
+// ---- Moving around ----
+// moving the period shows the calendar again, so it ends a search
+function step(n) {
+  if (searching.value) closeSearch();
+  if (win.cview === "month") at.value = addMonths(at.value, n);
+  else at.value = addDays(at.value, n * (win.cview === "week" ? WEEK_DAYS() : win.cview === "day" ? 1 : 30));
+  slideView(Math.sign(n));
+}
+// Is today in what is on screen (for the month view: is this the current month)? Today only shows when not.
+const atToday = computed(() => {
+  if (win.cview === "month") { const a = new Date(at.value), t = new Date(today.value); return a.getFullYear() === t.getFullYear() && a.getMonth() === t.getMonth(); }
+  const [s, e] = range.value;
+  return today.value >= s && today.value < e;
+});
+function goToday() {
+  if (searching.value) closeSearch();
+  const [s, e] = range.value;
+  if (today.value < s || today.value >= e) slideView(today.value < s ? -1 : 1);
+  at.value = today.value; mini.value = today.value; scrollToNow();
+}
+// Today hides once today is on show, however that came about (the button, an arrow, midnight): the focus it had goes
+// to the calendar, not to the page
+watch(atToday, (here) => { if (here && document.activeElement?.matches(".cal-today")) root.value?.focus({ preventScroll: true }); }, { flush: "post" });
+// ---- Motion: a new period fades in; another view fades in, rising a little ----
+const viewEl = ref(null);
+const shown = () => viewEl.value?.querySelector(":scope > .mg, :scope > .cal-week, :scope > .cal-agenda");
+// (A fade only: sliding it in from the side read as the calendar shifting over.)
+function slideView() {
+  nextTick(() => animate(shown(), [{ opacity: 0.4 }, { opacity: 1 }], { duration: 180 }));
+}
+watch(() => win.cview, () => nextTick(() => animate(shown(), [{ opacity: 0, transform: `translateY(${movePx(8)}px)` }, { opacity: 1, transform: "none" }], { duration: 220 })));
+function pickDay(d) { at.value = d; }
+// A day picked in the side's small month: on a narrow window the side closes, so the day is in view.
+function pickMini(d) { pickDay(d); if (narrow.value) sideOpen.value = false; }
+// The phone's month: at first the whole screen, each day with its events' names; a tap on a day makes the month
+// smaller, with that day's events listed under it. Back (or Escape) goes back to the whole month.
+const dayShown = ref(false);
+function pickSmall(d) { pickDay(d); dayShown.value = true; }
+// On a phone, the whole-screen month shrinks to make room for the picked day's list (which slides up, see .dl-* in
+// calendar.css), and grows back when the list closes: its height glides from the old size to the new one.
+const monthRef = ref(null);
+let monthFrom = 0;
+const monthBody = () => monthRef.value?.$el?.querySelector?.(".mg-body");
+watch(dayShown, () => { monthFrom = monthBody()?.getBoundingClientRect().height ?? 0; }, { flush: "pre" });
+watch(dayShown, async () => {
+  const el = monthBody();
+  if (!el || !monthFrom || !small.value || !moves()) return;
+  await nextTick();
+  const to = el.getBoundingClientRect().height;
+  if (Math.abs(to - monthFrom) < 2) return;
+  // the same grid, its weeks sharing the height as it changes (calendar.css: .mg.dotted rows are 1fr)
+  animate(el, [{ height: `${monthFrom}px` }, { height: `${to}px` }], { duration: 320, easing: EASE.drawer });
+});
+// The small month in the side follows the view, and can also be paged on its own to find a day further off.
+const mini = ref(at.value);
+watch(at, (v) => (mini.value = v));
+const miniEl = ref(null);
+// What is read from the server: the view's days and the small month's, so the small month shows its dots for the
+// whole month whatever the view (a week, a day), and for a month paged to on its own.
+const wanted = computed(() => {
+  const g = monthDays(mini.value);
+  return [Math.min(range.value[0], g[0]), Math.max(range.value[1], addDays(g[41], 1))];
+});
+watch(() => wanted.value.join(), () => load(), { immediate: true });
+watch(mini, (v, o) => {
+  const by = new Date(v).getFullYear() * 12 + new Date(v).getMonth() - (new Date(o).getFullYear() * 12 + new Date(o).getMonth());
+  if (!by) return;
+  nextTick(() => animate(miniEl.value?.$el?.querySelector?.(".mg-body"), [{ opacity: 0.3 }, { opacity: 1 }], { duration: 180 }));
+});
+const miniTitle = computed(() => new Date(mini.value).toLocaleDateString(undefined, { month: "long", year: new Date(mini.value).getFullYear() === new Date(today.value).getFullYear() ? undefined : "numeric" }));
+function openDay(d) { at.value = d; win.cview = "day"; }
+
+// ---- The event panel: details, editing, a new event ----
+const panel = ref(null); // { mode: "show" | "edit" | "new", ev }
+// Every event opens in the side panel (a Priore task shows there in full, and can be changed there).
+function openEvent(e) { panel.value = { mode: "show", ev: e }; }
+const panelEl = ref(null);
+// On a phone the panel is a sheet from the bottom: a drag down closes it (only while it sits as a sheet)
+const sheetEl = () => (panelEl.value?.$el && getComputedStyle(panelEl.value.$el).position === "absolute" ? panelEl.value.$el : null);
+const sheet = useSheetSwipe(sheetEl, () => done(false));
+// With only calendars that can't be written to, a short note says so (once while it shows) and offers to add one.
+let readOnlyNote = null;
+// d: the day; from and to: minutes after its midnight (a time picked or dragged in the week), else the next hour.
+function newEvent(d = at.value, from = null, to = null) {
+  if (!writable.value.length) {
+    if (!notes.toasts.some((t) => t.id === readOnlyNote)) {
+      readOnlyNote = toast("Add a calendar you can write to first", { message: "Your calendars are all read only.", action: { label: "Add calendar", run: manage } });
+    }
+    return;
+  }
+  const base = new Date(startOfDay(d));
+  const m = from ?? (sameDay(d, Date.now()) ? Math.min(new Date().getHours() + 1, 23) : 9) * 60;
+  const t = (min) => new Date(base.getFullYear(), base.getMonth(), base.getDate(), 0, min).getTime(); // on the clock, so a day the clocks change keeps its times
+  panel.value = { mode: "new", ev: { src: writable.value[0].id, title: "", allDay: false, at: t(m), end: t(to ?? m + 60), day: dayKey(base), endDay: dayKey(addDays(base.getTime(), 1)) } };
+}
+// "Make a copy": a new event with what this one says, on the same calendar when it can be written to.
+function copyEvent(ev) {
+  if (!writable.value.length) return newEvent();
+  const src = writable.value.some((s) => s.id === ev.src) ? ev.src : writable.value[0].id;
+  panel.value = { mode: "new", ev: { src, title: ev.title ?? "", where: ev.where ?? "", notes: ev.notes ?? "", allDay: !!ev.allDay, at: ev.at, end: ev.end, day: ev.day, endDay: ev.endDay } };
+}
+function done(changed) {
+  panel.value = null;
+  if (changed) { load(true); forgetPool(); }
+  nextTick(() => { if (!root.value?.contains(document.activeElement) || document.activeElement === document.body) root.value?.focus({ preventScroll: true }); });
+}
+
+// ---- Week and day: hour rows ----
+const HOUR = 56; // px per hour: room for a half-hour event's name at the bigger type
+const cols = computed(() => {
+  if (win.cview === "day") return [at.value];
+  const s = weekStart(at.value);
+  return Array.from({ length: WEEK_DAYS() }, (_, i) => addDays(s, i));
+});
+// Whole-day and long events across the top: one bar each, over every day of the week it covers, in as few rows as fit.
+const allDay = computed(() => {
+  const days = cols.value, n = days.length, first = days[0], end = addDays(days[n - 1], 1);
+  const list = events.value.filter(isLong).map((ev) => ({ ev, ...span(ev) })).filter((x) => x.s < end && x.e > first)
+    .sort((a, b) => byPlace(a.ev, b.ev) || a.s - b.s || (b.e - b.s) - (a.e - a.s) || (a.ev.title ?? "").localeCompare(b.ev.title ?? ""));
+  const lanes = [];
+  return list.map((x) => {
+    let c0 = 0; while (c0 < n - 1 && addDays(days[c0], 1) <= x.s) c0++;
+    let c1 = c0 + 1; while (c1 < n && days[c1] < x.e) c1++;
+    let lane = lanes.findIndex((last) => last <= c0);
+    if (lane < 0) lane = lanes.length;
+    lanes[lane] = c1;
+    return { ev: x.ev, c0, c1, lane, cont: x.s < first, goes: x.e > end };
+  });
+});
+const timed = (d) => layoutDay(events.value, d);
+const hours = Array.from({ length: 24 }, (_, h) => h);
+// "10" and a small "AM" (or "10" alone where the clock has 24 hours), so the label never wraps in a narrow column.
+const hourFmt = new Intl.DateTimeFormat([], { hour: "numeric" });
+const hourLabel = (h) => {
+  if (!h) return { n: "", p: "" };
+  const parts = hourFmt.formatToParts(new Date(2024, 0, 1, h));
+  return { n: parts.find((x) => x.type === "hour")?.value ?? String(h), p: parts.find((x) => x.type === "dayPeriod")?.value ?? "" };
+};
+const nowTop = computed(() => minutesOf(now.value) * (HOUR / 60));
+const grid = ref(null);
+function scrollToNow() {
+  nextTick(() => { if (grid.value) grid.value.scrollTop = Math.max(0, (cols.value.some((d) => d === today.value) ? nowTop.value - 120 : 7.5 * HOUR)); });
+}
+watch(() => win.cview, (v) => { if (v === "week" || v === "day") scrollToNow(); });
+// A click on an empty time makes an event from that half hour; dragging (mouse or pen) makes one for the stretch
+// dragged over, in quarter hours. Esc while dragging lets go of it.
+const SNAP = 15;
+const minuteAt = (col, e) => Math.max(0, Math.min(1440, ((e.clientY - col.getBoundingClientRect().top) / HOUR) * 60));
+const drag = ref(null); // { d, a, b } in minutes, while dragging
+let dragFrom = null, quietUntil = 0;
+function clickCol(d, e) {
+  if (e.target !== e.currentTarget || Date.now() < quietUntil) return;
+  const m = Math.min(1410, Math.floor(minuteAt(e.currentTarget, e) / 30) * 30);
+  newEvent(d, m, m + 60);
+}
+function downCol(d, e) {
+  if (e.button !== 0 || e.pointerType === "touch" || e.target !== e.currentTarget) return;
+  dragFrom = { d, col: e.currentTarget, m: Math.floor(minuteAt(e.currentTarget, e) / SNAP) * SNAP };
+  try { e.currentTarget.setPointerCapture(e.pointerId); } catch {}
+}
+function moveCol(e) {
+  if (!dragFrom) return;
+  const m = Math.round(minuteAt(dragFrom.col, e) / SNAP) * SNAP;
+  if (!drag.value && Math.abs(m - dragFrom.m) < SNAP) return;
+  const a = Math.min(dragFrom.m, m), b = Math.max(dragFrom.m + (m >= dragFrom.m ? SNAP : 0), m);
+  drag.value = { d: dragFrom.d, a, b: Math.max(b, a + SNAP) };
+}
+function upCol() {
+  const x = drag.value;
+  dragFrom = null; drag.value = null;
+  if (x) { quietUntil = Date.now() + 350; newEvent(x.d, x.a, x.b); }
+}
+// Dragging an event (mouse or pen) moves it, in quarter hours and to another day of the week. Only events on a
+// calendar on a CalDAV server that don't repeat and sit inside one day. It moves on screen at once; if the server
+// says no, it goes back and says why.
+const moving = ref(null); // { ev, d, a, b } while dragging
+const settled = ref(null); // the event just dropped, for a moment (it settles into place)
+let moveFrom = null;
+function canMove(ev) {
+  const src = shownSources.value.find((x) => x.id === ev.src), { s, e } = span(ev);
+  return !!src?.writable && !!ev.ref && !isLong(ev) && sameDay(s, Math.max(s, e - 1));
+}
+function downEv(ev, e) {
+  if (e.button !== 0 || e.pointerType === "touch" || !canMove(ev)) return;
+  const { s, e: end } = span(ev);
+  moveFrom = { ev, x: e.clientX, y: e.clientY, s, len: Math.max(SNAP, Math.round((end - s) / 60_000)), el: e.currentTarget, id: e.pointerId, ci: cols.value.indexOf(startOfDay(s)) };
+}
+function moveEv(e) {
+  const f = moveFrom;
+  if (!f) return;
+  const dx = e.clientX - f.x, dy = e.clientY - f.y;
+  if (!moving.value && Math.hypot(dx, dy) < 5) return;
+  if (!moving.value) try { f.el.setPointerCapture(f.id); } catch {}
+  const colEls = [...(grid.value?.querySelectorAll(".wk-col") ?? [])];
+  let ci = colEls.findIndex((c) => { const r = c.getBoundingClientRect(); return e.clientX >= r.left && e.clientX < r.right; });
+  if (ci < 0) ci = moving.value ? cols.value.indexOf(moving.value.d) : f.ci;
+  const a = Math.max(0, Math.min(1440 - f.len, minutesOf(f.s) + Math.round((dy / HOUR) * 60 / SNAP) * SNAP));
+  moving.value = { ev: f.ev, d: cols.value[Math.max(0, ci)], a, b: a + f.len };
+}
+async function upEv() {
+  const x = moving.value, f = moveFrom;
+  moveFrom = null; moving.value = null;
+  if (!x || !f) return;
+  quietUntil = Date.now() + 350;
+  const b = new Date(x.d), t = (m) => new Date(b.getFullYear(), b.getMonth(), b.getDate(), 0, m).getTime();
+  const at2 = t(x.a), end2 = t(x.b), ev = x.ev, was = { at: ev.at, end: ev.end };
+  if (at2 === ev.at) return;
+  ev.at = at2; ev.end = end2;
+  settled.value = ev; setTimeout(() => { if (settled.value === ev) settled.value = null; }, 450);
+  try {
+    // a repeating one: just this time moves
+    await call("calendar/event", { method: "PUT", body: { src: ev.src, ref: ev.ref, uid: ev.uid, rid: ev.rid, scope: ev.rep ? "one" : "all", repeat: "keep",
+      tz: Intl.DateTimeFormat().resolvedOptions().timeZone, title: ev.title ?? "", where: ev.where ?? "", notes: ev.notes ?? "", allDay: false, at: at2, end: end2 } });
+    load(true); forgetPool();
+  } catch (err) {
+    Object.assign(ev, was);
+    const why = { changed: "It was changed somewhere else. Open it and try again.", login: "The calendar server refused the password.", repeats: "It repeats. Move it in your calendar app for now." }[err.data?.error];
+    toast("Couldn't move it", { message: why ?? "The calendar server isn't answering.", level: "warn" });
+  }
+}
+function clickEv(ev) { if (Date.now() >= quietUntil) openEvent(ev); }
+
+// Dragging an event to another day: in the month, and the week's all-day row (whole-day events and Priore tasks).
+const movable = (ev) => canShift(ev, sources.value);
+async function shift(ev, days) {
+  try { await shiftEvent(ev, days, sources.value); load(true); forgetPool(); }
+  catch (err) { toast("Couldn't move it", { message: err.message, level: "warn" }); }
+}
+const colAt = (x) => { const i = [...(grid.value?.querySelectorAll(".wk-col") ?? [])].findIndex((c) => { const r = c.getBoundingClientRect(); return x >= r.left && x < r.right; }); return i < 0 ? null : cols.value[i]; };
+const adDrag = useDayDrag({
+  can: movable,
+  dayAt: (x) => colAt(x),
+  drop: shift,
+  // it lands in the column it was dropped on, in the row it was in
+  slotAt: (day, s) => {
+    const c = grid.value?.querySelectorAll(".wk-col")[cols.value.indexOf(day)];
+    return c ? { left: c.getBoundingClientRect().left + 2, top: s.rect.top } : null;
+  },
+});
+// the drop zone in the all-day row: the columns the event would cover
+const adDrop = computed(() => {
+  const x = adDrag.drag.value;
+  if (!x || x.to === x.from) return null;
+  const on = shiftedDays(x.ev, Math.round((x.to - x.from) / 86400_000)).map((d) => cols.value.indexOf(d)).filter((i) => i >= 0);
+  return on.length ? { c0: Math.min(...on), c1: Math.max(...on) + 1 } : null;
+});
+function openBar(ev) { if (!adDrag.quiet()) openEvent(ev); }
+const dragText = (x) => { const b = new Date(startOfDay(x.d)), t = (m) => timeOf(new Date(b.getFullYear(), b.getMonth(), b.getDate(), 0, m)); return `${t(x.a)} – ${t(x.b)}`; };
+
+// ---- The list ----
+const agenda = computed(() => {
+  const out = [];
+  for (let d = range.value[0]; d < range.value[1]; d = addDays(d, 1)) {
+    // A long event shows once, on its first day (or on the first day of the list when it began before).
+    const list = eventsOn(events.value, d).filter((e) => !isLong(e) || d === range.value[0] || span(e).s >= d);
+    if (list.length) out.push({ d, list });
+  }
+  return out;
+});
+// how many things a day holds, for the count beside each day in every view
+const dayCount = (d) => eventsOn(events.value, d).length;
+const countText = (n) => (n ? `${n} item${n > 1 ? "s" : ""}` : "Nothing");
+const dayName = (d) => d === today.value ? "Today" : d === addDays(today.value, 1) ? "Tomorrow" : new Date(d).toLocaleDateString(undefined, { weekday: "long" });
+
+// ---- Search: every calendar, half a year back and a year ahead ----
+const searching = ref(false);
+const sq = ref("");
+const sqEl = ref(null);
+const pool = ref(null); // the events searched (read once when the search opens, again after a change)
+const poolState = ref(""); // "" | wait | off
+let poolAsk = 0;
+async function loadPool() {
+  const n = ++poolAsk, from = addDays(today.value, -183), to = addDays(today.value, 366);
+  poolState.value = "wait";
+  const tz = encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone ?? "");
+  try {
+    const r = await call(`calendar/events?from=${from}&to=${to}&tz=${tz}&wait=6000`);
+    if (n === poolAsk) { pool.value = r.events; poolState.value = ""; }
+  } catch { if (n === poolAsk) poolState.value = "off"; }
+}
+function forgetPool() { pool.value = null; if (searching.value) loadPool(); }
+function openSearch() {
+  searching.value = true;
+  nextTick(() => { sqEl.value?.focus(); sqEl.value?.select(); });
+  if (!pool.value && poolState.value !== "wait") loadPool();
+}
+// Focus stays on the arrow or Today that ended the search, if it is still there; otherwise it goes to the calendar.
+function closeSearch() {
+  const from = document.activeElement?.closest?.(".cal-prev, .cal-next, .cal-today");
+  searching.value = false; sq.value = "";
+  nextTick(() => {
+    const stays = from && root.value?.contains(from) && getComputedStyle(from).visibility !== "hidden";
+    (stays ? from : root.value)?.focus({ preventScroll: true });
+  });
+}
+const found = computed(() => searchEvents(pool.value ?? [], sq.value, now.value));
+const foundCount = computed(() => found.value.next.length + found.value.past.length);
+const LIMIT = 150;
+const foundGroups = computed(() => [
+  { id: "next", label: "Coming up", list: found.value.next.slice(0, LIMIT) },
+  { id: "past", label: "Earlier", list: found.value.past.slice(0, LIMIT) },
+].filter((g) => g.list.length));
+const foundDate = (e) => new Date(span(e).s).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year: new Date(span(e).s).getFullYear() === new Date(now.value).getFullYear() ? undefined : "numeric" });
+function openFound(e) { at.value = startOfDay(span(e).s); openEvent(e); }
+// ↓ from the search box goes to the results, ↑ and ↓ walk them; Enter in the box opens the first one.
+const foundEl = ref(null);
+function walkFound(e, by) {
+  const list = [...(foundEl.value?.querySelectorAll(".ca-ev") ?? [])];
+  if (!list.length) return;
+  const i = list.indexOf(document.activeElement);
+  e.preventDefault();
+  if (i + by < 0) { sqEl.value?.focus(); return; }
+  list[Math.min(list.length - 1, i + by)]?.focus();
+}
+function searchEnter() { const e = found.value.next[0] ?? found.value.past[0]; if (e) openFound(e); }
+
+// ---- Keys: ← → (or K J) move, T today, M W D A views, N new, / search, R refresh, E change, Esc closes ----
+const root = ref(null);
+// Keys work while focus is anywhere in this app's window (its title bar included), or nowhere in particular.
+function onKey(e) {
+  if (!forApp(root.value, e)) return;
+  const k = e.key.toLowerCase();
+  if (k === "escape") {
+    if (drag.value) { dragFrom = null; drag.value = null; }
+    else if (moving.value) { moveFrom = null; moving.value = null; quietUntil = Date.now() + 350; }
+    else if (panel.value) done(false);
+    else if (sideOpen.value) sideOpen.value = false;
+    else if (searching.value) closeSearch();
+    else return;
+  }
+  else if (panel.value) { if (k === "e" && panel.value.mode === "show" && panelEl.value?.canEdit) panelEl.value.startEdit(); else return; }
+  else if (searching.value && (k === "arrowdown" || k === "arrowup")) walkFound(e, k === "arrowdown" ? 1 : -1);
+  else if (k === "/") openSearch();
+  else if (k === "arrowleft" || k === "k") step(-1);
+  else if (k === "arrowright" || k === "j") step(1);
+  else if (k === "t") goToday();
+  else if (k === "n") newEvent();
+  else if (k === "r") refresh();
+  else if (VIEWS.some((v) => v.key === k)) { win.cview = VIEWS.find((v) => v.key === k).id; if (searching.value) closeSearch(); }
+  else return;
+  e.preventDefault();
+}
+const sideOpen = ref(false); // on a narrow window the calendars list opens over the view
+
+// Back (the phone's button or gesture, the browser's, the mouse's back button) works like an app's: it first closes
+// what is open (an event, the calendars list over the view, the search), then goes back through the views and the
+// months, weeks or days you were on. Picking another day inside the month on screen isn't a step.
+useBack(() => !!panel.value, () => done(false));
+useBack(() => sideOpen.value, () => (sideOpen.value = false));
+useBack(() => small.value && dayShown.value && win.cview === "month", () => (dayShown.value = false));
+// A swipe toward the edge closes the side on a narrow window; it follows the finger until then.
+const sideEl = ref(null);
+const sideSwipe = (() => {
+  let from = null;
+  const dir = () => (document.documentElement.dir === "rtl" ? -1 : 1);
+  const el = () => sideEl.value;
+  return {
+    start(e) { from = narrow.value && sideOpen.value && e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY, on: false } : null; },
+    move(e) {
+      if (!from) return;
+      const dx = (e.touches[0].clientX - from.x) * dir(), dy = e.touches[0].clientY - from.y;
+      if (!from.on && (Math.abs(dy) > Math.abs(dx) || dx > -8)) { if (Math.abs(dy) > 12) from = null; return; }
+      from.on = true;
+      el().classList.add("dragging");
+      el().style.transform = `translateX(${Math.min(0, dx) * dir()}px)`;
+    },
+    end(e) {
+      if (!from) return;
+      const dx = ((e.changedTouches?.[0]?.clientX ?? from.x) - from.x) * dir(), was = from.on;
+      from = null;
+      el().classList.remove("dragging");
+      el().style.transform = "";
+      if (was && dx < -60) sideOpen.value = false;
+    },
+  };
+})();
+useBack(() => searching.value, () => closeSearch());
+useBackTrail(() => `${win.cview}|${+range.value[0]}`, () => ({ view: win.cview, at: at.value }), (was) => { win.cview = was.view; at.value = was.at; }, { low: true });
+// On a wide window the side (the small month and the calendars) is a column that can be shut; shut at first. Each
+// Calendar keeps its own: the app's window (a new window starts as the app was last left, on this device), and each
+// whole-calendar widget (kept with the widget). The same button opens it over the view on a narrow window.
+const SIDE = "calendar:cal-side";
+win.cside ??= localStorage.getItem(SIDE) !== "0";
+const sideShown = computed({ get: () => !!win.cside, set: (v) => { win.cside = v; localStorage.setItem(SIDE, v ? "1" : "0"); } });
+const narrow = ref(false);
+// a month too narrow to show its events' names (the same width as MonthGrid's thin bars, calendar.css)
+let viewRo;
+onMounted(() => { viewRo = new ResizeObserver(([e]) => (small.value = e.contentRect.width <= 560)); viewRo.observe(viewEl.value); });
+onBeforeUnmount(() => viewRo?.disconnect());
+const atDay = computed(() => startOfDay(at.value));
+// a finger's sideways swipe over the view: the next or the last month, days, day or stretch of the list (not when it
+// starts on an event that may be dragged; the list's events can't be, so a swipe can start on them)
+let swipe = null;
+function swipeStart(e) {
+  if (e.touches.length !== 1 || searching.value || e.target.closest?.(".wk-ev, .mg-ev, .cal-daylist, button:not(.mg-day *, .ca-ev)")) { swipe = null; return; }
+  swipe = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+}
+function swipeEnd(e) {
+  if (!swipe) return;
+  const t = e.changedTouches[0], dx = t.clientX - swipe.x, dy = t.clientY - swipe.y;
+  swipe = null;
+  if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+  const rtl = document.documentElement.dir === "rtl";
+  step((dx < 0) !== rtl ? 1 : -1);
+}
+// The mouse wheel or a touchpad over the month goes to the next or last month; a sideways swipe on a touchpad does the
+// same in the month, week and day. Small turns add up to one step, and one flick (its tail included) is one step.
+// Over the day list the wheel scrolls it; as a desktop widget the wheel stays the page's.
+let wheelSum = 0, wheelAt = 0, wheelStepAt = 0, wheelTail = false;
+function wheel(e) {
+  if (e.ctrlKey || searching.value || win.cview === "agenda") return;
+  const sideways = Math.abs(e.deltaX) > Math.abs(e.deltaY);
+  if (!sideways && (win.cview !== "month" || e.target.closest?.(".cal-daylist"))) return;
+  const raw = sideways ? e.deltaX : e.deltaY, d = raw * (e.deltaMode === 1 ? 19 : e.deltaMode === 2 ? 400 : 1);
+  if (!d) return;
+  e.preventDefault();
+  const t = e.timeStamp, quiet = t - wheelAt > 160, notch = e.deltaMode !== 0 || Math.abs(d) >= 50;
+  wheelAt = t;
+  if (quiet) { wheelTail = false; wheelSum = 0; }
+  if (Math.sign(d) !== Math.sign(wheelSum)) wheelSum = 0;
+  // after a step a wheel's next notch counts again after a moment; a touchpad's tail must die down first
+  if (t - wheelStepAt < 350 || (wheelTail && !notch)) return;
+  wheelSum += d;
+  if (Math.abs(wheelSum) < 60) return;
+  wheelSum = 0; wheelStepAt = t; wheelTail = !notch;
+  step(d > 0 ? 1 : -1);
+}
+// The day list's caption: "Today · Thursday 10 December" (the date always, so the day is never in doubt).
+const dayCaption = (d) => { const s = new Date(d).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" }); return d === today.value ? `Today · ${s}` : d === addDays(today.value, 1) ? `Tomorrow · ${s}` : s; };
+const dayTitle = (d) => (d === today.value ? "Today" : d === addDays(today.value, 1) ? "Tomorrow" : new Date(d).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" }));
+let sideRo;
+onMounted(() => { sideRo = new ResizeObserver(([e]) => (narrow.value = e.contentRect.width <= 860)); sideRo.observe(root.value); });
+onBeforeUnmount(() => sideRo?.disconnect());
+// fitBar's cues: the window (the calendar's width), the names (the hidden copies), the items whose size the bar's lines
+// don't change, items coming and going (search, Refresh once there are
+// calendars), and the view area going small (the Week tab then reads "3 days": opening or closing the event panel can do it
+// without the calendar changing size). Not the items the two lines resize (the name, the views, +): they follow its answer, and watching them
+// would only ask again.
+let barRo, barMo;
+onMounted(() => {
+  const bar = barEl.value, items = () => bar.querySelectorAll(":scope > :is(.cal-sidebtn, .cal-today, .cal-prev, .cal-next, .cal-find, .cal-refresh, .cal-set)").forEach((e) => barRo.observe(e));
+  barRo = new ResizeObserver(fitBar);
+  [root.value, nowEl.value, allEl.value].forEach((e) => barRo.observe(e));
+  items();
+  barMo = new MutationObserver(() => { items(); fitBar(); });
+  barMo.observe(bar, { childList: true });
+});
+onBeforeUnmount(() => { barRo?.disconnect(); barMo?.disconnect(); });
+watch([() => win.cview, searching], showView, { flush: "post" });
+watch(small, fitBar, { flush: "post" });
+const sideOn = computed(() => (narrow.value ? sideOpen.value : sideShown.value));
+function toggleSide() { if (narrow.value) sideOpen.value = !sideOpen.value; else sideShown.value = !sideShown.value; }
+let tick;
+onMounted(() => { tick = setInterval(() => (now.value = Date.now()), 60_000); root.value?.focus({ preventScroll: true }); scrollToNow(); document.addEventListener("keydown", onKey); });
+onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydown", onKey); });
+</script>
+
+<template>
+  <div ref="root" class="cal" :class="{ 'has-panel': panel, 'side-shut': !sideShown }" tabindex="-1">
+    <header ref="barEl" class="cal-bar" :class="{ two: barTwo }">
+      <button class="ib sm cal-sidebtn" :class="{ on: sideOn }" :aria-label="sideOn ? 'Hide the sidebar' : 'Show the sidebar'" :data-tip="sideOn ? 'Hide the sidebar' : 'Show the sidebar'" :aria-expanded="sideOn" @click="toggleSide"><Icon name="sidebar" :size="18" /></button>
+      <button class="ib sm cal-prev" aria-label="Back" data-tip="←" @click="step(-1)"><Icon name="chevronl" :size="18" /></button>
+      <!-- the period stays while searching: a wide bar puts the search box in its place (CSS), a narrow one in the
+           search button's place on the second line -->
+      <h2 ref="titleEl" class="cal-title" aria-live="polite"><span class="sr-only">{{ title }}</span><span class="cal-name" aria-hidden="true">{{ titleCut ? shortTitle : title }}</span>
+        <!-- every name of this view, unseen: the title is as wide as the longest, so the arrows beside it stay put from page to page -->
+        <span class="cal-name-view" aria-hidden="true"><template v-for="t in viewNames" :key="t">{{ t }}<br /></template></span>
+        <!-- hidden copies, measured by fitBar: the whole name on show at two lines' size, and every name at one line's -->
+        <span class="cal-names" aria-hidden="true"><span ref="nowEl" class="cal-name-two">{{ title }}</span><span ref="allEl" class="cal-name-one"><template v-for="t in allNames" :key="t">{{ t }}<br /></template></span></span></h2>
+      <button class="ib sm cal-next" aria-label="Forward" data-tip="→" @click="step(1)"><Icon name="chevron" :size="18" /></button>
+      <button class="btn plain sm cal-today" :class="{ here: atToday }" data-tip="Shortcut: T" @click="goToday">Today</button>
+      <label v-if="searching" class="cal-q">
+        <Icon name="search" :size="16" />
+        <input ref="sqEl" v-model="sq" type="search" placeholder="Search your events" aria-label="Search your events" autocomplete="off" dir="auto"
+          @keydown.esc.stop.prevent="sq ? (sq = '') : closeSearch()" @keydown.down="walkFound($event, 1)" @keydown.enter.prevent="searchEnter" />
+        <button class="ib sm" type="button" aria-label="Close search" data-tip="Shortcut: Esc" @click="closeSearch"><Icon name="close" :size="15" /></button>
+      </label>
+      <button v-if="!searching" class="ib sm cal-find" aria-label="Search your events" data-tip="Search (/)" @click="openSearch"><Icon name="search" :size="17" /></button>
+      <button v-if="sources?.length" class="ib sm cal-refresh" :class="{ spin: refreshing }" :aria-busy="refreshing" aria-label="Refresh all calendars" :data-tip="refreshing ? 'Refreshing all calendars…' : 'Refresh all calendars (R)'" @click="refresh"><Icon name="refresh" :size="17" /></button>
+      <button class="ib sm cal-set" aria-label="Settings: calendars and more" data-tip="Settings (Ctrl+,)" @click="emit('settings')"><Icon name="settings" :size="17" /></button>
+      <i class="cal-break" aria-hidden="true"></i><!-- the second line starts here (two lines only: calendar.css) -->
+      <nav ref="viewsEl" class="seg cal-views" role="tablist" aria-label="View">
+        <button v-for="v in VIEWS" :key="v.id" role="tab" :class="{ on: !searching && win.cview === v.id }" :aria-selected="!searching && win.cview === v.id" :data-tip="v.key.toUpperCase()" :data-label="label(v)" @click="win.cview = v.id; searching && closeSearch()">{{ label(v) }}</button>
+      </nav>
+      <button class="btn filled sm cal-new" data-tip="Shortcut: N" @click="newEvent()"><Icon name="plus" :size="16" /><span>New event</span></button>
+    </header>
+
+    <div class="cal-main">
+      <aside ref="sideEl" class="cal-side" :class="{ open: sideOpen }" @touchstart.passive="sideSwipe.start" @touchmove.passive="sideSwipe.move" @touchend="sideSwipe.end" @touchcancel="sideSwipe.end">
+        <div v-if="narrow" class="cal-side-top">
+          <b>Calendar</b>
+          <button class="ib sm" aria-label="Close the sidebar" @click="sideOpen = false"><Icon name="close" :size="18" /></button>
+        </div>
+        <div class="cal-minibox">
+          <div class="cal-minihead">
+            <button class="ib sm" aria-label="Month before" @click="mini = addMonths(mini, -1)"><Icon name="chevronl" :size="16" /></button>
+            <b aria-live="polite">{{ miniTitle }}</b>
+            <button class="ib sm" aria-label="Month after" @click="mini = addMonths(mini, 1)"><Icon name="chevron" :size="16" /></button>
+          </div>
+          <MonthGrid ref="miniEl" class="cal-mini" :month="mini" :events="events" :selected="at" compact @pick="pickMini" @move="pickDay" />
+        </div>
+        <section ref="listEl" class="cal-list" aria-labelledby="cal-yours">
+          <h3 id="cal-yours">Calendars</h3>
+          <p v-if="!sources" class="w-loading"><i class="sk" /><i class="sk" /></p>
+          <template v-for="{ s, slot, lifted } in srcRows" :key="slot ? 'slot' : s.id">
+            <div v-if="slot" class="cal-slot" data-list-slot aria-hidden="true"></div>
+            <template v-else>
+            <div class="cal-src" :data-id="s.id" :class="{ off: s.hidden, lifted }" title="Drag to change the order" @pointerdown="srcDrag.down(s.id, $event)" @click.capture="noToggle">
+              <label>
+                <input type="checkbox" :checked="!s.hidden" @change="toggleSource(s)" :style="{ '--c': colorOf(s.color) }" />
+                <span dir="auto">{{ s.name }}</span>
+              </label>
+              <i v-if="!s.hidden && pending.includes(s.id)" class="cal-spin" role="img" :aria-label="`${s.name} is loading`"></i>
+              <button v-else-if="failedOf(s)" class="ib cal-warn" :aria-expanded="why === s.id" :aria-controls="`cal-why-${s.id}`"
+                :aria-label="`${s.name}: ${problemText(failedOf(s), s).title}. Show why`" :data-tip="problemText(failedOf(s), s).title"
+                @click="why = why === s.id ? null : s.id"><Icon name="info" :size="15" /></button>
+            </div>
+            <div v-if="why === s.id && failedOf(s)" :id="`cal-why-${s.id}`" class="cal-why" role="note">
+              <b>{{ problemText(failedOf(s), s).title }}</b>
+              <p>{{ problemText(failedOf(s), s).fix }}</p>
+              <button class="btn ghost sm" @click="manage">Change calendars</button>
+            </div>
+            </template>
+          </template>
+          <button class="btn ghost sm" @click="manage"><Icon name="plus" :size="15" />Add or change calendars</button>
+          <button v-if="sources?.length" class="btn ghost sm cal-side-refresh" :class="{ spin: refreshing }" :aria-busy="refreshing" @click="refresh"><Icon name="refresh" :size="15" />{{ refreshing ? "Refreshing all calendars…" : "Refresh all calendars" }}</button>
+        </section>
+        <button class="btn ghost sm cal-appset" data-tip="Ctrl+," @click="emit('settings')"><Icon name="settings" :size="15" />Settings</button>
+      </aside>
+      <div v-if="sideOpen" class="cal-scrim" @click="sideOpen = false" @touchmove.prevent></div>
+
+      <section ref="viewEl" class="cal-view" :class="['v-' + win.cview, { small }]" @touchstart.passive="swipeStart" @touchend="swipeEnd" @wheel="wheel">
+        <p v-if="state === 'off'" class="cal-note bad"><Icon name="server" :size="16" />Can't reach the calendar server, so your calendars can't load.</p>
+        <p v-else-if="failed.length" class="cal-note"><Icon name="info" :size="16" class="cal-warn" />
+          <span>Couldn't read {{ failed.map((f) => f.name).join(", ") }}.</span>
+          <button class="btn ghost sm" @click="showWhy">See why</button></p>
+        <div v-if="sources && !sources.length && state === 'ok'" class="cal-first">
+          <Icon name="calendar" :size="28" />
+          <h3>Add your first calendar</h3>
+          <p>From a CalDAV calendar server, a holiday list, Priore, or any calendar link.</p>
+          <button class="btn filled" @click="manage">Add a calendar</button>
+        </div>
+
+        <div v-else-if="searching" ref="foundEl" class="cal-agenda cal-found" aria-live="polite">
+          <p v-if="poolState === 'off'" class="cal-quiet">Can't reach the calendar server to search.</p>
+          <p v-else-if="!sq.trim()" class="cal-quiet">Type a name, a place or a word from the notes. It looks half a year back and a year ahead.</p>
+          <p v-else-if="poolState === 'wait' && !pool" class="cal-quiet w-loading"><i class="sk" /><i class="sk" /><i class="sk" /></p>
+          <p v-else-if="!foundCount" class="cal-quiet">Nothing matches “{{ sq.trim() }}”.</p>
+          <template v-else>
+            <p class="cal-count">{{ foundCount }} {{ foundCount === 1 ? "event" : "events" }}<template v-if="poolState === 'wait'"> · still reading</template></p>
+            <section v-for="g in foundGroups" :key="g.id" class="cf-group">
+              <h4>{{ g.label }}</h4>
+              <div class="ca-list">
+                <button v-for="(e, i) in g.list" :key="i" class="ca-ev cf-ev" :style="{ '--c': colorOf(e.color) }" @click="openFound(e)">
+                  <span class="ca-t"><b>{{ foundDate(e) }}</b>{{ isLong(e) ? (e.task ? "Due" : "All day") : timeOf(span(e).s) }}</span>
+                  <span class="ca-n"><b dir="auto"><PrioreMark v-if="isPrioreEvent(e)" :size="14" />{{ e.title || "(No title)" }}</b><PriorePlace v-if="e.place" :place="e.place" /><small v-else-if="e.where" dir="auto">{{ e.where }}</small></span>
+                </button>
+              </div>
+            </section>
+          </template>
+        </div>
+
+        <MonthGrid v-else-if="win.cview === 'month'" ref="monthRef" :month="at" :events="events" :selected="at" :rows="4" :no-more="small && dayShown" :class="{ 'w-loading': state === 'wait', named: small && !dayShown }" :can-move="movable" @pick="(d) => (small ? pickSmall(d) : openDay(d))" @move="pickDay" @open="openEvent" @shift="shift" />
+
+        <div v-else-if="win.cview === 'week' || win.cview === 'day'" class="cal-week" :style="{ '--cols': cols.length, '--hour': HOUR + 'px' }">
+          <div class="wk-heads">
+            <span class="wk-gut"></span>
+            <button v-for="d in cols" :key="d" class="wk-head" :class="{ today: d === today }" @click="openDay(d)">
+              <small>{{ new Date(d).toLocaleDateString(undefined, { weekday: 'short' }) }}</small><b>{{ new Date(d).getDate() }}</b>
+              <em class="day-cnt" :class="{ none: !dayCount(d) }">{{ countText(dayCount(d)) }}</em>
+            </button>
+          </div>
+          <div class="wk-allday">
+            <span class="wk-gut">All day</span>
+            <div class="wk-adbars">
+              <div v-if="adDrop" class="wk-drop" :style="{ gridColumn: `${adDrop.c0 + 1} / ${adDrop.c1 + 1}` }" aria-hidden="true"></div>
+              <button v-for="(b, i) in allDay" :key="i" class="mg-ev long" :class="{ task: b.ev.task, cont: b.cont, goes: b.goes, lifted: adDrag.drag.value?.ev === b.ev, movable: movable(b.ev) }" :style="{ '--c': colorOf(b.ev.color), gridColumn: `${b.c0 + 1} / ${b.c1 + 1}`, gridRow: b.lane + 1 }"
+                @click="openBar(b.ev)" @pointerdown="adDrag.down(b.ev, colAt($event.clientX) ?? cols[b.c0], $event)" @pointermove="adDrag.move" @pointerup="adDrag.up" @pointercancel="adDrag.cancel"><b dir="auto"><PrioreMark v-if="isPrioreEvent(b.ev)" :size="12" />{{ b.ev.title || "(No title)" }}</b></button>
+            </div>
+          </div>
+          <div ref="grid" class="wk-grid">
+            <div class="wk-hours" aria-hidden="true"><span v-for="h in hours" :key="h">{{ hourLabel(h).n }}<small v-if="hourLabel(h).p">{{ hourLabel(h).p }}</small></span></div>
+            <div v-for="d in cols" :key="d" class="wk-col" :class="{ today: d === today, dragging: drag?.d === d }" @click="clickCol(d, $event)"
+              @pointerdown="downCol(d, $event)" @pointermove="moveCol" @pointerup="upCol" @pointercancel="upCol">
+              <button v-for="(it, i) in timed(d)" :key="i" class="wk-ev" :class="{ short: it.height < 50, movable: canMove(it.ev), lifted: moving?.ev === it.ev, settle: settled === it.ev }" :aria-label="`${it.ev.title || '(No title)'}, ${timeOf(span(it.ev).s)}`" :style="{ '--c': colorOf(it.ev.color), top: it.top * HOUR / 60 + 'px', height: it.height * HOUR / 60 - 2 + 'px', left: `calc(${it.col} * 100% / ${it.cols})`, width: `calc(100% / ${it.cols} - 4px)` }"
+                @click="clickEv(it.ev)" @pointerdown="downEv(it.ev, $event)" @pointermove="moveEv" @pointerup="upEv" @pointercancel="upEv">
+                <b dir="auto"><PrioreMark v-if="isPrioreEvent(it.ev)" :size="12" />{{ it.ev.title || "(No title)" }}</b><small v-if="it.height >= 50">{{ timeOf(span(it.ev).s) }}<template v-if="it.ev.where"> · {{ it.ev.where }}</template></small>
+              </button>
+              <i v-if="d === today" class="wk-now" :style="{ top: nowTop + 'px' }" aria-hidden="true"></i>
+              <div v-if="moving?.d === d" class="wk-ghost moving" :style="{ top: 0, translate: `0 ${moving.a * HOUR / 60}px`, height: (moving.b - moving.a) * HOUR / 60 - 2 + 'px', '--c': colorOf(moving.ev.color) }" aria-hidden="true"><b dir="auto">{{ moving.ev.title || "(No title)" }}</b><small>{{ dragText(moving) }}</small></div>
+              <div v-if="drag?.d === d" class="wk-ghost" :style="{ top: drag.a * HOUR / 60 + 'px', height: (drag.b - drag.a) * HOUR / 60 - 2 + 'px' }" aria-hidden="true"><small>{{ dragText(drag) }}</small></div>
+            </div>
+          </div>
+        </div>
+
+        <div v-else class="cal-agenda">
+          <p v-if="state === 'wait' && !agenda.length" class="cal-quiet w-loading"><i class="sk" /><i class="sk" /><i class="sk" /></p>
+          <div v-else-if="state === 'ok' && !agenda.length" class="cal-quiet cal-none">
+            <p>Nothing in the next 60 days.</p>
+            <button v-if="writable.length" class="btn tonal sm" @click="newEvent()"><Icon name="plus" :size="15" />New event</button>
+          </div>
+          <section v-for="g in agenda" :key="g.d" class="ca-day" :class="{ today: g.d === today }">
+            <h4><b>{{ new Date(g.d).getDate() }}</b><span>{{ dayName(g.d) }}<small>{{ new Date(g.d).toLocaleDateString(undefined, { month: 'long', year: g.d < addDays(today, 300) ? undefined : 'numeric' }) }}</small><em class="day-cnt">{{ countText(dayCount(g.d)) }}</em></span></h4>
+            <div class="ca-list">
+              <button v-for="(e, i) in g.list" :key="i" class="ca-ev" :style="{ '--c': colorOf(e.color) }" @click="openEvent(e)">
+                <span class="ca-t">{{ isLong(e) ? (e.task ? "Due" : "All day") : timeOf(span(e).s) }}</span>
+                <span class="ca-n"><b dir="auto"><PrioreMark v-if="isPrioreEvent(e)" :size="14" />{{ e.title || "(No title)" }}</b><PriorePlace v-if="e.place" :place="e.place" /><small v-else-if="e.where" dir="auto">{{ e.where }}</small></span>
+              </button>
+            </div>
+          </section>
+        </div>
+        <!-- a narrow month (a phone): the days are too small to read their events, so a tap picks the day and its
+             events are listed under the month -->
+        <Transition name="dl">
+        <section v-if="small && dayShown && win.cview === 'month' && !searching && !(sources && !sources.length && state === 'ok')" class="cal-daylist" :aria-label="dayTitle(atDay)">
+          <header>
+            <h3>{{ dayCaption(atDay) }}<small>{{ countText(dayCount(atDay)) }}</small></h3>
+            <button v-if="writable.length" class="btn plain sm dl-new" aria-label="New event on this day" @click="newEvent(atDay)"><Icon name="plus" :size="16" />New</button>
+            <button class="ib sm dl-hide" aria-label="Hide the day's events" title="Hide" @click="dayShown = false"><Icon name="chevron" :size="18" /></button>
+          </header>
+          <div v-if="dayCount(atDay)" class="dl-list">
+            <button v-for="(e, i) in eventsOn(events, atDay)" :key="i" class="dl-ev" :class="{ task: e.task }" :style="{ '--c': colorOf(e.color) }" @click="openEvent(e)">
+              <span class="ca-n"><b dir="auto"><PrioreMark v-if="isPrioreEvent(e)" :size="14" />{{ e.title || "(No title)" }}</b>
+                <small class="dl-when">{{ isLong(e) ? (e.task ? "Due" : "All day") : `${timeOf(span(e).s)} – ${timeOf(span(e).e)}` }}<template v-if="e.where && !e.place"> · <bdi>{{ e.where }}</bdi></template></small>
+                <PriorePlace v-if="e.place" :place="e.place" /></span>
+            </button>
+          </div>
+          <p v-else class="cal-quiet">Nothing on this day.</p>
+        </section>
+        </Transition>
+      </section>
+
+      <!-- beside or over the view -->
+      <!-- on a phone the open event is a sheet: the app behind it is dimmed and still, and a tap there closes it -->
+      <Transition name="fade"><div v-if="panel" class="cal-scrim cp-scrim" @click="done(false)" @touchmove.prevent></div></Transition>
+      <Transition name="cp"><EventPanel v-if="panel" ref="panelEl" @touchstart="sheet.onStart" @touchmove="sheet.onMove" @touchend="sheet.onEnd" @touchcancel="sheet.onEnd" :key="panel.mode + (panel.ev.uid ?? '')" v-model:mode="panel.mode" :ev="panel.ev" :sources="shownSources" :now="now" @close="done" @copy="copyEvent" /></Transition>
+    </div>
+  </div>
+</template>

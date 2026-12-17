@@ -1,0 +1,63 @@
+/* Settings: one look for every tab.
+   Each tab opens with its title and one line on what it holds. Under it, each part of the tab is a card with its
+   title inside (sentence case, no capitals), then its rows, split by a hairline. A row's label is on the left and its
+   control on the right; a note under a row is quiet text. Every on/off is the same switch, and a quiet button has a
+   light fill so it reads as a button. The older class names (set-sec, grp/sbox/srow, cs-sec) all draw this way. */
+
+.set .set-body { gap: 16px; }
+.set-pane-h { display: grid; gap: 2px; }
+.set-pane-d { margin: 0; color: var(--tx2); font-size: var(--fs-small); line-height: 1.45; }
+.set .set-tab, .set .cs-body { gap: 16px; }
+
+/* a part of a tab: the card */
+.set :is(.set-sec, .cs-sec, .grp) {
+  display: grid; gap: 10px; align-content: start; min-width: 0; margin: 0; padding: 14px 16px 16px;
+  border-radius: var(--r-lg); background: var(--card); border: var(--card-bd); box-shadow: var(--card-sh);
+}
+.set :is(.set-sec, .cs-sec, .grp) > h3 {
+  margin: 0; padding: 0; font-size: var(--fs-title); font-weight: var(--fw-medium); color: var(--tx);
+  text-transform: none; letter-spacing: 0;
+}
+/* the appearance and people parts keep their inner list, drawn flat inside the card */
+.set .grp > .sbox { padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+.set .grp > .sbox > .srow { padding-inline: 0; }
+.set .grp > .sbox > .srow + .srow::before { inset-inline: 0; }
+.set .grp > .sbox.spad { padding: 14px 0 0; border-top: 1px solid var(--ol); }
+.set .arow2 { justify-content: flex-start; }
+
+/* small titles inside a card (under Add a calendar) */
+.set .cs-sec h5 { font-size: var(--fs-body); font-weight: var(--fw-medium); color: var(--tx); text-transform: none; letter-spacing: 0; }
+
+/* notes: quiet, short lines */
+.set :is(.set-note, .cs-hint) { margin: 0; color: var(--tx2); font-size: var(--fs-small); line-height: 1.45; }
+.set .set-sec > p.muted { margin: 0; font-size: var(--fs-small); }
+
+/* rows: label left, control right, a hairline between rows */
+.set .set-row { min-height: 48px; margin: 0; gap: 16px; font-size: var(--fs-body); color: var(--tx); }
+.set .set-row + .set-row { border-top: 1px solid var(--ol); }
+.set label.tog:not(.srow) { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; cursor: pointer; }
+.set label.tog:not(.srow) > span { display: grid; gap: 1px; }
+.set .cs-hol { gap: 0 24px; }
+.set .cs-row:last-of-type { border-block-end: 0; }
+
+/* every on/off in Settings is a switch */
+input[type=checkbox].switch, .set .set-body input[type=checkbox] {
+  appearance: none; -webkit-appearance: none; flex: none; position: relative; box-sizing: border-box;
+  width: 40px; height: 24px; min-height: 0; margin: 0; padding: 0; border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--tx) 22%, transparent); background: var(--s2); cursor: pointer;
+  transition: background-color var(--d-hover) ease, border-color var(--d-hover) ease;
+}
+input[type=checkbox].switch::before, .set .set-body input[type=checkbox]::before {
+  content: ""; position: absolute; top: 2px; inset-inline-start: 2px; width: 18px; height: 18px; border-radius: 50%;
+  background: var(--tx2); transition: translate var(--d-s) var(--ease-out), background-color var(--d-hover) ease;
+}
+input[type=checkbox].switch:checked, .set .set-body input[type=checkbox]:checked { background: var(--acc); border-color: var(--acc); }
+input[type=checkbox].switch:checked::before, .set .set-body input[type=checkbox]:checked::before { translate: 16px 0; background: var(--on); }
+[dir="rtl"] input[type=checkbox].switch:checked::before, [dir="rtl"] .set .set-body input[type=checkbox]:checked::before { translate: -16px 0; }
+input[type=checkbox].switch:disabled, .set .set-body input[type=checkbox]:disabled { opacity: .5; cursor: default; }
+input[type=checkbox].switch:focus-visible, .set .set-body input[type=checkbox]:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
+
+/* a quiet button still looks like a button */
+.set .set-body .btn.ghost { background: var(--fill); }
+.set .set-body .btn.ghost:hover { background: color-mix(in srgb, var(--tx) 13%, transparent); }
+.set :is(.set-btns, .set-acts) { gap: 8px; }

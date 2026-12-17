@@ -1,0 +1,20 @@
+/* ===== motion ===== */
+/* Curves and durations are tokens (tokens.css): --ease-out for enter, exit and press, --ease-in-out for things
+   moving across the screen, --ease-drawer for sheets and pushes, --ease-settle only for a drop. */
+@keyframes pop-in { from { transform: scale(.92); opacity: 0; } }
+@keyframes rise-in { from { transform: translateY(12px); opacity: 0; } }
+
+/* press: segmented choices and chips give a little under the pointer, like buttons */
+:is(.seg button, .chip):active:not(:disabled) { transform: scale(.97); }
+
+/* Reduced motion: movement off, fades kept (they explain what changed), nothing loops. */
+@media (prefers-reduced-motion: reduce) {
+  :root { --d-m: 160ms; --d-l: 200ms; }
+  *, *::before, *::after { animation-iteration-count: 1 !important; scroll-behavior: auto !important; }
+  .toast-enter-from, .toast-leave-to, .toast.toast-enter-from, .toast.toast-leave-to { transform: none !important; }
+  :is(.btn, .ib, .seg button, .chip):active { transform: none !important; }
+  .tip { transform: none !important; }
+  /* "working on it" keeps going, as a slow fade instead of a spin */
+  .spin svg { animation: breathe 1.2s ease-in-out infinite !important; }
+}
+@keyframes breathe { 50% { opacity: .4; } }

@@ -1,0 +1,153 @@
+// The desktop app (Linux, Windows, Mac): the calendar in a window of its own. It can keep its calendars on this computer
+// (its own server, local-server.js) or connect to a Calendar server elsewhere; the page decides (src/core/accounts.js).
+const { app, BrowserWindow, ipcMain, nativeTheme, shell, clipboard, Menu, screen, Notification, Tray, nativeImage } = require("electron");
+const path = require("path");
+const fs = require("fs");
+const os = require("os");
+const { spawn } = require("child_process");
+const local = require("./local-server.js");
+
+const NAME = "Calendar";
+app.setName(NAME);
+if (process.platform === "win32") app.setAppUserModelId("app.calendar.desktop");
+// One copy at a time: opening it again brings the open window forward.
+if (!app.requestSingleInstanceLock()) app.quit();
+
+let win = null;
+let localServer = null; // { url, token } while the local server runs
+const startHidden = process.argv.includes("--hidden");
+const INDEX = app.isPackaged ? path.join(process.resourcesPath, "web", "index.html") : path.join(__dirname, "..", "dist", "index.html");
+const appIndex = require("url").pathToFileURL(INDEX).href;
+
+// Where the window was, so it opens there again.
+const BOUNDS = () => path.join(app.getPath("userData"), "window.json");
+function savedBounds() {
+  try {
+    const b = JSON.parse(fs.readFileSync(BOUNDS(), "utf8"));
+    const on = screen.getAllDisplays().some((d) => b.x < d.workArea.x + d.workArea.width && b.x + b.width > d.workArea.x && b.y < d.workArea.y + d.workArea.height && b.y + b.height > d.workArea.y);
+    return on ? b : { width: b.width, height: b.height, maximized: b.maximized };
+  } catch { return { width: 1200, height: 800 }; }
+}
+function keepBounds() {
+  if (!win || win.isDestroyed()) return;
+  try { fs.writeFileSync(BOUNDS(), JSON.stringify({ ...win.getNormalBounds(), maximized: win.isMaximized() })); } catch {}
+}
+
+// Links to other sites open in the system's browser, never inside the app. When nothing takes the address, it is copied
+// and the page says so.
+async function openOutside(url) {
+  if (!/^(https?|mailto):/i.test(url)) return;
+  try { return await shell.openExternal(url); } catch { /* the ways below */ }
+  if (process.platform === "linux") {
+    for (const [cmd, ...args] of [["xdg-open", url], ["gio", "open", url]]) {
+      const opened = await new Promise((done) => {
+        const p = spawn(cmd, args, { detached: true, stdio: "ignore" });
+        p.on("error", () => done(false));
+        p.on("exit", (code) => done(code === 0));
+      });
+      if (opened) return;
+    }
+  }
+  clipboard.writeText(url);
+  if (win && !win.isDestroyed()) win.webContents.send("open-failed", url);
+}
+
+function createWindow() {
+  const b = savedBounds();
+  win = new BrowserWindow({
+    ...b, minWidth: 380, minHeight: 500, show: false, title: NAME,
+    icon: path.join(__dirname, "icon.png"),
+    backgroundColor: nativeTheme.shouldUseDarkColors ? "#111218" : "#faf7ff",
+    autoHideMenuBar: true,
+    // backgroundThrottling off: a hidden window's timers still fire on time (the reminders are set in the page)
+    webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: true, backgroundThrottling: false },
+  });
+  if (b.maximized) win.maximize();
+  // started with the computer: out of the way (only by the clock when it keeps running there)
+  win.once("ready-to-show", () => { if (!startHidden) win.show(); else if (!tray) win.minimize(); });
+  win.webContents.setWindowOpenHandler(({ url }) => { openOutside(url); return { action: "deny" }; });
+  // The page never leaves the app's own file: anything else opens in the browser.
+  win.webContents.on("will-navigate", (e, url) => { if (url.split(/[?#]/)[0] !== appIndex) { e.preventDefault(); openOutside(url); } });
+  for (const ev of ["resize", "move", "maximize", "unmaximize"]) win.on(ev, keepBounds);
+  // Kept running: closing the window only hides it (Quit is in the icon's menu by the clock).
+  win.on("close", (e) => { if (settings().keepRunning && tray && !quitting) { e.preventDefault(); win.hide(); } });
+  win.on("closed", () => (win = null));
+  win.loadFile(INDEX);
+}
+
+// Start with the computer. Windows and Mac: the system's login items. Linux: a file in ~/.config/autostart.
+const linuxAutostart = path.join(os.homedir(), ".config", "autostart", "calendar.desktop");
+function getAutostart() {
+  if (process.platform === "linux") return fs.existsSync(linuxAutostart);
+  return app.getLoginItemSettings({ args: ["--hidden"] }).openAtLogin;
+}
+function setAutostart(on) {
+  if (process.platform === "linux") {
+    if (!on) { fs.rmSync(linuxAutostart, { force: true }); return getAutostart(); }
+    const exec = process.env.APPIMAGE ?? process.execPath;
+    fs.mkdirSync(path.dirname(linuxAutostart), { recursive: true });
+    fs.writeFileSync(linuxAutostart, `[Desktop Entry]\nType=Application\nName=${NAME}\nExec="${exec}" --hidden\nIcon=calendar\nX-GNOME-Autostart-enabled=true\n`);
+  } else app.setLoginItemSettings({ openAtLogin: on, args: ["--hidden"] });
+  return getAutostart();
+}
+
+// This app's own settings on this computer (settings.json): keepRunning.
+const SETTINGS = () => path.join(app.getPath("userData"), "settings.json");
+function settings() { try { return JSON.parse(fs.readFileSync(SETTINGS(), "utf8")) ?? {}; } catch { return {}; } }
+function saveSettings(s) { try { fs.writeFileSync(SETTINGS(), JSON.stringify({ ...settings(), ...s })); } catch {} }
+let quitting = false;
+app.on("before-quit", () => { quitting = true; });
+
+// Kept running: an icon by the clock (the tray), with Open and Quit.
+let tray = null;
+function showWindow() { if (!win) return createWindow(); if (win.isMinimized()) win.restore(); win.show(); win.focus(); }
+function setTray(on) {
+  if (!on) { tray?.destroy(); tray = null; return; }
+  if (tray) return;
+  try {
+    tray = new Tray(nativeImage.createFromPath(path.join(__dirname, "icon.png")).resize({ width: 18, height: 18 }));
+    tray.setToolTip(NAME);
+    tray.setContextMenu(Menu.buildFromTemplate([{ label: `Open ${NAME}`, click: showWindow }, { type: "separator" }, { label: "Quit", click: () => { quitting = true; app.quit(); } }]));
+    tray.on("click", showWindow);
+  } catch { tray = null; } // a desktop with no tray: the window then closes as usual (keepRunning needs somewhere to come back from)
+}
+
+// A reminder, as the system's own notification. The ones still on screen are kept, so pressing one works.
+const shown = new Map();
+function notify(n) {
+  if (!Notification.isSupported()) return;
+  const title = String(n?.title ?? NAME).slice(0, 200), body = String(n?.body ?? "").slice(0, 300), id = String(n?.id ?? "").slice(0, 60);
+  shown.get(id)?.close();
+  const x = new Notification({ title, body, icon: path.join(__dirname, "icon.png") });
+  x.on("click", () => { showWindow(); shown.delete(id); });
+  x.on("close", () => shown.delete(id));
+  shown.set(id, x);
+  x.show();
+}
+
+// Only the app's own page may ask these.
+const fromApp = (e) => e.senderFrame?.url?.split(/[?#]/)[0] === appIndex;
+ipcMain.on("local-server", (e) => { e.returnValue = fromApp(e) ? localServer : null; });
+ipcMain.handle("local-signin", async (e) => { if (!fromApp(e)) return null; try { localServer = await local.signIn(); return localServer; } catch { return null; } });
+ipcMain.on("theme", (e, t) => { if (fromApp(e) && ["dark", "light", "system"].includes(t)) nativeTheme.themeSource = t; });
+ipcMain.handle("autostart", (e, on) => (!fromApp(e) ? false : on === undefined ? getAutostart() : setAutostart(!!on)));
+ipcMain.handle("version", () => app.getVersion());
+ipcMain.on("notify", (e, n) => { if (fromApp(e)) notify(n); });
+ipcMain.handle("keep-running", (e, on) => {
+  if (!fromApp(e)) return false;
+  if (on !== undefined) { saveSettings({ keepRunning: !!on }); setTray(!!on); }
+  return !!settings().keepRunning;
+});
+
+app.on("second-instance", showWindow);
+app.on("activate", () => { if (!win) createWindow(); });
+app.on("window-all-closed", () => { if (process.platform !== "darwin" && !(settings().keepRunning && tray)) app.quit(); });
+app.on("before-quit", () => local.stop());
+
+app.whenReady().then(async () => {
+  if (process.platform !== "darwin") Menu.setApplicationMenu(null);
+  // The local server first, so the page finds it ready (a failure only means "Not connected" for that account).
+  try { localServer = await local.start(); } catch (e) { console.error(`${NAME}: the local server didn't start: ${e.message}`); }
+  setTray(!!settings().keepRunning);
+  createWindow();
+});
