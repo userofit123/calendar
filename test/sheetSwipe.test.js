@@ -13,7 +13,7 @@ globalThis.performance ??= { now: () => Date.now() };
 const nothing = new Proxy(function () {}, { get: (t, k) => (k === Symbol.toPrimitive ? () => "" : nothing), apply: () => nothing, set: () => true });
 globalThis.document = nothing; globalThis.window = nothing;
 const { theme } = await import("../src/core/theme.js");
-const { useSheetSwipe, scrollerIn } = await import("../src/lib/sheetSwipe.js");
+const { useSheetSwipe, scrollerIn, atTop } = await import("../src/lib/sheetSwipe.js");
 globalThis.setInterval = realInterval;
 theme.motion = "off";
 
@@ -41,6 +41,17 @@ test("the scroller under the finger is the nearest one that scrolls up and down"
   assert.equal(scrollerIn(btn, sheet), sheet);
   const list = node(sheet, { overflow: "auto", scrollH: 600, clientH: 200 });
   assert.equal(scrollerIn(node(list), sheet), list);
+});
+
+test("a pull counts as the sheet's only when every scroller up to the sheet is at its top (M-21)", () => {
+  const sheet = node(null, { overflow: "auto", scrollH: 900, clientH: 400, top: 120 });
+  const notes = node(sheet, { overflow: "auto", scrollH: 600, clientH: 200 });
+  const line = node(notes);
+  assert.equal(atTop(line, sheet), false); // notes at top, sheet scrolled down: scroll the sheet back first
+  sheet.scrollTop = 0;
+  assert.equal(atTop(line, sheet), true);
+  notes.scrollTop = 30;
+  assert.equal(atTop(line, sheet), false);
 });
 
 test("a drag down closes the sheet when what is under the finger is at its top, and not when it is scrolled", () => {

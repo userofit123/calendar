@@ -750,7 +750,7 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
           <button class="btn ghost sm" @click="manage"><Icon name="plus" :size="15" />Add or change calendars</button>
           <button v-if="sources?.length" class="btn ghost sm cal-side-refresh" :class="{ spin: refreshing }" :aria-busy="refreshing" @click="refresh"><Icon name="refresh" :size="15" />{{ refreshing ? "Refreshing all calendars…" : "Refresh all calendars" }}</button>
         </section>
-        <button class="btn ghost sm cal-appset" data-tip="Ctrl+," @click="emit('settings')"><Icon name="settings" :size="15" />Settings</button>
+        <button class="btn ghost sm cal-appset" data-tip="Ctrl+," @click="narrow && (sideOpen = false); emit('settings')"><Icon name="settings" :size="15" />Settings</button>
       </aside>
       <div v-if="sideOpen" class="cal-scrim" @click="sideOpen = false" @touchmove.prevent></div>
 

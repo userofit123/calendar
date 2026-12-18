@@ -108,6 +108,9 @@ html:is([data-tex="dots"],[data-tex="stripes"],[data-tex="grid"],[data-tex="stat
    old picture was one flat grey whose see-through barely changed, so it hardly showed). Its strength is the layer's
    opacity. */
 html[data-tex="static"] body::before, html[data-tex="static"] .lp-tex { opacity: min(1, calc(.5 * var(--toa))); mix-blend-mode: soft-light; }
+/* on a light ground soft-light barely darkens (near-white stays white), so light mode multiplies a thinner layer:
+   about the same grain as dark mode at the same strength (M-4) */
+html[data-mode="light"][data-tex="static"] body::before, html[data-mode="light"][data-tex="static"] .lp-tex { opacity: min(1, calc(.075 * var(--toa))); mix-blend-mode: multiply; }
 
 /* surfaces: what blocks, windows and panels are made of */
 :root {

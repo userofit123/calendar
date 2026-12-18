@@ -40,7 +40,8 @@ input[aria-invalid="true"]:focus { box-shadow: 0 0 0 3px color-mix(in srgb, var(
 .sbox.stack-form { display: grid; gap: 12px; scroll-margin-block: 14px; }
 .arow2 { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 :is(.settings, .ofr, .aedit) :is(label.chk, .tog) { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; font-size: var(--fs-body); color: var(--tx); font-weight: var(--fw-regular); }
-:is(label.chk, .tog) input[type=checkbox]:not(.switch) { flex: none; width: 18px; height: 18px; min-height: 0; margin: 1px 0 0; padding: 0; accent-color: var(--acc); }
+/* (not a switch: .switch, and every checkbox in Settings' body, is drawn as one in settings.css) */
+:is(label.chk, .tog) input[type=checkbox]:not(.switch, .set-body input) { flex: none; width: 18px; height: 18px; min-height: 0; margin: 1px 0 0; padding: 0; accent-color: var(--acc); }
 :is(.settings, .ofr, .aedit) :is(label.chk, .tog) > span { display: grid; gap: 2px; }
 :is(.settings, .ofr, .aedit) :is(label.chk, .tog) small { color: var(--tx2); font-size: var(--fs-small); }
 .srow.tog, :is(.settings, .ofr) .srow.tog { align-items: center; gap: 8px 12px; }

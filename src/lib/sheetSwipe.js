@@ -18,6 +18,14 @@ export function scrollerIn(t, s) {
   return null;
 }
 
+// every part from t up to the sheet s that scrolls up and down is at its top (a part of a pixel counts as the top:
+// phones stop scrolls at fractions), so a pull down there can only mean the sheet (a list at its top inside a sheet
+// scrolled down still scrolls the sheet back first)
+export function atTop(t, s) {
+  for (let n = scrollerIn(t, s); n; n = n === s ? null : scrollerIn(n.parentElement, s)) if (n.scrollTop > 1) return false;
+  return true;
+}
+
 export function useSheetSwipe(el, close, { handle, handOff = false } = {}) {
   let start = null;
   const reset = (s) => { s.style.transition = ""; s.style.transform = ""; };
@@ -28,8 +36,7 @@ export function useSheetSwipe(el, close, { handle, handOff = false } = {}) {
     const t = e.target;
     if (t.closest?.("input, textarea, select, [contenteditable=true], [contenteditable='']")) return;
     const onHandle = handle && t.closest?.(handle);
-    // scrolled down (a part of a pixel counts as the top: phones stop scrolls at fractions)
-    if (!onHandle && (scrollerIn(t, s)?.scrollTop ?? 0) > 1) return;
+    if (!onHandle && !atTop(t, s)) return;
     start = { y: e.touches[0].clientY, x: e.touches[0].clientX, at: performance.now(), dy: 0, on: false };
   }
   function onMove(e) {
