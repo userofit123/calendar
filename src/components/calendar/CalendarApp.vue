@@ -260,13 +260,17 @@ let listFrom = 0; // the month's height when the drag began
 function followDay(dy, how) {
   const el = monthBody();
   if (!el) return;
+  const grid = el.parentElement;
   if (how === "move") {
     if (!el.style.height) listFrom = el.getBoundingClientRect().height;
     el.style.height = `${listFrom + dy}px`;
+    // the days' dots fade as the month grows, so the event bars that take their place come in without a jump
+    grid.style.setProperty("--pip-o", Math.max(0, 1 - Math.max(0, dy) / (innerHeight * 0.3)).toFixed(3));
     return;
   }
   const now = el.getBoundingClientRect().height;
   el.style.height = "";
+  grid.style.removeProperty("--pip-o");
   if (how === "close") { grownFrom = now; return; } // the watch below glides on from here
   if (moves()) animate(el, [{ height: `${now}px` }, { height: `${listFrom}px` }], { duration: 220, easing: EASE.drawer });
 }
@@ -275,6 +279,8 @@ const dayListSwipe = useSheetSwipe(() => dayListEl.value, () => (dayShown.value 
 // calendar.css), and grows back when the list closes: its height glides from the old size to the new one.
 const monthRef = ref(null);
 let monthFrom = 0, grownFrom = 0;
+const swapIn = ref(false); // the days' bars (or dots) fade in as the month changes size, see .mg.swap-in in calendar.css
+let swapT = 0;
 const monthBody = () => monthRef.value?.$el?.querySelector?.(".mg-body");
 watch(dayShown, () => { monthFrom = grownFrom || (monthBody()?.getBoundingClientRect().height ?? 0); grownFrom = 0; }, { flush: "pre" });
 watch(dayShown, async () => {
@@ -283,6 +289,7 @@ watch(dayShown, async () => {
   await nextTick();
   const to = el.getBoundingClientRect().height;
   if (Math.abs(to - monthFrom) < 2) return;
+  swapIn.value = true; clearTimeout(swapT); swapT = setTimeout(() => (swapIn.value = false), 400);
   // the same grid, its weeks sharing the height as it changes (calendar.css: .mg.dotted rows are 1fr)
   animate(el, [{ height: `${monthFrom}px` }, { height: `${to}px` }], { duration: 320, easing: EASE.drawer });
 });
@@ -824,7 +831,7 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
           </template>
         </div>
 
-        <MonthGrid v-else-if="win.cview === 'month'" ref="monthRef" :month="at" :events="events" :selected="at" :rows="4" :no-more="small && dayShown" :class="{ 'w-loading': state === 'wait', named: small && !dayShown }" :can-move="movable" @pick="(d) => (small ? pickSmall(d) : openDay(d))" @move="pickDay" @open="openEvent" @shift="shift" />
+        <MonthGrid v-else-if="win.cview === 'month'" ref="monthRef" :month="at" :events="events" :selected="at" :rows="4" :no-more="small && dayShown" :class="{ 'w-loading': state === 'wait', named: small && !dayShown, 'swap-in': swapIn }" :can-move="movable" @pick="(d) => (small ? pickSmall(d) : openDay(d))" @move="pickDay" @open="openEvent" @shift="shift" />
 
         <div v-else-if="win.cview === 'week' || win.cview === 'day'" class="cal-week" :style="{ '--cols': cols.length, '--hour': HOUR + 'px' }">
           <div class="wk-heads">

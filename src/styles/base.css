@@ -112,6 +112,8 @@ body { overflow: hidden; height: 100dvh; }
 .fade-t.fade-b { -webkit-mask-image: linear-gradient(to bottom, transparent, #000 28px, #000 calc(100% - 28px), transparent);
   mask-image: linear-gradient(to bottom, transparent, #000 28px, #000 calc(100% - 28px), transparent); }
 /* a field inside a search pill: the pill shows the focus, the field itself none (no second outline inside it) */
+/* a field's hint in the same quiet grey as other secondary text (the browser's own is too faint to read) */
+::placeholder { color: var(--tx2); opacity: 1; }
 :is(.cal-q, .lg-q, .srv-find, .s-search, .lsearch, .keys-find, .n-find, .n-search) input:focus { border-color: transparent; box-shadow: none; outline: none; }
 /* On a phone a field that has the focus shows no ring and no outline, anywhere: the caret and the keyboard say
    where you type, as in the phone's own apps. A field with an
