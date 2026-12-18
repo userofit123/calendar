@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { rangePieces, joinPieces, RANGE_MAX, dayOfSpan, atTime } from "../src/lib/calendar.js";
+import { rangePieces, joinPieces, RANGE_MAX, dayOfSpan, atTime, openAt } from "../src/lib/calendar.js";
 
 test("a long range is asked for in pieces the server takes whole", () => {
   const day = 86400_000, from = 0, to = 549 * day;
@@ -24,4 +24,12 @@ test("which day of a long event a day is", () => {
   assert.deepEqual(dayOfSpan({ allDay: true, day: "2026-12-26" }, atTime("2026-12-26")), [1, 1]);
   const timed = { at: atTime("2026-03-27", "20:00"), end: atTime("2026-03-30", "08:00") };
   assert.deepEqual(dayOfSpan(timed, atTime("2026-03-29")), [3, 4]);
+});
+
+test("a day grid never opens with an event cut at the top (D-21)", () => {
+  assert.equal(openAt([], 800), 800);
+  assert.equal(openAt([{ top: 750, height: 60 }], 800), 750); // lunch 12:30-13:30, opening at 13:20
+  assert.equal(openAt([{ top: 700, height: 70 }, { top: 750, height: 60 }], 800), 700); // and one under it
+  assert.equal(openAt([{ top: 900, height: 60 }], 800), 800);
+  assert.equal(openAt([{ top: 800, height: 60 }], 800), 800); // starting right there isn't cut
 });

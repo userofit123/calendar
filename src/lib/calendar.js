@@ -161,6 +161,16 @@ export function dayOfSpan(e, d) {
   return [days(first, startOfDay(d)) + 1, days(first, last) + 1];
 }
 
+// Where a day grid opens (in minutes from midnight): at `at`, moved up to the top of any event that would be cut there
+// (and of any event cut at that new place), so no event opens with its name hidden above the fold. blocks: [{ top, height }].
+export function openAt(blocks, at) {
+  for (let moved = true; moved;) {
+    moved = false;
+    for (const b of blocks) if (b.top < at && b.top + b.height > at) { at = b.top; moved = true; }
+  }
+  return Math.max(0, at);
+}
+
 // Timed events in a day column: side by side where they overlap. Gives { ev, top, height, col, cols } in minutes.
 export function layoutDay(list, d) {
   const items = list.filter((e) => !isLong(e) && onDay(e, d)).map((ev) => {
