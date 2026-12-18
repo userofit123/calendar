@@ -88,7 +88,6 @@ input[type=checkbox].switch:focus-visible, .set .set-body input[type=checkbox]:f
   .set .cs-sec > .seg[role=tablist] > button { flex: none; border-radius: 999px; }
   .set :is(.set-btns, .set-acts, .arow2) > :is(.btn, label.btn) { flex: 1 1 auto; justify-content: center; }
   .set .set-form .set-btns > .btn { flex: 1 1 0; }
-  .set .set-pane-h { padding-top: 10px; }
   .set .set-row { flex-wrap: wrap; }
   .set .set-row > :is(.pf, .sel, .selbox) { margin-inline-start: auto; }
   /* wallpapers three across, the times of day two across, so the tab isn't a long column of big tiles */
