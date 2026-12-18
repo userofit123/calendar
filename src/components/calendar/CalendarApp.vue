@@ -368,7 +368,7 @@ function scrollToNow() {
     let at = cols.value.some((d) => d === today.value) ? min(nowTop.value - 120) : 7.5 * 60;
     at = Math.max(0, Math.min(at, min(g.scrollHeight - g.clientHeight)));
     const blocks = cols.value.flatMap((d) => layoutDay(events.value, d));
-    const top = openAt(blocks, at, min(g.clientHeight - 80));
+    const top = openAt(blocks, at, min(g.clientHeight - 160)); // the now line, 120px under the target, stays in view
     g.scrollTop = Math.max(0, top * HOUR / 60 - (top < at ? 8 : 0));
     openedAt = blocks.length ? null : g.scrollTop;
   });

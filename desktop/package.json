@@ -1,7 +1,7 @@
 {
   "name": "calendar-desktop",
   "productName": "Calendar",
-  "version": "0.2.3",
+  "version": "0.3.0",
   "license": "PolyForm-Noncommercial-1.0.0",
   "homepage": "https://github.com/userofit123/calendar",
   "description": "Calendar for Linux, Windows and Mac",
@@ -26,23 +26,67 @@
   "build": {
     "appId": "app.calendar.desktop",
     "productName": "Calendar",
-    "directories": { "output": "dist" },
-    "files": ["main.js", "preload.js", "local-server.js", "icon.png", "package.json"],
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "local-server.js",
+      "icon.png",
+      "package.json"
+    ],
     "extraResources": [
-      { "from": "build/web", "to": "web" },
-      { "from": "build/server", "to": "server" }
+      {
+        "from": "build/web",
+        "to": "web"
+      },
+      {
+        "from": "build/server",
+        "to": "server"
+      }
     ],
     "linux": {
-      "target": ["AppImage", "deb", "rpm"],
+      "target": [
+        "AppImage",
+        "deb",
+        "rpm"
+      ],
       "category": "Office",
       "icon": "icons",
       "executableName": "calendar",
       "maintainer": "userofit123 <45289144+userofit123@users.noreply.github.com>"
     },
-    "win": { "target": ["nsis"], "icon": "icon.png" },
-    "nsis": { "oneClick": true, "perMachine": false, "artifactName": "Calendar-Setup-${version}.exe" },
-    "mac": { "target": ["dmg", "zip"], "category": "public.app-category.productivity", "icon": "icon.png" },
-    "rpm": { "fpm": ["--rpm-rpmbuild-define", "_build_id_links none"] },
-    "publish": { "provider": "github", "owner": "userofit123", "repo": "calendar", "releaseType": "release" }
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "icon.png"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "artifactName": "Calendar-Setup-${version}.exe"
+    },
+    "mac": {
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "category": "public.app-category.productivity",
+      "icon": "icon.png"
+    },
+    "rpm": {
+      "fpm": [
+        "--rpm-rpmbuild-define",
+        "_build_id_links none"
+      ]
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "userofit123",
+      "repo": "calendar",
+      "releaseType": "release"
+    }
   }
 }
