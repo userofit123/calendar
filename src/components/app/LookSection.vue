@@ -120,7 +120,7 @@ async function reset() {
       </div>
       <div class="srow">
         <span class="lbl"><b>Font</b></span>
-        <div class="seg font-seg"><button v-for="f in Object.keys(FONTS)" :key="f" :class="{ on: theme.fnt === f }" :aria-pressed="theme.fnt === f" :style="{ fontFamily: FONTS[f] }" :aria-label="cap(f)" :data-tip="cap(f)" @click="theme.fnt = f">Aa</button></div>
+        <div class="seg font-seg"><button v-for="f in Object.keys(FONTS)" :key="f" :class="{ on: theme.fnt === f }" :aria-pressed="theme.fnt === f" :style="{ fontFamily: FONTS[f] }" @click="theme.fnt = f"><span aria-hidden="true">Aa</span>{{ cap(f) }}</button></div>
       </div>
     </div>
   </section>

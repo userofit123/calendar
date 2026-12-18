@@ -17,7 +17,7 @@ import { isPrioreEvent } from "../../lib/priore.js";
 import { forApp } from "../../lib/appKeys.js";
 import { useBack, useBackTrail } from "../../core/back.js";
 import { animate, movePx, moves, EASE } from "../../core/motion.js";
-import { addDays, addMonths, startOfDay, startOfWeek, monthDays, eventsOn, layoutDay, isLong, span, timeOf, colorOf, sameDay, dayKey, minutesOf, problemText, searchEvents, byPlace, rangePieces, joinPieces } from "../../lib/calendar.js";
+import { addDays, addMonths, startOfDay, startOfWeek, monthDays, eventsOn, layoutDay, isLong, span, timeOf, colorOf, sameDay, dayKey, minutesOf, problemText, searchEvents, byPlace, rangePieces, joinPieces, dayOfSpan } from "../../lib/calendar.js";
 
 // The Calendar app: every calendar the person has (server, holidays, links, Priore tasks, other apps) in one place,
 // as a month, a week, a day or a list of what's coming. CalDAV calendars can be written to.
@@ -469,12 +469,13 @@ const dragText = (x) => { const b = new Date(startOfDay(x.d)), t = (m) => timeOf
 const agenda = computed(() => {
   const out = [];
   for (let d = range.value[0]; d < range.value[1]; d = addDays(d, 1)) {
-    // A long event shows once, on its first day (or on the first day of the list when it began before).
-    const list = eventsOn(events.value, d).filter((e) => !isLong(e) || d === range.value[0] || span(e).s >= d);
+    // A long event shows on every day it covers, like Month and Week do ("Day 2 of 3" after its first day).
+    const list = eventsOn(events.value, d);
     if (list.length) out.push({ d, list });
   }
   return out;
 });
+const longText = (e, d) => { const [n, of] = dayOfSpan(e, d); return of > 1 ? `Day ${n} of ${of}` : "All day"; };
 // how many things a day holds, for the count beside each day in every view
 const dayCount = (d) => eventsOn(events.value, d).length;
 const countText = (n) => (n ? `${n} item${n > 1 ? "s" : ""}` : "Nothing");
@@ -827,7 +828,7 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
             <h4><b>{{ new Date(g.d).getDate() }}</b><span>{{ dayName(g.d) }}<small>{{ new Date(g.d).toLocaleDateString(undefined, { month: 'long', year: g.d < addDays(today, 300) ? undefined : 'numeric' }) }}</small><em class="day-cnt">{{ countText(dayCount(g.d)) }}</em></span></h4>
             <div class="ca-list">
               <button v-for="(e, i) in g.list" :key="i" class="ca-ev" :style="{ '--c': colorOf(e.color) }" @click="openEvent(e)">
-                <span class="ca-t">{{ isLong(e) ? (e.task ? "Due" : "All day") : timeOf(span(e).s) }}</span>
+                <span class="ca-t">{{ isLong(e) ? (e.task ? "Due" : longText(e, g.d)) : timeOf(span(e).s) }}</span>
                 <span class="ca-n"><b dir="auto"><PrioreMark v-if="isPrioreEvent(e)" :size="14" />{{ e.title || "(No title)" }}</b><PriorePlace v-if="e.place" :place="e.place" /><small v-else-if="e.where" dir="auto">{{ e.where }}</small></span>
               </button>
             </div>

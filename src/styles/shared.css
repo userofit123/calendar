@@ -80,7 +80,8 @@ html[data-mode="dark"] .seg:not(.glide) button.on { background: color-mix(in srg
 .look-part b { font-weight: var(--fw-medium); }
 .look-part small { color: var(--tx3); font-size: var(--fs-label); }
 .look-part .pf.sel { height: 38px; border-radius: max(2px, calc(var(--r-md) - 10px)); }
-.font-seg button { font-size: var(--fs-title); min-width: 46px; }
+.font-seg button { gap: 6px; min-width: 46px; } /* "Aa" and the name, both in that font (D-15) */
+.font-seg button > span { font-size: var(--fs-title); }
 .act li.warn .s-ic { background: color-mix(in srgb, var(--soon) 25%, transparent); color: var(--soon-fg); }
 :is(html.phone, .settings.stack) .srow > .lbl { flex-basis: 120px; }
 :is(html.phone, .settings.stack) .sbox:has(> .srow > .s-ic:first-child) > .srow:not(:has(> .s-ic:first-child)) { padding-inline-start: 10px; }
