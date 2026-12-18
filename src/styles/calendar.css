@@ -122,7 +122,9 @@
 .cal-view.small.v-month > .mg.named { flex: 1 1 0; min-height: 0; padding-block-end: 2px; } /* the frame (.app) already keeps out of the phone's bottom bar */
 /* the picked day under a phone's month: a quiet caption, then a card per event (its calendar's colour as a bar at
    its start, the name, then when and where) */
-.cal-daylist { flex: 1; min-height: 0; overflow: auto; overscroll-behavior-y: none; display: flex; flex-direction: column; gap: 10px; padding: 14px 16px 16px; }
+.cal-daylist { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; gap: 10px; padding: 14px 16px 0; }
+/* the day's caption stays put; only the events under it scroll (to the screen's bottom edge) */
+.cal-daylist > .dl-list { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior-y: none; margin-inline: -16px; padding: 2px 16px 16px; }
 /* the day's list slides up from the bottom as the month shrinks above it, and back down when it closes (out of the
    flow then, so the month can grow into its place) */
 .dl-enter-active { transition: transform var(--dur-3) cubic-bezier(.32, .72, 0, 1), opacity var(--dur-2) ease; }
@@ -136,7 +138,7 @@
   letter-spacing: .06em; text-transform: uppercase; color: var(--tx2); }
 .cal-daylist h3 small { font-size: var(--fs-label); font-weight: var(--fw-regular); letter-spacing: 0; text-transform: none; }
 .cal-daylist .dl-new { flex: none; color: var(--acc); gap: 4px; padding-inline: 10px; }
-.dl-list { display: grid; gap: 8px; }
+.dl-list { display: grid; align-content: start; gap: 8px; }
 .dl-ev { all: unset; box-sizing: border-box; position: relative; display: flex; align-items: center; min-height: 60px; gap: 12px; padding: 10px 14px; border-radius: var(--r-lg);
   background: color-mix(in srgb, var(--tx) 6%, transparent); cursor: pointer; transition: background-color var(--dur-1) var(--ease-out), transform var(--dur-1) var(--ease-out); }
 .dl-ev::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
@@ -146,7 +148,7 @@
 .dl-ev:active { transform: scale(.985); background: color-mix(in srgb, var(--tx) 10%, transparent); }
 .dl-ev:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
 @media (hover: hover) and (pointer: fine) { .dl-ev:hover { background: color-mix(in srgb, var(--tx) 9%, transparent); } }
-.cal-daylist .cal-quiet { margin: 8px 0; padding: 18px; border-radius: var(--r-lg); border: 1px dashed var(--ol); }
+.cal-daylist .cal-quiet { margin: 8px 0 16px; padding: 18px; border-radius: var(--r-lg); border: 1px dashed var(--ol); }
 .cal-note { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 10px 14px 0; padding: 8px 12px; border-radius: var(--r-md); font-size: var(--fs-small); color: var(--tx2);
   background: color-mix(in srgb, var(--soon) 12%, transparent); }
 .cal-note.bad { background: color-mix(in srgb, var(--down) 12%, transparent); color: var(--tx); }

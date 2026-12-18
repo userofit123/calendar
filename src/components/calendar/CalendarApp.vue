@@ -252,15 +252,31 @@ function pickMini(d) { pickDay(d); if (narrow.value) sideOpen.value = false; }
 // smaller, with that day's events listed under it. Back (or Escape) goes back to the whole month.
 const dayShown = ref(false);
 function pickSmall(d) { pickDay(d); dayShown.value = true; }
-// A drag down on the day's list (while it's scrolled to its top) takes it away like a sheet, and the month grows back.
+// A drag down on the day's list (while it's scrolled to its top) takes it away like a sheet: the month grows with the
+// finger (the list gives up the room from its top, so nothing opens between them); let go far enough and the month
+// grows on to the whole screen, else it goes back.
 const dayListEl = ref(null);
-const dayListSwipe = useSheetSwipe(() => dayListEl.value, () => (dayShown.value = false), { handle: "header", handOff: true });
+let listFrom = 0; // the month's height when the drag began
+function followDay(dy, how) {
+  const el = monthBody();
+  if (!el) return;
+  if (how === "move") {
+    if (!el.style.height) listFrom = el.getBoundingClientRect().height;
+    el.style.height = `${listFrom + dy}px`;
+    return;
+  }
+  const now = el.getBoundingClientRect().height;
+  el.style.height = "";
+  if (how === "close") { grownFrom = now; return; } // the watch below glides on from here
+  if (moves()) animate(el, [{ height: `${now}px` }, { height: `${listFrom}px` }], { duration: 220, easing: EASE.drawer });
+}
+const dayListSwipe = useSheetSwipe(() => dayListEl.value, () => (dayShown.value = false), { handle: "header", handOff: true, follow: followDay });
 // On a phone, the whole-screen month shrinks to make room for the picked day's list (which slides up, see .dl-* in
 // calendar.css), and grows back when the list closes: its height glides from the old size to the new one.
 const monthRef = ref(null);
-let monthFrom = 0;
+let monthFrom = 0, grownFrom = 0;
 const monthBody = () => monthRef.value?.$el?.querySelector?.(".mg-body");
-watch(dayShown, () => { monthFrom = monthBody()?.getBoundingClientRect().height ?? 0; }, { flush: "pre" });
+watch(dayShown, () => { monthFrom = grownFrom || (monthBody()?.getBoundingClientRect().height ?? 0); grownFrom = 0; }, { flush: "pre" });
 watch(dayShown, async () => {
   const el = monthBody();
   if (!el || !monthFrom || !small.value || !moves()) return;
