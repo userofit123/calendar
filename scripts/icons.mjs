@@ -1,5 +1,4 @@
-// Renders every app icon from the master, public/icon.svg (a calendar page on a peach-to-coral squircle, drawn like
-// the icons of the developer's other apps). Run after changing the master:   node scripts/icons.mjs
+// Renders every app icon from the master, public/icon.svg (a white page with a folded corner on a teal squircle). Run after changing the master:   node scripts/icons.mjs
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,7 +12,7 @@ const glyph = master.match(/<g filter="url\(#s\)">([\s\S]*)<\/g><\/svg>$/)[1];
 const svg = (inner) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><defs>${defs}</defs>${inner}</svg>`;
 // the glyph, scaled about the middle so it fits a circle of the given share of the side
 const art = (k) => `<g filter="url(#s)" transform="translate(256 256) scale(${k}) translate(-256 -256)">${glyph}</g>`;
-const bg = '<rect width="512" height="512" fill="url(#g)"/>';
+const bg = '<rect width="512" height="512" fill="url(#g)"/><rect width="512" height="512" fill="url(#h)"/>';
 
 const icons = {
   full: master,
