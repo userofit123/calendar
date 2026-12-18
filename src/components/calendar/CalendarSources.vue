@@ -4,7 +4,7 @@ import { call, api, serverBase } from "../../core/server.js";
 import Icon from "../Icon.vue";
 import { prioreKeys, forgetPrioreKeys, keyLabel, keyProblem } from "../../lib/prioreKeys.js";
 import ColorPop from "../fields/ColorPop.vue";
-import { PALETTE, PICKS, colorOf, KIND_LABEL as KIND, problemText } from "../../lib/calendar.js";
+import { PALETTE, PICKS, colorOf, KIND_LABEL as KIND, problemText, netReason } from "../../lib/calendar.js";
 import { ask } from "../../core/ask.js";
 
 // Your calendars, and where to add more: a CalDAV calendar server, holidays (switched on and off), any calendar link,
@@ -83,7 +83,9 @@ async function showCalendars(s, signIn = false) {
     const code = e.data?.error;
     if (code === "cert") { Object.assign(b, { state: "cert", cert: e.data }); return; }
     b.state = code === "too-many" ? "slow" : code === "login" ? (signIn ? "bad" : "login") : "unreachable";
-    b.why = { blocked: "That address can't be used.", address: "That isn't a web address.", "not-caldav": "That address doesn't answer like a calendar server. Try the address of Radicale itself, like https://radicale.example/." }[code] ?? "";
+    const said = `${s.product} answered with an error${e.data?.status ? ` (${e.data.status})` : ""}, not like a calendar server. Check that the address goes to the CalDAV server itself (Radicale's own address and port), not a page in front of it.`;
+    b.why = { blocked: "That address can't be used.", address: "That isn't a web address.", "not-caldav": "That address doesn't answer like a calendar server. Try the address of Radicale itself, like https://radicale.example/.",
+      answered: said }[code] ?? (e.data?.detail ? `${s.product} isn't answering. ${netReason(e.data.detail)}` : "");
   }
 }
 // ---- A calendar server somewhere else, by its address (Radicale on another machine, Nextcloud, Baïkal) ----
@@ -131,7 +133,10 @@ async function add(body) {
     const r = await call("calendar/sources", { method: "POST", body });
     data.value.sources = [...list.value, r.source];
     return r;
-  } catch (e) { err.value = ERR[e.data?.error] ?? "Couldn't add it. Try again."; return null; }
+  } catch (e) {
+    err.value = (ERR[e.data?.error] ?? "Couldn't add it. Try again.") + (e.data?.detail ? ` ${netReason(e.data.detail)}` : "");
+    return null;
+  }
   finally { busy.value = false; }
 }
 async function addLink() { if (await add({ kind: "ics", name: link.name, url: link.url.trim() })) Object.assign(link, { name: "", url: "" }); }

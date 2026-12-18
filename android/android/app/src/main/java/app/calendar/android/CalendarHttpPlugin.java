@@ -17,6 +17,7 @@ import java.security.MessageDigest;
 import java.security.cert.Certificate;
 import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
+import java.util.Arrays;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
@@ -83,8 +84,9 @@ public class CalendarHttpPlugin extends Plugin {
             .callTimeout(timeout, TimeUnit.MILLISECONDS)
             .connectTimeout(timeout, TimeUnit.MILLISECONDS)
             .readTimeout(timeout, TimeUnit.MILLISECONDS);
+        // trusts any certificate, and keeps the one the server showed (read below with peer)
+        TrustAll all = insecure ? new TrustAll() : null;
         if (insecure) {
-            X509TrustManager all = new TrustAll();
             b.sslSocketFactory(context(all).getSocketFactory(), all).hostnameVerifier((h, s) -> true);
         } else if (ca != null && !ca.isEmpty()) {
             // a certificate the person said to trust: the only root this server is checked against
@@ -139,8 +141,11 @@ public class CalendarHttpPlugin extends Plugin {
             }
             out.put("body", text);
             if (peer) {
-                Handshake hsk = r.handshake();
-                if (hsk != null && !hsk.peerCertificates().isEmpty()) out.put("cert", certInfo(hsk.peerCertificates(), r.request().url().host()));
+                // The chain as the server sent it. Not the handshake's own list: OkHttp builds that by tracing the
+                // chain to a root the trust manager knows, and the trust-anything one knows none, so it would fail.
+                List<Certificate> chain = all != null && all.seen != null ? Arrays.asList((Certificate[]) all.seen) : null;
+                if (chain == null) { Handshake hsk = r.handshake(); if (hsk != null) chain = hsk.peerCertificates(); }
+                if (chain != null && !chain.isEmpty()) out.put("cert", certInfo(chain, r.request().url().host()));
             }
             return out;
         }
@@ -225,11 +230,13 @@ public class CalendarHttpPlugin extends Plugin {
 
     // Only for a server the person chose to ask this way (the first look at a home server's certificate).
     private static class TrustAll implements X509TrustManager {
+        volatile X509Certificate[] seen;
+
         @Override
         public void checkClientTrusted(X509Certificate[] chain, String authType) {}
 
         @Override
-        public void checkServerTrusted(X509Certificate[] chain, String authType) {}
+        public void checkServerTrusted(X509Certificate[] chain, String authType) { seen = chain; }
 
         @Override
         public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
