@@ -426,6 +426,8 @@ export function createCalendar(dir, opts = {}) {
   // A server by address is checked like any https site. One with its own certificate (Caddy's local one, a self-made
   // one) is used only once the person has said to trust that certificate, seen by its fingerprint: it is asked first
   // with no password (to see the certificate), and from then on its certificate is the root it is checked against.
+  // Why a server didn't answer, as the network said it (shown to the person, who chose the address)
+  const netWhy = (e) => String(e?.cause?.code ?? e?.code ?? e?.message ?? "").slice(0, 200);
   async function certOf(address) {
     if (!address.startsWith("https:")) return null;
     const r = await request(address, { method: "PROPFIND", headers: { depth: "0" }, insecure: true, peer: true, noBody: true, time: sourceMs });
@@ -518,7 +520,7 @@ export function createCalendar(dir, opts = {}) {
       let how = /^https:/i.test(base) ? LOCAL : {};
       if (address || /^https:/i.test(base)) {
         let cert;
-        try { cert = await certOf(base); } catch (e) { return send(res, 502, { error: e.blocked ? "blocked" : "unreachable" }); }
+        try { cert = await certOf(base); } catch (e) { return send(res, 502, { error: e.blocked ? "blocked" : "unreachable", detail: netWhy(e) }); }
         const kept = creds?.ca && creds.fingerprint === cert?.fingerprint ? creds.ca : null;
         if (cert && !cert.trusted && !kept && b.trust !== cert.fingerprint) return send(res, 409, { error: "cert", fingerprint: cert.fingerprint, name: cert.name, why: cert.why });
         how = cert && !cert.trusted ? { ca: cert.pem, anyName: !address } : {};
@@ -528,7 +530,10 @@ export function createCalendar(dir, opts = {}) {
       // 422, not 401: a 401 would read as this person being signed out of Calendar.
       catch (e) {
         if (!e.login && !e.status) take();
-        send(res, e.login ? 422 : 502, { error: e.login ? "login" : e.blocked ? "blocked" : e.status === 404 || e.elsewhere ? "not-caldav" : "unreachable" });
+        // it answered, but not as a calendar server does (a 405 or 502 from a proxy in front of it): its answer, not
+        // "isn't answering"; it didn't answer: why not (refused, timed out, name not found, certificate)
+        const error = e.login ? "login" : e.blocked ? "blocked" : e.status === 404 || e.elsewhere ? "not-caldav" : e.status ? "answered" : "unreachable";
+        send(res, e.login ? 422 : 502, { error, ...(error === "answered" ? { status: e.status } : error === "unreachable" ? { detail: netWhy(e) } : {}) });
       }
     },
     // Add a calendar. { kind, name, color, url } (+ dav: { server, url, user, pass } | key for Priore).
@@ -552,7 +557,7 @@ export function createCalendar(dir, opts = {}) {
         let trust = {};
         if (address || /^https:/i.test(base)) {
           let cert;
-          try { cert = await certOf(base); } catch { return send(res, 502, { error: "unreachable" }); }
+          try { cert = await certOf(base); } catch (e) { return send(res, 502, { error: "unreachable", detail: netWhy(e) }); }
           if (cert && !cert.trusted) {
             if (b.dav.trust !== cert.fingerprint && login.fingerprint !== cert.fingerprint) return send(res, 409, { error: "cert", fingerprint: cert.fingerprint, name: cert.name });
             trust = { ca: cert.pem, fingerprint: cert.fingerprint };

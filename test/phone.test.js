@@ -52,3 +52,36 @@ test("the phone's own account adds a link calendar and shows its events, followi
     assert.equal((await ask("/api/nothing/here")).status, 404);
   } finally { srv.close(); delete globalThis.Capacitor; }
 });
+
+test("the phone's own account signs in to a CalDAV server by its address, and says why one doesn't answer", async () => {
+  const srv = http.createServer((req, res) => {
+    let body = "";
+    req.on("data", (d) => (body += d));
+    req.on("end", () => {
+      if (req.headers.authorization !== "Basic " + Buffer.from("demo:pw").toString("base64")) { res.writeHead(401, { "www-authenticate": "Basic" }); return res.end(); }
+      res.writeHead(207, { "content-type": "application/xml" });
+      if (/current-user-principal/.test(body)) return res.end(`<multistatus xmlns="DAV:"><response><href>/</href><propstat><prop><current-user-principal><href>/demo/</href></current-user-principal></prop><status>HTTP/1.1 200 OK</status></propstat></response></multistatus>`);
+      if (/calendar-home-set/.test(body)) return res.end(`<multistatus xmlns="DAV:"><response><href>/demo/</href><propstat><prop><calendar-home-set xmlns="urn:ietf:params:xml:ns:caldav"><href>/demo/</href></calendar-home-set></prop><status>HTTP/1.1 200 OK</status></propstat></response></multistatus>`);
+      res.end(`<multistatus xmlns="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><response><href>/demo/home/</href><propstat><prop><resourcetype><collection/><C:calendar/></resourcetype><displayname>Home</displayname></prop><status>HTTP/1.1 200 OK</status></propstat></response></multistatus>`);
+    });
+  });
+  await new Promise((ok) => srv.listen(0, "127.0.0.1", ok));
+  const address = `http://127.0.0.1:${srv.address().port}/`;
+  globalThis.window = globalThis;
+  globalThis.Capacitor = { Plugins: { CalendarHttp: { request: async (o) => {
+    const r = await fetch(o.url, { method: o.method, headers: o.headers, body: o.body ?? undefined, redirect: "manual" });
+    const headers = {}; r.headers.forEach((v, k) => (headers[k] = v));
+    return { status: r.status, url: o.url, headers, body: await r.text() };
+  } } } };
+  try {
+    const { answer } = await phoneServer();
+    const browse = async (b) => { const r = await answer("/api/calendar/browse", "", { method: "POST", body: JSON.stringify(b) }); return { status: r.status, body: await r.json() }; };
+    assert.equal((await browse({ address })).body.error, "login");
+    const ok = await browse({ address, user: "demo", pass: "pw" });
+    assert.deepEqual(ok.body.calendars.map((c) => c.name), ["Home"]);
+    // nothing listens on that port: the network's reason comes back, not just "isn't answering"
+    const closed = await browse({ address: "http://127.0.0.1:9/" });
+    assert.equal(closed.body.error, "unreachable");
+    assert.ok(closed.body.detail, "a reason is given");
+  } finally { srv.close(); delete globalThis.Capacitor; }
+});

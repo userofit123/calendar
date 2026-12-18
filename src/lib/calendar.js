@@ -67,6 +67,21 @@ export function atZone(day, hm, zone) {
 }
 export const zones = () => { try { return Intl.supportedValuesOf("timeZone"); } catch { return []; } };
 
+// Why a server didn't answer, from what the network said (a Node error code, or the Android app's own message), in
+// plain words; "" when it's something else (then the network's words are shown as they are).
+export function netReason(detail = "") {
+  const d = String(detail);
+  if (!d) return "";
+  if (/ECONNREFUSED|refused/i.test(d)) return "Nothing answered at that address and port. Check the port, and that the server is running.";
+  if (/ETIMEDOUT|timeout|timed out|in time/i.test(d)) return "It didn't answer in time. Check that this device can reach that address (the same network, or a VPN).";
+  if (/ENOTFOUND|EAI_AGAIN|resolve host|No address associated/i.test(d)) return "That name wasn't found. Check the address, or use the server's IP address.";
+  if (/EHOSTUNREACH|ENETUNREACH|unreachable|No route/i.test(d)) return "This device can't reach that network. Check that it's on the same network as the server, or on its VPN.";
+  if (/CLEARTEXT/i.test(d)) return "This device doesn't allow plain http to that address. Use https.";
+  if (/Hostname .* not verified|altnames|another name/i.test(d)) return "Its certificate is for another name than the address you typed.";
+  if (/SSL|TLS|certificate|handshake|EPROTO/i.test(d)) return `The secure connection failed (${d.slice(0, 120)}). If it's plain http, type http:// instead.`;
+  return `The network said: ${d.slice(0, 160)}`;
+}
+
 // Why a calendar couldn't be read (the server's reason code) in plain words: { title, fix }.
 // f: { error, status, stale } from /api/calendar/events, or a source's `problem`; s: the calendar ({ kind, host }).
 export function problemText(f, s = {}) {
