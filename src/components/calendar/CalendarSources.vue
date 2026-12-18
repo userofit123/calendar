@@ -180,7 +180,7 @@ onMounted(() => { load(); loadServers(); loadKeys(); });
             <small>{{ KIND[s.kind] }}<template v-if="s.host"> · {{ s.host }}</template><template v-if="s.kind === 'feed'"> · {{ sent(s.received) }}</template></small>
           </span>
           <button v-if="s.kind === 'feed'" class="btn ghost sm" @click="newKey(s)">New key</button>
-          <label class="tog cs-show"><span>Show</span><input type="checkbox" :checked="!s.hidden" @change="patch(s, { hidden: !$event.target.checked })" /></label>
+          <label class="tog cs-show"><span>Show</span><input type="checkbox" class="switch" :checked="!s.hidden" @change="patch(s, { hidden: !$event.target.checked })" /></label>
           <button class="ib sm" :class="{ danger: sure === s.id }" :aria-label="sure === s.id ? `Remove ${s.name} for good` : `Remove ${s.name}`" :data-tip="sure === s.id ? 'Click again to remove' : 'Remove'" @click="remove(s)"><Icon :name="sure === s.id ? 'trash' : 'close'" :size="15" /></button>
           <!-- under the row, on a line of its own (it spans every column) -->
           <p v-if="s.problem && !s.hidden" class="cs-problem" role="note"><Icon name="info" :size="15" /><span><b>{{ problemText(s.problem, s).title }}.</b> {{ problemText(s.problem, s).fix }}</span></p>

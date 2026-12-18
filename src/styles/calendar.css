@@ -414,7 +414,7 @@ html.phone .cp-sw { width: 34px; height: 34px; } /* like the calendar swatches i
 .cp-link { color: var(--acc); overflow-wrap: anywhere; }
 .cp-form label, .cp-when > div { display: grid; gap: 6px; font-size: var(--fs-small); font-weight: var(--fw-medium); color: var(--tx2); }
 /* the label is quiet; what's typed in its field is not */
-:is(.cp-form, .cs-form) :is(label, .cp-when > div) :is(input, textarea, .pf) { color: var(--tx); font-weight: var(--fw-regular); }
+:is(.cp-form, .cs-form) :is(label, .cp-when > div, .cp-field) :is(input, textarea, .pf) { color: var(--tx); font-weight: var(--fw-regular); }
 .cp-form .cp-name { font-weight: var(--fw-medium); }
 .cp-form .cp-allday { justify-content: space-between; min-height: 44px; font-size: var(--fs-body); font-weight: var(--fw-regular); color: var(--tx); } /* a switch, like Settings (M-18) */
 /* the time zone: a field to type in with the list's suggestions, drawn like the app's other pickers (chevron, no
