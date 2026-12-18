@@ -85,3 +85,19 @@ test("a short drag springs back, and typing fields never start one", () => {
   drag(sw, field, 300);
   assert.equal(closed, 0);
 });
+
+test("with follow, the finger moves something else and the sheet stays put", () => {
+  const sheet = node(null, { clientH: 500 });
+  const seen = [];
+  let closed = 0;
+  const sw = useSheetSwipe(() => sheet, () => closed++, { handOff: true, follow: (dy, how) => seen.push([how, dy]) });
+  drag(sw, node(sheet), 20); // short, and not past the fast-flick floor
+  assert.deepEqual(seen.at(-1), ["back", 20]);
+  assert.ok(seen.some(([h, d]) => h === "move" && d === 10));
+  assert.equal(sheet.style.transform, undefined, "the sheet itself isn't moved");
+  assert.equal(closed, 0);
+  seen.length = 0;
+  drag(sw, node(sheet), 200);
+  assert.deepEqual(seen.at(-1), ["close", 200]);
+  assert.equal(closed, 1);
+});
