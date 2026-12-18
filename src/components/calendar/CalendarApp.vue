@@ -17,7 +17,7 @@ import { isPrioreEvent } from "../../lib/priore.js";
 import { forApp } from "../../lib/appKeys.js";
 import { useBack, useBackTrail } from "../../core/back.js";
 import { animate, movePx, moves, EASE } from "../../core/motion.js";
-import { addDays, addMonths, startOfDay, startOfWeek, monthDays, eventsOn, layoutDay, isLong, span, timeOf, colorOf, sameDay, dayKey, minutesOf, problemText, searchEvents, byPlace, rangePieces, joinPieces, dayOfSpan } from "../../lib/calendar.js";
+import { addDays, addMonths, startOfDay, startOfWeek, monthDays, eventsOn, layoutDay, isLong, span, timeOf, colorOf, sameDay, dayKey, minutesOf, problemText, searchEvents, byPlace, rangePieces, joinPieces, dayOfSpan, openAt } from "../../lib/calendar.js";
 
 // The Calendar app: every calendar the person has (server, holidays, links, Priore tasks, other apps) in one place,
 // as a month, a week, a day or a list of what's coming. CalDAV calendars can be written to.
@@ -357,7 +357,10 @@ const hourLabel = (h) => {
 const nowTop = computed(() => minutesOf(now.value) * (HOUR / 60));
 const grid = ref(null);
 function scrollToNow() {
-  nextTick(() => { if (grid.value) grid.value.scrollTop = Math.max(0, (cols.value.some((d) => d === today.value) ? nowTop.value - 120 : 7.5 * HOUR)); });
+  // an hour or so before now (else 7:30), but never with an event cut in half at the top (D-21)
+  const at = cols.value.some((d) => d === today.value) ? (nowTop.value - 120) * 60 / HOUR : 7.5 * 60;
+  const top = openAt(cols.value.flatMap((d) => layoutDay(events.value, d)), at);
+  nextTick(() => { if (grid.value) grid.value.scrollTop = Math.max(0, top * HOUR / 60 - (top < at ? 8 : 0)); });
 }
 watch(() => win.cview, (v) => { if (v === "week" || v === "day") scrollToNow(); });
 // A click on an empty time makes an event from that half hour; dragging (mouse or pen) makes one for the stretch
