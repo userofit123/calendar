@@ -356,12 +356,24 @@ const hourLabel = (h) => {
 };
 const nowTop = computed(() => minutesOf(now.value) * (HOUR / 60));
 const grid = ref(null);
+// The day grid opens an hour or so before now (else 7:30), never with an event cut in half at the top (D-21). Late in
+// the day the browser can't scroll that far, so the point is first kept to what it can reach. Opened before the
+// events came: once they come, it opens again, unless the person has scrolled since.
+let openedAt = null;
 function scrollToNow() {
-  // an hour or so before now (else 7:30), but never with an event cut in half at the top (D-21)
-  const at = cols.value.some((d) => d === today.value) ? (nowTop.value - 120) * 60 / HOUR : 7.5 * 60;
-  const top = openAt(cols.value.flatMap((d) => layoutDay(events.value, d)), at);
-  nextTick(() => { if (grid.value) grid.value.scrollTop = Math.max(0, top * HOUR / 60 - (top < at ? 8 : 0)); });
+  nextTick(() => {
+    const g = grid.value;
+    if (!g) return;
+    const min = (px) => px * 60 / HOUR;
+    let at = cols.value.some((d) => d === today.value) ? min(nowTop.value - 120) : 7.5 * 60;
+    at = Math.max(0, Math.min(at, min(g.scrollHeight - g.clientHeight)));
+    const blocks = cols.value.flatMap((d) => layoutDay(events.value, d));
+    const top = openAt(blocks, at, min(g.clientHeight - 80));
+    g.scrollTop = Math.max(0, top * HOUR / 60 - (top < at ? 8 : 0));
+    openedAt = blocks.length ? null : g.scrollTop;
+  });
 }
+watch(events, () => { if (openedAt != null && grid.value?.scrollTop === openedAt) scrollToNow(); });
 watch(() => win.cview, (v) => { if (v === "week" || v === "day") scrollToNow(); });
 // A click on an empty time makes an event from that half hour; dragging (mouse or pen) makes one for the stretch
 // dragged over, in quarter hours. Esc while dragging lets go of it.
