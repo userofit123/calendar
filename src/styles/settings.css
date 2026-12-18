@@ -83,8 +83,9 @@ input[type=checkbox].switch:focus-visible, .set .set-body input[type=checkbox]:f
    card. Buttons in a row share the width. The tab's one line about itself sits clear of the tab strip above. */
 @container set (max-width: 560px) {
   .set .srow > .seg { flex: 1 1 100%; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); justify-self: stretch; }
-  .set .srow > .seg:is(:has(> button:nth-child(5)), .even) { grid-auto-flow: row; grid-template-columns: repeat(3, minmax(0, 1fr)); border-radius: 20px; }
-  .set .srow > .seg.even { grid-template-columns: repeat(2, minmax(0, 1fr)); } /* Mode: icons and words, two by two */
+  .set .srow > .seg:has(> button:nth-child(5)) { grid-auto-flow: row; grid-template-columns: repeat(3, minmax(0, 1fr)); border-radius: 20px; }
+  /* Mode: icons and words, two by two. Own rule: inside the :is() above it would lose to the :has() weight. */
+  .set .srow > .seg.even { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); border-radius: 20px; }
   .set .srow > .seg > button { min-width: 0; padding-inline: 6px; }
   /* a row of real tabs (Add a calendar's): one line that scrolls sideways, faded where it goes on (segGlide) */
   .set .cs-sec > .seg[role=tablist] { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; border-radius: 999px; max-width: 100%; justify-self: stretch; }
