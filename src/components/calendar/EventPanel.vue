@@ -244,7 +244,7 @@ const MSG = {
 
     <form v-else-if="f" class="cp-form" @submit.prevent="save">
       <input v-model="f.title" class="cp-name" placeholder="Name" aria-label="Name" maxlength="200" autofocus dir="auto" />
-      <label class="tog cp-allday"><input v-model="f.allDay" type="checkbox" /><span>All day</span></label>
+      <label class="tog cp-allday"><span>All day</span><input v-model="f.allDay" type="checkbox" class="switch" /></label>
       <div class="cp-when">
         <!-- not labels: a label sends a press anywhere in it (the time's frame, the name) to its first field, the day -->
         <div role="group" aria-label="Starts"><span aria-hidden="true">Starts</span><DateField v-model="f.day" label="Start day" @update:model-value="f.endDay < $event && (f.endDay = $event)" /><TimeField v-if="!f.allDay" v-model="f.from" label="Start time" /></div>
@@ -278,12 +278,12 @@ const MSG = {
           </ul>
           <div class="cp-guest-add">
             <input v-model="guestText" type="email" inputmode="email" placeholder="Email address" aria-label="Guest's email address" maxlength="250" @keydown.enter.prevent="addGuest" />
-            <button type="button" class="btn ghost sm" @click="addGuest">Add</button>
+            <button type="button" class="btn tonal sm" @click="addGuest">Add</button>
           </div>
           <small class="cp-hint">Listed on the event. Nobody is emailed from here.</small>
         </div>
         <label v-if="!f.allDay"><span>Time zone</span>
-          <input v-model="f.zone" list="cp-zones" maxlength="64" autocomplete="off" spellcheck="false" />
+          <span class="cp-zone"><input v-model="f.zone" list="cp-zones" maxlength="64" autocomplete="off" spellcheck="false" /><Icon name="chevron" :size="16" /></span>
           <datalist id="cp-zones"><option v-for="z in allZones" :key="z" :value="z" /></datalist>
           <small v-if="f.zone !== tz" class="cp-hint">The times above are on this zone's clock.</small>
         </label>

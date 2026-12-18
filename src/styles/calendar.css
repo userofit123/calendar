@@ -402,6 +402,8 @@ html:not([dir=rtl]) .cal-panel > header.bare + .cp-show :is(h2, .pt-title) { pad
 .cp-sw { width: 24px; height: 24px; border-radius: 50%; border: 0; padding: 0; cursor: pointer; outline-offset: 2px; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tx) 15%, transparent); }
 .cp-sw[aria-checked="true"] { outline: 2px solid var(--tx); }
 .cp-sw.own { position: relative; }
+html.phone .cp-colors { gap: 8px; }
+html.phone .cp-sw { width: 34px; height: 34px; } /* like the calendar swatches in Settings on a phone (M-16) */
 .cp-sw.own::after { content: "A"; position: absolute; inset: 0; display: grid; place-items: center; font-size: 11px; font-weight: var(--fw-bold); color: #fff; }
 .cp-more { justify-self: start; gap: 4px; }
 .cp-guest-add { display: flex; gap: 6px; }
@@ -414,6 +416,17 @@ html:not([dir=rtl]) .cal-panel > header.bare + .cp-show :is(h2, .pt-title) { pad
 /* the label is quiet; what's typed in its field is not */
 :is(.cp-form, .cs-form) :is(label, .cp-when > div) :is(input, textarea, .pf) { color: var(--tx); font-weight: var(--fw-regular); }
 .cp-form .cp-name { font-weight: var(--fw-medium); }
+.cp-form .cp-allday { justify-content: space-between; min-height: 44px; font-size: var(--fs-body); font-weight: var(--fw-regular); color: var(--tx); } /* a switch, like Settings (M-18) */
+/* the time zone: a field to type in with the list's suggestions, drawn like the app's other pickers (chevron, no
+   browser arrow) (D-14) */
+.cp-zone { position: relative; display: block; }
+.cp-zone input { padding-inline-end: 38px; }
+.cp-zone input::-webkit-calendar-picker-indicator { opacity: 0; position: absolute; inset-inline-end: 0; width: 40px; height: 100%; cursor: pointer; }
+.cp-zone svg { position: absolute; inset-inline-end: 12px; top: 50%; translate: 0 -50%; rotate: 90deg; color: var(--tx2); pointer-events: none; }
+/* Cancel and Add / Save stay at the panel's foot while the form scrolls, on its ground with a line above (M-15, D-14) */
+.cal-panel:has(> .cp-form) { padding-bottom: 0; --cp-foot: linear-gradient(var(--panel), var(--panel)), var(--bg); --cp-foot-pb: 16px; }
+.cp-form > :is(.cp-btns, .cp-which):last-child { position: sticky; bottom: 0; z-index: 2; margin-inline: -18px; padding: 12px 18px var(--cp-foot-pb);
+  background: var(--cp-foot); border-top: 1px solid var(--ol); }
 .cp-when { display: grid; gap: 10px; container: cpwhen / inline-size; }
 /* The day and the time (the app's own pickers) keep at least 150px and 120px, room for "Thu, Dec 17, 2026" and
    "12:45 PM" at 14px. With the 56px name that's 342px: in a narrower form the name goes above, and only under 278px do
@@ -505,6 +518,12 @@ ul.cs-hint { padding-inline-start: 18px; display: grid; gap: 4px; }
 .cw-login { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .cw-login input { flex: 1 1 140px; }
 .cw-login .srv-err { flex-basis: 100%; margin: 0; }
+/* a button beside a text field is the field's height and sits on its line (M-14, D-14) */
+.cs-inline { align-items: end; }
+:is(.cs-inline, .cw-login, .cp-guest-add) > .btn { height: var(--field-h); }
+html.phone :is(.cal, .cal-panel, .set) :is(.cs-inline, .cw-login, .cp-guest-add) > .btn.sm { height: var(--field-h); }
+/* phones: the sign-in row stacks, fields and button the full width */
+html.phone .cw-login > * { flex: 1 1 100%; }
 .cw-retry { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
 
 /* ---- Narrow windows and the phone ---- */
@@ -533,6 +552,7 @@ ul.cs-hint { padding-inline-start: 18px; display: grid; gap: 4px; }
      keeps out of that bar, --sb); what is in the sheet stops above it */
   .cp-scrim { bottom: calc(-1 * var(--sb, 0px)); }
   .cal-panel { padding-bottom: calc(18px + var(--sb, 0px)); }
+  .cal-panel:has(> .cp-form) { padding-bottom: 0; --cp-foot: linear-gradient(var(--pop), var(--pop)), var(--bg); --cp-foot-pb: calc(14px + var(--sb, 0px)); }
   .cal-panel { position: absolute; inset: auto 0 calc(-1 * var(--sb, 0px)) 0; z-index: 5; width: auto; justify-self: stretch; border-inline-start: 0; max-height: 82%; border: 0; border-start-start-radius: var(--r-xl); border-start-end-radius: var(--r-xl);
     background: var(--pop); -webkit-backdrop-filter: var(--pop-fx); backdrop-filter: var(--pop-fx); box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 8%, transparent), 0 -12px 40px -12px #0006;
     transition: opacity var(--dur-3) var(--ease-drawer), transform var(--dur-3) var(--ease-drawer); }
