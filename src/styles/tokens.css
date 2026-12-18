@@ -65,7 +65,7 @@
   --d-toast: calc(400ms * var(--motion-scale));
   /* hover: one ink wash for every row, tile and icon button under the pointer */
   --hover: color-mix(in srgb, var(--tx) 8%, transparent);
-  --noise: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 .5 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  --noise: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='3 0 0 0 -1.17 3 0 0 0 -1.17 3 0 0 0 -1.17 0 0 0 0 1'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
 }
 html[data-rad="soft"] { --r-xl: 16px; --r-lg: 12px; --r-md: 9px; --r-sm: 7px; --r-xs: 6px; }
 html[data-rad="sharp"] { --r-xl: 6px; --r-lg: 4px; --r-md: 3px; --r-sm: 2px; --r-xs: 2px; }
@@ -101,8 +101,11 @@ html[data-tex="grid"] { --texi: linear-gradient(color-mix(in srgb,var(--tx) calc
 html[data-tex="static"] { --texi: var(--noise); --texs: calc(160px / var(--tsc)) calc(160px / var(--tsc)); }
 html:is([data-tex="dots"],[data-tex="stripes"],[data-tex="grid"],[data-tex="static"]) body::before,
 html:is([data-tex="dots"],[data-tex="stripes"],[data-tex="grid"],[data-tex="static"]) .lp-tex { display: block; background-image: var(--texi); background-size: var(--texs); background-position: 0 0; }
-/* the static texture is one picture, so its strength is the layer's opacity */
-html[data-tex="static"] body::before, html[data-tex="static"] .lp-tex { opacity: min(1, calc(.35 * var(--toa))); }
+/* the static texture is one picture of grey grain, light and dark specks around a middle grey; laid on in soft light,
+   the middle grey changes nothing and the specks lighten and darken the wallpaper, in light and dark mode alike (the
+   old picture was one flat grey whose see-through barely changed, so it hardly showed). Its strength is the layer's
+   opacity. */
+html[data-tex="static"] body::before, html[data-tex="static"] .lp-tex { opacity: min(1, calc(.5 * var(--toa))); mix-blend-mode: soft-light; }
 
 /* surfaces: what blocks, windows and panels are made of */
 :root {
