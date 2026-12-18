@@ -1,6 +1,6 @@
 /* ===== sign-in and lock screens ===== */
 
-.gate { position: fixed; inset: 0; z-index: var(--z-gate); display: grid; place-items: center; align-content: center; gap: 28px; padding: 24px 20px;
+.gate { position: fixed; inset: 0; z-index: var(--z-gate); display: grid; place-items: center; align-content: center; gap: 28px; padding: calc(var(--st) + 24px) 20px calc(var(--sb) + 24px); /* clear of the phone's bars (M-17) */
   overflow-y: auto; }
 /* "safe": when the card is taller than the screen it starts at the top and scrolls, instead of being cut off above */
 .gate { align-content: safe center; }

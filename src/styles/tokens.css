@@ -1,5 +1,7 @@
 /* Colours come from core/theme.js. */
 :root {
+  /* a text field's height; a button beside one takes it too */
+  --field-h: 42px;
   /* the screen's edges the page keeps clear of (the phone's clock, navigation bar, a camera cutout): the browser's
      safe area, or the sizes the Android app hands over as --nst / --nsb / --nsl / --nsr (older WebViews report none) */
   --st: max(env(safe-area-inset-top, 0px), var(--nst, 0px));
