@@ -82,6 +82,7 @@ html.phone .set-head::before { content: ""; position: absolute; top: 8px; left: 
   .set-navb { flex: none; min-height: 40px; border-radius: 999px; }
   .set-wide .set-body { padding-inline: 16px; }
   .set-pane-t { display: none; }
+  .set-pane-h { padding-top: 10px; } /* the tab's one line, clear of the strip's border above it */
 }
 /* a phone's sheet keeps one height whatever the tab (it used to grow and shrink with each), up to the room under the
    status bar that .set-catch leaves */
