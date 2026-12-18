@@ -256,22 +256,32 @@ function pickSmall(d) { pickDay(d); dayShown.value = true; }
 // finger (the list gives up the room from its top, so nothing opens between them); let go far enough and the month
 // grows on to the whole screen, else it goes back.
 const dayListEl = ref(null);
-let listFrom = 0; // the month's height when the drag began
+let listFrom = 0, listTo = 0; // the month's height when the drag began, and its whole-screen height (never past it)
 function followDay(dy, how) {
   const el = monthBody();
   if (!el) return;
   const grid = el.parentElement;
   if (how === "move") {
-    if (!el.style.height) listFrom = el.getBoundingClientRect().height;
-    el.style.height = `${listFrom + dy}px`;
+    if (!el.style.height) {
+      listFrom = el.getBoundingClientRect().height;
+      listTo = Math.max(listFrom, grid.parentElement.getBoundingClientRect().bottom - 2 - el.getBoundingClientRect().top);
+    }
+    const h = Math.min(listTo, listFrom + Math.max(0, dy));
+    el.style.height = `${h}px`;
     // the days' dots fade as the month grows, so the event bars that take their place come in without a jump
-    grid.style.setProperty("--pip-o", Math.max(0, 1 - Math.max(0, dy) / (innerHeight * 0.3)).toFixed(3));
+    grid.style.setProperty("--pip-o", Math.max(0, 1 - (h - listFrom) / Math.max(1, (listTo - listFrom) * 0.6)).toFixed(3));
     return;
   }
   const now = el.getBoundingClientRect().height;
   el.style.height = "";
   grid.style.removeProperty("--pip-o");
-  if (how === "close") { grownFrom = now; return; } // the watch below glides on from here
+  if (how === "close") {
+    // the list is already dragged out of sight: it goes at once, not with its own fade from where it last stood
+    const list = dayListEl.value;
+    if (list) list.style.visibility = "hidden";
+    grownFrom = now; // the watch below glides on from here
+    return;
+  }
   if (moves()) animate(el, [{ height: `${now}px` }, { height: `${listFrom}px` }], { duration: 220, easing: EASE.drawer });
 }
 const dayListSwipe = useSheetSwipe(() => dayListEl.value, () => (dayShown.value = false), { handle: "header", handOff: true, follow: followDay });
