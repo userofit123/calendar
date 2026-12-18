@@ -248,6 +248,9 @@ function pickMini(d) { pickDay(d); if (narrow.value) sideOpen.value = false; }
 // smaller, with that day's events listed under it. Back (or Escape) goes back to the whole month.
 const dayShown = ref(false);
 function pickSmall(d) { pickDay(d); dayShown.value = true; }
+// A drag down on the day's list (while it's scrolled to its top) takes it away like a sheet, and the month grows back.
+const dayListEl = ref(null);
+const dayListSwipe = useSheetSwipe(() => dayListEl.value, () => (dayShown.value = false), { handle: "header", handOff: true });
 // On a phone, the whole-screen month shrinks to make room for the picked day's list (which slides up, see .dl-* in
 // calendar.css), and grows back when the list closes: its height glides from the old size to the new one.
 const monthRef = ref(null);
@@ -611,6 +614,8 @@ function swipeEnd(e) {
   if (!swipe) return;
   const t = e.changedTouches[0], dx = t.clientX - swipe.x, dy = t.clientY - swipe.y;
   swipe = null;
+  // a swipe down on the smaller month (a day's list under it) closes the list, and the month takes the whole screen again
+  if (dy > 60 && dy > Math.abs(dx) * 1.5 && small.value && dayShown.value && win.cview === "month") { dayShown.value = false; return; }
   if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
   const rtl = document.documentElement.dir === "rtl";
   step((dx < 0) !== rtl ? 1 : -1);
@@ -824,7 +829,7 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
         <!-- a narrow month (a phone): the days are too small to read their events, so a tap picks the day and its
              events are listed under the month -->
         <Transition name="dl">
-        <section v-if="small && dayShown && win.cview === 'month' && !searching && !(sources && !sources.length && state === 'ok')" class="cal-daylist" :aria-label="dayTitle(atDay)">
+        <section v-if="small && dayShown && win.cview === 'month' && !searching && !(sources && !sources.length && state === 'ok')" ref="dayListEl" class="cal-daylist" :aria-label="dayTitle(atDay)" @touchstart="dayListSwipe.onStart" @touchmove="dayListSwipe.onMove" @touchend="dayListSwipe.onEnd" @touchcancel="dayListSwipe.onEnd">
           <header>
             <h3>{{ dayCaption(atDay) }}<small>{{ countText(dayCount(atDay)) }}</small></h3>
             <button v-if="writable.length" class="btn plain sm dl-new" aria-label="New event on this day" @click="newEvent(atDay)"><Icon name="plus" :size="16" />New</button>

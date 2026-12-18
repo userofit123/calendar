@@ -33,7 +33,8 @@ useBack(() => true, () => emit("close"));
 // Back goes to the tab you were on before, then closes Settings.
 useBackTrail(() => tab.value, () => tab.value, (t) => pick(t));
 const box = ref(null), body = ref(null);
-// On a phone this is a sheet from the bottom: a drag down on its title bar closes it
+// On a phone this is a sheet from the bottom: a drag down closes it, from its title bar always, from anywhere else
+// while the tab under the finger is scrolled to its top
 const swipe = useSheetSwipe(() => (phone.value ? box.value : null), () => emit("close"), { handle: ".set-head" });
 onMounted(() => box.value?.focus({ preventScroll: true }));
 
