@@ -30,9 +30,9 @@ export const apiWithKey = (p) => new URL(api(p), location.href).href + (token() 
 export const session = reactive({ status: "unknown", user: null, mode: null, via: null });
 // via: how the person got in: "password", "header" (a login service in front of Calendar) or "off" (sign-in turned off).
 
-// The one-time setup code a brand-new server asks for with the first account (typed on the sign-in screen).
-// wrong: the server said it doesn't match.
-export const setup = reactive({ code: "", wrong: false });
+// The setup code a brand-new server asks for with the first account, only when its owner set CALENDAR_SETUP_CODE.
+// needed: the server asks for one. wrong: the server said it doesn't match.
+export const setup = reactive({ code: "", needed: false, wrong: false });
 
 export async function call(p, opts = {}) {
   if (noServer()) throw Object.assign(new Error("no server"), { status: 0 });

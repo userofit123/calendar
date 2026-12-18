@@ -1,4 +1,4 @@
-import { api, call, token, setToken, session, setServerBase, serverBase, noServer } from "./server.js";
+import { api, call, token, setToken, session, setServerBase, serverBase, noServer, setup } from "./server.js";
 
 // Signing in and out. A device remembers who used it last: when someone else signs in,
 // the previous person's setup is cleared from this device first.
@@ -52,7 +52,7 @@ export async function checkSession() {
       localStorage.setItem(LAST, s.user.id);
       Object.assign(session, { status: "in", user: s.user });
     } else if (!s.setup && (await healLocal())) return checkSession();
-    else session.status = s.setup ? "setup" : "out";
+    else { session.status = s.setup ? "setup" : "out"; setup.needed = !!s.code; }
   } catch {
     // No server answers (offline, or the preview): work with what this device already has,
     // and keep asking, so everything comes back by itself when the server does.

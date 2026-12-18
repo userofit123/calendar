@@ -8,8 +8,8 @@ services:
       - "8080:8080"
     environment:
       DATA_DIR: /data
-      # The first account needs a one-time setup code; it's printed in the log (docker compose logs calendar).
-      # To choose it yourself instead:
+      # The first person to sign up becomes the owner. If others can reach this server before you make your account,
+      # set a code that the first account must give:
       # CALENDAR_SETUP_CODE: a-code-only-you-know
       # Behind a login proxy, take the person's name from its header, but only from the proxy's own address:
       # AUTH_HEADER: Remote-User

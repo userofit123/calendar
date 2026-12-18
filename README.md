@@ -27,12 +27,11 @@ a web app you can install from the browser, desktop apps for Linux, Windows and 
 git clone https://github.com/userofit123/calendar.git
 cd calendar
 docker compose up -d --build
-docker compose logs calendar   # shows the one-time setup code for the first account
 ```
 
-Open `http://<server>:8080`, enter the setup code and choose a name and password. Your settings are kept in `./data`.
+Open `http://<server>:8080` and choose a name and password: the first account is the owner's. Your settings are kept in `./data`.
 
-Options are in [`docker-compose.yml`](docker-compose.yml): your own setup code (`CALENDAR_SETUP_CODE`), sign-in through a
+Options are in [`docker-compose.yml`](docker-compose.yml): a setup code the first account must give (`CALENDAR_SETUP_CODE`, for a server others can reach before you sign up), sign-in through a
 login proxy (`AUTH_HEADER` with `TRUSTED_PROXIES`), and an optional read-only Docker socket proxy that lets Calendar
 suggest CalDAV servers running in other containers.
 
