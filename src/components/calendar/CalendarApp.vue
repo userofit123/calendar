@@ -5,6 +5,7 @@ import Icon from "../Icon.vue";
 import MonthGrid from "./MonthGrid.vue";
 import EventPanel from "./EventPanel.vue";
 import { phone } from "../../core/device.js";
+import { theme, isDark } from "../../core/theme.js";
 import { useSheetSwipe } from "../../lib/sheetSwipe.js";
 import { canShift, shiftEvent, shiftedDays } from "../../lib/calendarMove.js";
 import { useDayDrag } from "../../lib/dayDrag.js";
@@ -765,7 +766,14 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
           <button class="btn ghost sm" @click="manage"><Icon name="plus" :size="15" />Add or change calendars</button>
           <button v-if="sources?.length" class="btn ghost sm cal-side-refresh" :class="{ spin: refreshing }" :aria-busy="refreshing" @click="refresh"><Icon name="refresh" :size="15" />{{ refreshing ? "Refreshing all calendars…" : "Refresh all calendars" }}</button>
         </section>
-        <button class="btn ghost sm cal-appset" data-tip="Ctrl+," @click="narrow && (sideOpen = false); emit('settings')"><Icon name="settings" :size="15" />Settings</button>
+        <div class="cal-side-foot">
+          <button class="btn ghost sm cal-appset" data-tip="Ctrl+," @click="narrow && (sideOpen = false); emit('settings')"><Icon name="settings" :size="15" />Settings</button>
+          <!-- light or dark at a press; Settings › Look still has Auto and By the clock -->
+          <div class="seg cal-mode" role="group" aria-label="Light or dark">
+            <button :class="{ on: !isDark() }" :aria-pressed="!isDark()" aria-label="Light" data-tip="Light" @click="theme.mode = 'light'"><Icon name="sun" :size="16" /></button>
+            <button :class="{ on: isDark() }" :aria-pressed="isDark()" aria-label="Dark" data-tip="Dark" @click="theme.mode = 'dark'"><Icon name="moon" :size="16" /></button>
+          </div>
+        </div>
       </aside>
       <div v-if="sideOpen" class="cal-scrim" @click="sideOpen = false" @touchmove.prevent></div>
 

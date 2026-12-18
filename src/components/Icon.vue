@@ -8,7 +8,7 @@ const P = {
   edit: "M4 20h4L19 9l-4-4L4 16v4zM14 6l4 4",
   palette: "M12 3a9 9 0 1 0 0 18c1.1 0 1.6-.8 1.6-1.6 0-.9-.6-1.3-.6-2.1 0-.9.7-1.5 1.6-1.5H17a4 4 0 0 0 4-4c0-4.9-4-8.8-9-8.8zM7.5 11.5h.01M10 7.5h.01M14.5 7.5h.01",
   external: "M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5",
-  refresh: "M20 12a8 8 0 1 0-2.34 5.66M20 6v6h-6", // (the ring centred on 12,12: it turns in place)
+  refresh: "M20 12a8 8 0 1 1-2.34-5.66L19 7.7M19 3.2v4.5h-4.5", // (the ring centred on 12,12: it turns in place)
   box: "M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3zM4 7.5l8 4.5 8-4.5M12 12v9",
   clock: "M12 7v5l3 2M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z",
   feed: "M5 5a14 14 0 0 1 14 14M5 11a8 8 0 0 1 8 8M6 18h.01",
