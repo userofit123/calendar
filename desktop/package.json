@@ -2,6 +2,7 @@
   "name": "calendar-desktop",
   "productName": "Calendar",
   "version": "0.1.0",
+  "license": "PolyForm-Noncommercial-1.0.0",
   "description": "Calendar for Linux, Windows and Mac",
   "private": true,
   "main": "main.js",

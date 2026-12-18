@@ -1,11 +1,25 @@
 # Calendar
 
-A self-hosted calendar that brings your calendars together in one place: CalDAV calendars you can read and edit,
-`.ics` / webcal links, public holidays, and events that other apps send in.
+A self-hosted calendar for one person that brings all your calendars together: CalDAV calendars you can read and
+edit, `.ics` / webcal links, public holidays, Priore tasks, and events that other apps send in.
 
-It runs as a small Node server (no runtime dependencies) with a web app on top, and installs on every device:
-a Docker container for the server, a web app you can install from the browser, desktop apps for Linux, Windows and
-macOS, and an Android app.
+It runs as a small Node server with a web app on top, and installs everywhere: a Docker container for the server,
+a web app you can install from the browser, desktop apps for Linux, Windows and macOS, and an Android app.
+
+## Features
+
+- **Views:** month, week, day and list, with a small month in the sidebar that marks the days that have events.
+- **Built for phones too:** a full-screen month with event names in each day; tap a day and the month shrinks to show
+  that day's events. Swipe to change dates, swipe sheets down to close them, and Back closes things like an app.
+- **Events:** repeating events (change one time, the ones after, or all), guests, a link, a colour per event, time
+  zones, and reminders.
+- **Notifications:** reminders arrive in the browser, the installed web app, the desktop app and on Android.
+- **Many calendars:** CalDAV (Radicale, Baïkal, Nextcloud and others) read and write, `.ics` / webcal links read only,
+  public holidays for 232 countries and five faiths, Priore tasks on their due days, and feeds that other apps post to.
+- **Search** across your events.
+- **Light and dark** themes that are easy on the eyes.
+- **Private by design:** one account only, and saved CalDAV passwords and keys are encrypted on the server.
+- **Desktop without a server:** the desktop app can keep a calendar on the computer itself.
 
 ## Run the server with Docker
 
@@ -51,9 +65,7 @@ are used, and from then on only that certificate is accepted.
 
 ### Updates
 
-Settings → This device shows when a newer Calendar is out, and the desktop and Android apps say so once. While the
-repository is private, GitHub only answers with a token: set `RELEASE_TOKEN` (a fine-grained token that can only read
-this repository's contents), or paste one in that settings tab. It stays on the server.
+Settings → This device shows when a newer Calendar is out, and the desktop and Android apps say so once.
 
 ## Install it on your devices
 
@@ -66,7 +78,8 @@ this repository's contents), or paste one in that settings tab. It stays on the 
 
 - **CalDAV** (Radicale, Baïkal, Nextcloud and others): read and write.
 - **Links** (`.ics` / webcal, such as a shared Google or Outlook calendar): read only.
-- **Public holidays:** pick the countries you want.
+- **Public holidays:** pick from 232 countries, and Christian, Orthodox, Muslim, Jewish and Hindu holidays.
+- **Priore:** your Priore tasks on the days they are due, with as many Priore accounts as you like.
 - **Feeds:** another app sends events with `POST /api/calendar/feed`, using the key the calendar shows once:
 
   ```sh
@@ -125,3 +138,8 @@ To sign a release build, set `CALENDAR_KEYSTORE`, `CALENDAR_KEYSTORE_PASSWORD` a
 
 The GitHub Actions workflows run only when started by hand: **CI** tests and builds everything, and **Release** builds
 every installer for a version tag (for example `v0.2.0`) and attaches them to a GitHub release.
+
+## License
+
+[PolyForm Noncommercial 1.0.0](LICENSE): you may use, change and share Calendar for any noncommercial purpose. Selling
+it or using it to make money is not allowed.
