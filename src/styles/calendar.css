@@ -7,14 +7,14 @@
 /* every name of the view, unseen and no taller than nothing: the title is as wide as the longest, so the arrows either
    side of it stay where they are from page to page (CalendarApp.vue, viewNames) */
 .cal-name-view { grid-area: 1 / 1; height: 0; visibility: hidden; pointer-events: none; }
-/* wider than a phone: Today, then Back and Forward together, then the period's name, so none of them moves when the
-   view changes (either side of the name they went from Month's short name to Day's long one) */
+/* wider than a phone: Back and Forward together right after the sidebar button, then the period's name, then Today,
+   so the arrows never move when the view or period changes (either side of the name they went from Month's short name
+   to Day's long one), and Today's kept place (hidden on today) leaves no gap before them (D-3, D-17) */
 @container cal (min-width: 561px) {
   .cal-bar > .cal-sidebtn { order: -3; }
-  .cal-bar > .cal-today { order: -2; }
-  .cal-bar > :is(.cal-prev, .cal-next) { order: -1; }
+  .cal-bar > :is(.cal-prev, .cal-next) { order: -2; }
+  .cal-bar > .cal-title { order: -1; text-align: start; }
   .cal-bar > .cal-next { margin-inline-end: 4px; }
-  .cal-title { text-align: start; }
 }
 /* Today only where today isn't on show; its place is kept, so the bar's lines and the items after it never move */
 .cal-today.here { visibility: hidden; }
