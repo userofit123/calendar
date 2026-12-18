@@ -190,6 +190,24 @@ export function whenText(e) {
   return `${date(s, { weekday: "short", month: "short" })} ${timeOf(s)} – ${date(end, { weekday: "short", month: "short" })} ${timeOf(end)}`;
 }
 
+// A long stretch cut into pieces the server takes in one ask (it reads at most 120 days at a time). [[from, to], ...]
+export const RANGE_MAX = 120 * 86400_000;
+export function rangePieces(from, to, size = RANGE_MAX) {
+  const out = [];
+  for (let a = from; a < to; a += size) out.push([a, Math.min(to, a + size)]);
+  return out;
+}
+// The events of several pieces as one list: an event that crosses a cut comes back in both pieces, so keep it once.
+export function joinPieces(lists) {
+  const seen = new Set(), out = [];
+  for (const list of lists) for (const e of list ?? []) {
+    const k = `${e.src}|${e.uid}|${e.at ?? ""}|${e.day ?? ""}`;
+    if (seen.has(k)) continue;
+    seen.add(k); out.push(e);
+  }
+  return out;
+}
+
 // Search: events whose name, place or notes hold every word typed (anywhere, any case). What's still to come is
 // soonest first; what's over is latest first. { next, past }
 export function searchEvents(list, q, now = Date.now()) {
