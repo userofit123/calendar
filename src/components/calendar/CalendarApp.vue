@@ -791,7 +791,7 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
           </div>
         </div>
       </aside>
-      <div v-if="sideOpen" class="cal-scrim" @click="sideOpen = false" @touchmove.prevent></div>
+      <Transition name="fade"><div v-if="sideOpen" class="cal-scrim side-scrim" @click="sideOpen = false" @touchmove.prevent></div></Transition>
 
       <section ref="viewEl" class="cal-view" :class="['v-' + win.cview, { small }]" @touchstart.passive="swipeStart" @touchend="swipeEnd" @wheel="wheel">
         <p v-if="state === 'off'" class="cal-note bad"><Icon name="server" :size="16" />Can't reach the calendar server, so your calendars can't load.</p>

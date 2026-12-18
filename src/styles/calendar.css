@@ -541,6 +541,9 @@ html.phone .cw-login > * { flex: 1 1 100%; }
   .cal-side.open { transform: none; visibility: visible; transition: transform var(--dur-3) var(--ease-drawer); box-shadow: 0 24px 60px -18px #0008; }
   .cal-scrim { display: block; position: absolute; inset: 0; z-index: 5; background: color-mix(in srgb, #000 32%, transparent); touch-action: none; overscroll-behavior: contain; }
   .cal-side.dragging { transition: none; }
+  /* the side's dimmed backdrop fades in and out as the side slides */
+  .side-scrim.fade-enter-active, .side-scrim.fade-leave-active { transition: opacity var(--dur-3) var(--ease-out); }
+  .side-scrim.fade-enter-from, .side-scrim.fade-leave-to { opacity: 0; }
   /* the open event as a sheet: the app behind it dimmed and still; the sheet's content doesn't hand its scroll on to it;
      a grab bar on top says it can be dragged down */
   .cp-scrim.fade-enter-active, .cp-scrim.fade-leave-active { transition: opacity var(--dur-2) var(--ease-out); }
