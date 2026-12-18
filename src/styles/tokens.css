@@ -67,7 +67,8 @@
   --d-toast: calc(400ms * var(--motion-scale));
   /* hover: one ink wash for every row, tile and icon button under the pointer */
   --hover: color-mix(in srgb, var(--tx) 8%, transparent);
-  --noise: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='3 0 0 0 -1.17 3 0 0 0 -1.17 3 0 0 0 -1.17 0 0 0 0 1'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  /* static: dark specks and light specks, each see-through by how far the noise strays from its middle */
+  --noise: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 4 0 0 0 -2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"), url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 4 0 0 -2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
 }
 html[data-rad="soft"] { --r-xl: 16px; --r-lg: 12px; --r-md: 9px; --r-sm: 7px; --r-xs: 6px; }
 html[data-rad="sharp"] { --r-xl: 6px; --r-lg: 4px; --r-md: 3px; --r-sm: 2px; --r-xs: 2px; }
@@ -103,14 +104,10 @@ html[data-tex="grid"] { --texi: linear-gradient(color-mix(in srgb,var(--tx) calc
 html[data-tex="static"] { --texi: var(--noise); --texs: calc(160px / var(--tsc)) calc(160px / var(--tsc)); }
 html:is([data-tex="dots"],[data-tex="stripes"],[data-tex="grid"],[data-tex="static"]) body::before,
 html:is([data-tex="dots"],[data-tex="stripes"],[data-tex="grid"],[data-tex="static"]) .lp-tex { display: block; background-image: var(--texi); background-size: var(--texs); background-position: 0 0; }
-/* the static texture is one picture of grey grain, light and dark specks around a middle grey; laid on in soft light,
-   the middle grey changes nothing and the specks lighten and darken the wallpaper, in light and dark mode alike (the
-   old picture was one flat grey whose see-through barely changed, so it hardly showed). Its strength is the layer's
-   opacity. */
-html[data-tex="static"] body::before, html[data-tex="static"] .lp-tex { opacity: min(1, calc(.5 * var(--toa))); mix-blend-mode: soft-light; }
-/* on a light ground soft-light barely darkens (near-white stays white), so light mode multiplies a thinner layer:
-   about the same grain as dark mode at the same strength (M-4) */
-html[data-mode="light"][data-tex="static"] body::before, html[data-mode="light"][data-tex="static"] .lp-tex { opacity: min(1, calc(.075 * var(--toa))); mix-blend-mode: multiply; }
+/* the static texture: dark and light specks laid on as they are (no blending), so the same strength is the same grain
+   in light and dark mode: on a light wallpaper the dark specks show, on a dark one the light specks, each by as much.
+   Its strength is the layer's opacity. */
+html[data-tex="static"] body::before, html[data-tex="static"] .lp-tex { opacity: min(1, calc(.1 * var(--toa))); }
 
 /* surfaces: what blocks, windows and panels are made of */
 :root {
