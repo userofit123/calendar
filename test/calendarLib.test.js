@@ -32,4 +32,8 @@ test("a day grid never opens with an event cut at the top (D-21)", () => {
   assert.equal(openAt([{ top: 700, height: 70 }, { top: 750, height: 60 }], 800), 700); // and one under it
   assert.equal(openAt([{ top: 900, height: 60 }], 800), 800);
   assert.equal(openAt([{ top: 800, height: 60 }], 800), 800); // starting right there isn't cut
+  // a long or overnight event doesn't take the view more than `reach` up: it stays cut
+  assert.equal(openAt([{ top: 0, height: 900 }], 800, 600), 800);
+  assert.equal(openAt([{ top: 480, height: 600 }], 800, 240), 800); // 8:00-18:00 at 13:20, a 4h screen
+  assert.equal(openAt([{ top: 750, height: 60 }, { top: 0, height: 900 }], 800, 600), 750);
 });

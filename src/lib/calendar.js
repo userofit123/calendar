@@ -162,11 +162,14 @@ export function dayOfSpan(e, d) {
 }
 
 // Where a day grid opens (in minutes from midnight): at `at`, moved up to the top of any event that would be cut there
-// (and of any event cut at that new place), so no event opens with its name hidden above the fold. blocks: [{ top, height }].
-export function openAt(blocks, at) {
+// (and of any event cut at that new place), so no event opens with its name hidden above the fold. It moves up at most
+// `reach` minutes (about a screen), so a long or overnight event can't take the view far from where it was meant to
+// open; that one event stays cut. blocks: [{ top, height }].
+export function openAt(blocks, at, reach = Infinity) {
+  const least = at - reach;
   for (let moved = true; moved;) {
     moved = false;
-    for (const b of blocks) if (b.top < at && b.top + b.height > at) { at = b.top; moved = true; }
+    for (const b of blocks) if (b.top < at && b.top + b.height > at && b.top >= least) { at = b.top; moved = true; }
   }
   return Math.max(0, at);
 }
