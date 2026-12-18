@@ -58,7 +58,8 @@ export function useSheetSwipe(el, close, { handle, handOff = false } = {}) {
       if (!ms) { if (!handOff) reset(s); close(); return; }
       s.style.transition = `transform ${ms}ms ${EASE.drawer}, opacity ${ms}ms ease`;
       s.style.transform = "translateY(100%)";
-      if (handOff) { s.style.opacity = "0"; close(); return; }
+      // its height held, so it keeps its size if the Transition takes it out of the flow as it leaves
+      if (handOff) { s.style.height = s.offsetHeight + "px"; s.style.opacity = "0"; close(); return; }
       setTimeout(() => { close(); requestAnimationFrame(() => reset(s)); }, ms);
     } else {
       s.style.transition = ms ? `transform ${ms}ms ${EASE.drawer}` : "";
