@@ -137,7 +137,8 @@ To sign a release build, set `CALENDAR_KEYSTORE`, `CALENDAR_KEYSTORE_PASSWORD` a
 ### Releases
 
 The GitHub Actions workflows run only when started by hand: **CI** tests and builds everything, and **Release** builds
-every installer for a version tag (for example `v0.2.0`) and attaches them to a GitHub release.
+every installer and attaches them to a GitHub release: type a version (for example `0.2.0`) and it releases main
+as `v0.2.0`.
 
 ## License
 

@@ -1,11 +1,18 @@
 name: Release
 # Publishes a GitHub release for a version tag (v0.2.0): the web app, the Linux packages (AppImage, deb, rpm), the
 # Windows installer, the macOS app and the Android APK.
-# Run it from Actions › Release › Run workflow, choosing the version's tag under "Use workflow from".
+# Run it from Actions › Release › Run workflow: type a version (0.2.0) to release main under the tag v0.2.0, made for
+# you, or leave it empty and choose an existing version tag under "Use workflow from".
 # The Android APK is signed when the repository has the CALENDAR_KEYSTORE_B64 and CALENDAR_KEYSTORE_PASSWORD secrets
 # (optionally CALENDAR_KEY_ALIAS and CALENDAR_KEY_PASSWORD); without them the release gets a debug APK instead.
 on:
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release, like 0.2.0 (empty: use the tag chosen above)"
+        required: false
+env:
+  TAG: ${{ inputs.version && format('v{0}', inputs.version) || github.ref_name }}
 permissions:
   contents: read
 jobs:
@@ -19,12 +26,12 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with: { node-version: 22 }
       - run: npm ci && npm test && npm run build
-      - run: cd dist && zip -qr "../calendar-web-${GITHUB_REF_NAME#v}.zip" .
+      - run: cd dist && zip -qr "../calendar-web-${TAG#v}.zip" .
       - name: Create the GitHub release, with the web app
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "Calendar ${GITHUB_REF_NAME#v}" --generate-notes
-          gh release upload "$GITHUB_REF_NAME" calendar-web-*.zip --clobber
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --target "$GITHUB_SHA" --title "Calendar ${TAG#v}" --generate-notes
+          gh release upload "$TAG" calendar-web-*.zip --clobber
 
   desktop:
     permissions:
@@ -48,7 +55,7 @@ jobs:
       - run: npm ci && npm run build
       - name: Version from the tag
         shell: bash
-        run: cd desktop && npm version "${GITHUB_REF_NAME#v}" --no-git-tag-version --allow-same-version
+        run: cd desktop && npm version "${TAG#v}" --no-git-tag-version --allow-same-version
       - shell: bash
         run: cd desktop && npm ci && npm run "dist:$TARGET"
         env: { TARGET: "${{ matrix.target }}" }
@@ -57,7 +64,7 @@ jobs:
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           shopt -s nullglob
-          gh release upload "$GITHUB_REF_NAME" desktop/dist/*.AppImage desktop/dist/*.deb desktop/dist/*.rpm desktop/dist/*.exe desktop/dist/*.dmg desktop/dist/*-mac.zip --clobber
+          gh release upload "$TAG" desktop/dist/*.AppImage desktop/dist/*.deb desktop/dist/*.rpm desktop/dist/*.exe desktop/dist/*.dmg desktop/dist/*-mac.zip --clobber
 
   android:
     permissions:
@@ -83,7 +90,7 @@ jobs:
           CALENDAR_KEY_PASSWORD: ${{ secrets.CALENDAR_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          V="${GITHUB_REF_NAME#v}"
+          V="${TAG#v}"
           if [ -n "$KEYSTORE_B64" ]; then
             echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/calendar.jks"
             export CALENDAR_KEYSTORE="$RUNNER_TEMP/calendar.jks"
@@ -96,4 +103,4 @@ jobs:
           fi
       - name: Upload the APK
         env: { GH_TOKEN: "${{ github.token }}" }
-        run: gh release upload "$GITHUB_REF_NAME" calendar-*.apk --clobber
+        run: gh release upload "$TAG" calendar-*.apk --clobber
