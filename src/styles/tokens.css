@@ -113,6 +113,11 @@ html[data-tex="static"] body::before, html[data-tex="static"] .lp-tex { opacity:
   --card-bd: 1px solid var(--ol);
   --card-sh: 0 1px 2px color-mix(in srgb,#000 6%,transparent);
   --card-fx: none;
+  /* the side and the event panel on a wide window: the same surface as the cards, as a column */
+  --panel: var(--s1);
+  --panel-line: var(--ol);
+  --panel-sh: none;
+  --panel-fx: none;
   --pop: color-mix(in srgb,var(--bg) 92%,transparent);
   --pop-fx: blur(24px) saturate(1.6);
   /* open apps and pages: frosted, so the wallpaper shows through softly */
@@ -143,14 +148,20 @@ html.phone { --app-fx: blur(24px) saturate(1.5); --bar-fx: blur(16px) saturate(1
   html:root, html.phone { --pop: var(--bg); --pop-fx: none; --app-bg: var(--bg); --app-fx: none; --bar-bg: var(--bg); --bar-fx: none;
     --lock-fx: none; --switch-fx: none; --folder-fx: none; --ghost-fx: none; --scrim-fx: none; }
 }
-html[data-surf="outline"] { --card: transparent; --card-bd: 1.5px solid color-mix(in srgb,var(--tx) 18%,transparent); --card-sh: none; }
-html[data-surf="raised"] { --card: var(--s1); --card-bd: 1px solid transparent; --card-sh: 0 1px 2px color-mix(in srgb,#000 8%,transparent), 0 8px 28px -6px color-mix(in srgb,#000 18%,transparent); }
+html[data-surf="outline"] { --card: transparent; --card-bd: 1.5px solid color-mix(in srgb,var(--tx) 18%,transparent); --card-sh: none;
+  --panel: transparent; --panel-line: color-mix(in srgb,var(--tx) 18%,transparent); }
+html[data-surf="raised"] { --card: var(--s1); --card-bd: 1px solid transparent; --card-sh: 0 1px 2px color-mix(in srgb,#000 8%,transparent), 0 8px 28px -6px color-mix(in srgb,#000 18%,transparent);
+  --panel: var(--s2); --panel-line: transparent; --panel-sh: 0 0 28px -6px color-mix(in srgb,#000 30%,transparent); }
+/* on dark the black shadow barely shows: a light top edge and a deeper shadow */
+html[data-mode="dark"][data-surf="raised"] { --card-sh: inset 0 1px 0 color-mix(in srgb,#fff 8%,transparent), 0 10px 30px -8px color-mix(in srgb,#000 70%,transparent);
+  --panel-sh: 0 0 36px -4px color-mix(in srgb,#000 75%,transparent); }
 html[data-surf="glass"] {
   --card: color-mix(in srgb,var(--s1) calc(var(--gop) * 100%),transparent);
   --card-bd: 1px solid color-mix(in srgb,var(--tx) 10%,transparent);
   /* no inset top highlight: on top of the 1px border it drew a second line along the top edge only */
   --card-sh: 0 8px 32px -12px color-mix(in srgb,#000 30%,transparent);
   --card-fx: blur(var(--gbl)) saturate(1.5);
+  --panel: var(--card); --panel-line: color-mix(in srgb,var(--tx) 10%,transparent); --panel-fx: var(--card-fx);
   --pop: color-mix(in srgb,var(--bg) 78%,transparent);
 }
 
