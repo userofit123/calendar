@@ -4,6 +4,7 @@ import { useBack, useBackTrail } from "../../core/back.js";
 import Icon from "../Icon.vue";
 import { useSheetSwipe } from "../../lib/sheetSwipe.js";
 import { phone } from "../../core/device.js";
+import { vSegGlide } from "../../core/segGlide.js";
 import CalendarSources from "../calendar/CalendarSources.vue";
 import LookSection from "./LookSection.vue";
 import AccountSection from "./AccountSection.vue";
@@ -58,7 +59,7 @@ function navKey(e) {
         <button class="ib sm" aria-label="Close settings" @click="emit('close')"><Icon name="close" :size="18" /></button>
       </header>
       <div class="set-split">
-        <nav class="set-nav" role="tablist" aria-label="Settings" aria-orientation="vertical" @keydown="navKey">
+        <nav v-seg-glide class="set-nav" role="tablist" aria-label="Settings" aria-orientation="vertical" @keydown="navKey">
           <button v-for="t in TABS" :id="`set-tab-${t.id}`" :key="t.id" role="tab" type="button" class="set-navb" :class="{ on: tab === t.id }"
             :aria-selected="tab === t.id" :aria-controls="`set-pane-${t.id}`" :tabindex="tab === t.id ? 0 : -1" @click="pick(t.id)">
             <Icon :name="t.icon" :size="17" /><span>{{ t.label }}</span>

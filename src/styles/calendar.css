@@ -112,7 +112,7 @@
 .cal-view.small.v-month > .mg.named { flex: 1 1 0; min-height: 0; padding-block-end: calc(var(--sb) + 2px); }
 /* the picked day under a phone's month: a quiet caption, then a card per event (its calendar's colour as a bar at
    its start, the name, then when and where) */
-.cal-daylist { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 10px; padding: 14px 16px 16px; }
+.cal-daylist { flex: 1; min-height: 0; overflow: auto; overscroll-behavior-y: none; display: flex; flex-direction: column; gap: 10px; padding: 14px 16px 16px; }
 /* the day's list slides up from the bottom as the month shrinks above it, and back down when it closes (out of the
    flow then, so the month can grow into its place) */
 .dl-enter-active { transition: transform var(--dur-3) cubic-bezier(.32, .72, 0, 1), opacity var(--dur-2) ease; }
@@ -510,11 +510,16 @@ ul.cs-hint { padding-inline-start: 18px; display: grid; gap: 4px; }
      a grab bar on top says it can be dragged down */
   .cp-scrim.fade-enter-active, .cp-scrim.fade-leave-active { transition: opacity var(--dur-2) var(--ease-out); }
   .cp-scrim.fade-enter-from, .cp-scrim.fade-leave-to { opacity: 0; }
-  .cal-panel { overscroll-behavior: contain; }
+  /* no rubber band inside a sheet: at its top a pull down is the sheet's own drag (sheetSwipe.js) */
+  .cal-panel { overscroll-behavior: none; }
   .cal-panel::before { content: ""; display: block; width: 36px; height: 4px; margin: -4px auto 6px; border-radius: 2px; background: color-mix(in srgb, var(--tx) 22%, transparent); }
   .cal-side-top { display: flex; align-items: center; justify-content: space-between; min-height: 40px; padding-inline-start: 4px; }
   .cal-side-top b { font-size: var(--fs-title); font-weight: var(--fw-medium); }
-  .cal-panel { position: absolute; inset: auto 0 0 0; z-index: 5; width: auto; justify-self: stretch; border-inline-start: 0; max-height: 82%; border: 0; border-start-start-radius: var(--r-xl); border-start-end-radius: var(--r-xl);
+  /* the sheet and its dimmed backdrop reach the screen's bottom edge, under the phone's gesture or button bar (the app
+     keeps out of that bar, --sb); what is in the sheet stops above it */
+  .cp-scrim { bottom: calc(-1 * var(--sb, 0px)); }
+  .cal-panel { padding-bottom: calc(18px + var(--sb, 0px)); }
+  .cal-panel { position: absolute; inset: auto 0 calc(-1 * var(--sb, 0px)) 0; z-index: 5; width: auto; justify-self: stretch; border-inline-start: 0; max-height: 82%; border: 0; border-start-start-radius: var(--r-xl); border-start-end-radius: var(--r-xl);
     background: var(--pop); -webkit-backdrop-filter: var(--pop-fx); backdrop-filter: var(--pop-fx); box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 8%, transparent), 0 -12px 40px -12px #0006;
     transition: opacity var(--dur-3) var(--ease-drawer), transform var(--dur-3) var(--ease-drawer); }
   @starting-style { .cal-panel, [dir=rtl] .cal-panel { opacity: 1; transform: translateY(100%); } }

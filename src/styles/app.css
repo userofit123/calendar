@@ -33,6 +33,7 @@ html.phone .toast-enter-from, html.phone .toast-leave-to { transform: translateY
 .set { width: min(640px, 100%); max-height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr); border-radius: var(--r-xl); outline: none; overflow: hidden; }
 html.phone .set-catch { place-items: end stretch; padding: calc(var(--st) + 24px) 0 0; }
 html.phone .set { width: 100%; border-end-start-radius: 0; border-end-end-radius: 0; }
+html.phone .set-body { overscroll-behavior-y: none; } /* a pull at the top is the sheet's drag, not a rubber band */
 html.phone .set-head { position: relative; padding-top: 20px; touch-action: none; }
 html.phone .set-head::before { content: ""; position: absolute; top: 8px; left: 50%; width: 36px; height: 4px; margin-left: -18px; border-radius: 2px; background: color-mix(in srgb, var(--tx) 22%, transparent); }
 .set-head { display: flex; align-items: center; justify-content: space-between; padding: 16px 14px 8px 22px; }
@@ -66,6 +67,9 @@ html.phone .set-head::before { content: ""; position: absolute; top: 8px; left: 
   background: none; color: var(--tx2); font: inherit; text-align: start; cursor: pointer; }
 .set-navb:hover { background: var(--s1); color: var(--tx); }
 .set-navb.on { background: var(--accc); color: var(--onc); font-weight: var(--fw-bold); }
+/* the chosen tab's highlight glides between tabs (segGlide); on a phone's strip the chosen one is scrolled into view
+   and the strip fades where it goes on */
+.set-nav { --glide-bg: var(--accc); --glide-sh: none; }
 .set-navb:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
 .set-wide .set-body { container: set / inline-size; padding-inline: 14px 22px; }
 .set-pane-t { font-size: var(--fs-title); font-weight: var(--fw-bold); }
@@ -73,12 +77,15 @@ html.phone .set-head::before { content: ""; position: absolute; top: 8px; left: 
 @media (max-width: 700px) {
   .set-wide { height: 100%; }
   .set-split { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
-  .set-nav { display: flex; gap: 6px; padding: 2px 16px 10px; overflow-x: auto; scrollbar-width: none; border-block-end: 1px solid var(--ol); }
-  .set-navb { flex: none; min-height: 36px; border-radius: 999px; }
+  .set-nav { display: flex; gap: 6px; padding: 2px 16px 10px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; border-block-end: 1px solid var(--ol); }
+  .set-nav::-webkit-scrollbar { display: none; }
+  .set-navb { flex: none; min-height: 40px; border-radius: 999px; }
   .set-wide .set-body { padding-inline: 16px; }
   .set-pane-t { display: none; }
 }
-html.phone .set-wide { height: auto; max-height: 100%; }
+/* a phone's sheet keeps one height whatever the tab (it used to grow and shrink with each), up to the room under the
+   status bar that .set-catch leaves */
+html.phone .set-wide { height: 100%; max-height: 100%; }
 .nt-cal span { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .nt-cal i { flex: none; width: 12px; height: 12px; border-radius: 50%; }
 .nt-next { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
