@@ -17,8 +17,14 @@ if (window === window.top && location.protocol === "file:") contextBridge.expose
   notify: (n) => ipcRenderer.send("notify", n),
   // Closing the window leaves the app running by the clock (true/false); with nothing, whether it does.
   keepRunning: (on) => ipcRenderer.invoke("keep-running", on),
+  // Updates from the project's releases (not on the Mac): download the newer version (resolves with it, or null when
+  // there's none), then install it, which restarts the app. Progress comes as on("update-progress", 0-1, or -1).
+  update: ipcRenderer.sendSync("update-can") ? {
+    download: () => ipcRenderer.invoke("update-download"),
+    install: () => ipcRenderer.invoke("update-install"),
+  } : null,
   on: (what, cb) => {
-    if (!["open-failed"].includes(what)) return;
+    if (!["open-failed", "update-progress"].includes(what)) return;
     ipcRenderer.on(what, (_e, data) => cb(data));
   },
 });

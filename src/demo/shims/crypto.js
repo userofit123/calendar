@@ -1,4 +1,5 @@
-// The few pieces of node:crypto the calendar code uses. The hash only has to match itself here (a demo's feed keys).
+// The few pieces of node:crypto the calendar code uses (the demo and the Android app's own account). The hash only has
+// to match itself here: ids and keys made and checked on this device.
 const c = globalThis.crypto;
 const hex = (a) => [...a].map((b) => b.toString(16).padStart(2, "0")).join("");
 const b64url = (a) => btoa(String.fromCharCode(...a)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -14,11 +15,11 @@ export function createHash() {
   let text = "";
   return {
     update(s) { text += String(s); return this; },
-    digest() {
+    digest(enc) {
       const out = new Uint8Array(32);
       let h = 0x811c9dc5;
       for (let i = 0; i < 32; i++) { for (const ch of text + i) h = Math.imul(h ^ ch.charCodeAt(0), 0x01000193); out[i] = h & 255; }
-      return bytes(out);
+      return enc ? bytes(out).toString(enc) : bytes(out);
     },
   };
 }

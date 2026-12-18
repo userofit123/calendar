@@ -139,6 +139,50 @@ ipcMain.handle("keep-running", (e, on) => {
   return !!settings().keepRunning;
 });
 
+// ----- updates from the project's GitHub releases (electron-updater) -----
+// The page decides when (src/core/appUpdate.js): it asks for the download once a newer version is out, and the
+// person's "Restart to update" installs it. Never on its own at quit: on Linux's deb and rpm the system asks for the
+// password then, which nobody expects on closing an app. The Mac app isn't signed, so it can't replace itself there:
+// the page offers the release page instead.
+const canUpdate = app.isPackaged && process.platform !== "darwin";
+let updater = null;
+function getUpdater() {
+  if (!canUpdate) return null;
+  if (!updater) {
+    ({ autoUpdater: updater } = require("electron-updater"));
+    updater.autoDownload = false;
+    updater.autoInstallOnAppQuit = false;
+    updater.on("download-progress", (p) => {
+      win?.setProgressBar(p.total > 0 ? p.percent / 100 : -1);
+      win?.webContents.send("update-progress", p.total > 0 ? p.percent / 100 : -1);
+    });
+  }
+  return updater;
+}
+// held here: a notification that is garbage-collected loses its click
+let updateNotice = null;
+function updateReady(version) {
+  win?.setProgressBar(-1);
+  if (!Notification.isSupported() || win?.isFocused()) return;
+  updateNotice = new Notification({ title: `${NAME} ${version} is ready`, body: "Open Calendar and choose Restart to update.", icon: path.join(__dirname, "icon.png") });
+  updateNotice.on("click", showWindow);
+  updateNotice.show();
+}
+ipcMain.on("update-can", (e) => { e.returnValue = fromApp(e) && canUpdate; });
+ipcMain.handle("update-download", async (e) => {
+  const u = fromApp(e) ? getUpdater() : null;
+  if (!u) return null;
+  try {
+    const r = await u.checkForUpdates();
+    const v = r?.updateInfo?.version ?? null;
+    if (!v || !r.isUpdateAvailable) return null;
+    await u.downloadUpdate();
+    updateReady(v);
+    return v;
+  } catch (err) { win?.setProgressBar(-1); throw new Error(String(err?.message ?? err).slice(0, 200)); }
+});
+ipcMain.handle("update-install", (e) => { const u = fromApp(e) ? getUpdater() : null; if (!u) return; quitting = true; u.quitAndInstall(false, true); });
+
 app.on("second-instance", showWindow);
 app.on("activate", () => { if (!win) createWindow(); });
 app.on("window-all-closed", () => { if (process.platform !== "darwin" && !(settings().keepRunning && tray)) app.quit(); });

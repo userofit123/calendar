@@ -2,6 +2,7 @@ import { reactive } from "vue";
 import { call, noServer } from "./server.js";
 import { desk } from "./desktopApp.js";
 import { toast } from "../stores/notes.js";
+import { guard } from "../phone/net.js";
 
 // Is there a newer Calendar? The server reads the newest release on GitHub (server/release.js); this compares it with
 // this app (the desktop or Android app's own version) and with the server itself. Settings → This device shows it,
@@ -38,15 +39,83 @@ export async function setReleaseToken(token) {
   return r;
 }
 
-// The apps: a word once for each new version, a little after start.
+// Updating itself, like the person's other apps: the desktop app (not on the Mac, whose app isn't signed) and the
+// Android app download the newer version by themselves, then install it when the person says so (the desktop app
+// restarts; Android's installer asks once more). The Android app downloads only on Wi-Fi, and only a release signed
+// with the project's own key (android-latest.json says "signed"): Android won't install one signed with another key
+// over it, which is why a test build (the debug APK) gets the release page instead.
+// state: "" | "downloading" | "ready" | "failed"
+export const self = reactive({ can: false, state: "", pct: -1, version: "", error: "" });
+const desktopUp = () => (window.calendarApp?.desktop ? window.calendarApp.update ?? null : null);
+const droid = () => (window.calendarApp?.android ? window.Capacitor?.Plugins?.CalendarUpdater ?? null : null);
+const MANIFEST = "https://github.com/userofit123/calendar/releases/latest/download/android-latest.json";
+let staged = null; // the downloaded APK, on Android
+
+async function canSelf() {
+  if (desktopUp()) return true;
+  try { return !!droid() && !(await droid().info()).test; } catch { return false; }
+}
+async function androidDownload() {
+  const m = JSON.parse(await guard().get(MANIFEST));
+  if (!m?.signed || !m.url || !m.sha256 || !newer(m.version, update.app)) return null;
+  self.version = m.version;
+  const h = await droid().addListener?.("progress", ({ loaded, total }) => { self.pct = total > 0 ? loaded / total : -1; });
+  try { staged = (await droid().download({ url: m.url, sha256: m.sha256, version: m.version })).path; return m.version; }
+  finally { h?.remove?.(); }
+}
+const restartWord = () => (desktopUp() ? "Restart to update" : "Install");
+
+// Downloads the newer version, if there's one. Resolves when it's ready (or there was none).
+export async function getUpdate() {
+  if (!self.can || self.state === "downloading" || self.state === "ready") return;
+  Object.assign(self, { state: "downloading", pct: -1, error: "" });
+  try {
+    const v = desktopUp() ? await desktopUp().download() : await androidDownload();
+    if (!v) { self.state = ""; return; }
+    Object.assign(self, { state: "ready", version: v });
+    toast(`Calendar ${v} is ready`, { message: `You have ${update.app}.`, action: { label: restartWord(), run: installUpdate }, life: 20000 });
+  } catch (e) {
+    Object.assign(self, { state: "failed", error: String(e?.message ?? e).replace(/^Error: /, "") });
+  }
+}
+export async function installUpdate() {
+  if (self.state !== "ready") return;
+  if (desktopUp()) return desktopUp().install();
+  try { await droid().install({ path: staged }); }
+  catch (e) {
+    if (/allow/.test(String(e?.message ?? e))) toast("Allow Calendar to install its updates", { message: "Turn on \"Allow from this source\", come back, then choose Install again.", life: 15000 });
+    else toast("The update couldn't be installed", { message: "Try again in Settings, under This device." });
+  }
+}
+// Look now (Settings' "Check now", and on start): downloads by itself when it can.
+export async function lookForUpdate(again = false) {
+  await checkUpdate(again);
+  self.can = await canSelf();
+  if (!self.can) return;
+  if (droid() && self.state === "") {
+    const r = await droid().staged().catch(() => null);
+    if (r?.path && newer(r.version, update.app)) { staged = r.path; Object.assign(self, { state: "ready", version: r.version }); return; }
+    if (!again && (await droid().metered().catch(() => null))?.metered) return; // on mobile data: Settings has Download
+  }
+  if (self.state !== "ready") await getUpdate();
+}
+
+// The apps: on start, then twice a day (a desktop app can stay open for days). Where it can't update itself, a word
+// once for each new version.
 const SEEN = "calendar:update-told";
+let started = false;
 export function startUpdateCheck() {
-  if (!isApp()) return;
-  setTimeout(async () => {
-    await checkUpdate();
-    if (appBehind() && localStorage.getItem(SEEN) !== update.latest) {
+  if (!isApp() || started) return;
+  started = true;
+  if (desktopUp()) window.calendarApp.on?.("update-progress", (p) => { self.pct = p; });
+  const look = async () => {
+    update.app = await appVersion();
+    await lookForUpdate();
+    if (!self.can && appBehind() && localStorage.getItem(SEEN) !== update.latest) {
       localStorage.setItem(SEEN, update.latest);
       toast(`Calendar ${update.latest} is out`, { message: `You have ${update.app}.`, action: { label: "Get it", run: openRelease }, life: 15000 });
     }
-  }, 8000);
+  };
+  setTimeout(look, 8000);
+  setInterval(look, 12 * 3600_000);
 }

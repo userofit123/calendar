@@ -148,11 +148,15 @@ export async function sync() {
   if (!remind.on || session.status !== "in" || noServer()) return;
   const now = Date.now();
   let list = [];
-  try { list = (await call(`reminders?from=${now - 60_000}&to=${now + 24 * 3600_000}`)).reminders ?? []; } catch { return; }
+  // the phone's own account: nothing can look again while the app is closed, so a week's alarms are set at once
+  const own = !!window.calendarPhone && serverBase() === window.calendarPhone.url;
+  const span = own && remind.how === "android" ? 7 * 24 : 24;
+  try { list = (await call(`reminders?from=${now - 60_000}&to=${now + span * 3600_000}`)).reminders ?? []; } catch { return; }
   remind.upcoming = list.filter((r) => r.at > now).slice(0, 5);
   if (remind.how === "android") {
-    const server = serverBase() || location.origin;
-    await plugin().setup({ server, token: token() ?? "", on: true });
+    // its 15-minute look asks the server; the phone's own account has none to ask
+    const server = own ? "" : serverBase() || location.origin;
+    await plugin().setup({ server, token: own ? "" : token() ?? "", on: true });
     await plugin().schedule({ reminders: list.filter((r) => r.at > now - 60_000).slice(0, 200) });
     return;
   }

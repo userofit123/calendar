@@ -65,14 +65,24 @@ are used, and from then on only that certificate is accepted.
 
 ### Updates
 
-Settings → This device shows when a newer Calendar is out, and the desktop and Android apps say so once.
+Settings → This device shows when a newer Calendar is out. The desktop app (Linux and Windows) and the Android app
+update themselves: they download the new version in the background (Android only on Wi-Fi), then install it when you
+choose *Restart to update* or *Install*. The macOS app, and an Android test build (a debug APK), point to the release
+page instead.
 
 ## Install it on your devices
 
 - **Any browser (PWA):** open the server's address and choose *Install* (Chrome, Edge) or *Add to Home Screen* (Safari).
 - **Desktop (Linux, Windows, macOS):** download the installer from the repository's Releases, or build it (below).
-  The desktop app can connect to your server, or keep a calendar on the computer itself with its own built-in server.
-- **Android:** install the APK from Releases, or build it (below), then enter your server's address.
+- **Android:** install the APK from Releases, or build it (below).
+
+On the first start, the desktop and Android apps ask where your calendar lives:
+
+- **On this device:** no server needed. Add your calendars (Google, CalDAV such as Radicale, Priore, any link) and
+  they are kept on the computer or phone itself.
+- **On your server:** connect to the Calendar server you run, and see what it has.
+
+Settings → Account can add the other one later and switch between them.
 
 ## Calendars you can add
 
@@ -126,13 +136,17 @@ Installers are written to `desktop/dist/`.
 Needs the Android SDK and Java 17.
 
 ```sh
-npm run build
+npm run build:android    # the app, with the server's calendar code inside it, into dist-android/
 cd android && npm install && npm run sync
 cd android && ./gradlew assembleDebug   # app/build/outputs/apk/debug/app-debug.apk
 ```
 
 To sign a release build, set `CALENDAR_KEYSTORE`, `CALENDAR_KEYSTORE_PASSWORD` and optionally `CALENDAR_KEY_ALIAS` /
 `CALENDAR_KEY_PASSWORD`, then run `./gradlew assembleRelease`.
+
+The Release workflow signs the APK when the repository has the secrets `CALENDAR_KEYSTORE_B64` (the keystore file in
+base64), `CALENDAR_KEYSTORE_PASSWORD` and optionally `CALENDAR_KEY_ALIAS` / `CALENDAR_KEY_PASSWORD`. Without them it
+publishes a debug APK, which can't update itself: Android only installs an update signed with the same key.
 
 ### Releases
 

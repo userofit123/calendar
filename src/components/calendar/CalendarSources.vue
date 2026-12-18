@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from "vue";
-import { call, api } from "../../core/server.js";
+import { call, api, serverBase } from "../../core/server.js";
 import Icon from "../Icon.vue";
 import { prioreKeys, forgetPrioreKeys, keyLabel, keyProblem } from "../../lib/prioreKeys.js";
 import ColorPop from "../fields/ColorPop.vue";
@@ -150,7 +150,10 @@ async function newKey(s) {
 const feedUrl = computed(() => new URL(api("calendar/feed"), location.href).href);
 async function copy(text) { try { await navigator.clipboard.writeText(text); feed.copied = true; } catch {} }
 const tab = ref("server");
-const TABS = [{ id: "server", label: "Calendar server" }, { id: "holidays", label: "Holidays" }, { id: "link", label: "Web link" }, { id: "focus", label: "Priore" }, { id: "apps", label: "Other apps" }];
+// Other apps send events to a server's address: the phone's own account has none they can reach.
+const onPhone = !!window.calendarPhone && serverBase() === window.calendarPhone.url;
+const TABS = [{ id: "server", label: "Calendar server" }, { id: "holidays", label: "Holidays" }, { id: "link", label: "Web link" }, { id: "focus", label: "Priore" },
+  ...(onPhone ? [] : [{ id: "apps", label: "Other apps" }])];
 const devices = computed(() => (data.value?.devices ?? []).map((d) => ({ ...d, url: `http://${d.host ?? location.hostname}:${d.port}${d.path}` })));
 const sent = (t) => (t ? `last sent ${new Date(t).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}` : "nothing sent yet");
 onMounted(() => { load(); loadServers(); loadKeys(); });

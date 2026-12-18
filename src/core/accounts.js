@@ -4,8 +4,8 @@ import { serverAddress, startState, baseFor, addServerTo, removeFrom, blockedMix
 
 // Accounts, in the apps (desktop and Android): the app can hold several side by side and switch between them.
 //  - local: everything stays on this device. In the desktop app that's the app's own server running inside the
-//    app (desktop/local-server.js, handed over as window.calendarApp.local = { url, token }). A phone can't run the
-//    server: there it's no server at all, and Calendar works from what the phone keeps (server.js noServer).
+//    app (desktop/local-server.js, handed over as window.calendarApp.local = { url, token }). On Android it's the
+//    server's own code running inside the app, with its files kept on the phone (src/phone/, handed over the same way).
 //  - server: a Calendar server somewhere else (the home server, a friend's…), signed in on the usual sign-in screen.
 //  - here: a browser's own server, the site the page came from. A browser holds accounts too: it can add
 //    other Calendar servers and switch to them in place. The page stays where it is; only the server it asks
@@ -43,11 +43,6 @@ function unstash(id) {
 if (host !== undefined) {
   const saved = read(LIST);
   Object.assign(accounts, startState({ saved, before: inApp ? localStorage.getItem("calendar:server") : null, inApp, newId, deviceName: thisDevice }));
-  // A phone can't run the server: once it has one, the placeholder for "this phone" goes.
-  if (host?.android && accounts.list.some((a) => a.kind === "server")) {
-    accounts.list = accounts.list.filter((a) => a.kind !== "local");
-    if (!accounts.list.some((a) => a.id === accounts.active)) accounts.active = accounts.list[0].id;
-  }
   const was = saved?.active; // whose things are in the usual places now
   const want = localStorage.getItem(SWITCH);
   localStorage.removeItem(SWITCH);
@@ -67,10 +62,12 @@ if (host !== undefined) {
   } else if (baseFor(acc) !== "keep") localStorage.setItem("calendar:server", baseFor(acc));
 }
 
-// The desktop app's own account: its person and password belong to the app, so there's no signing out of it.
-export const isLocalDesktop = () => !!host?.desktop && activeAccount()?.kind === "local";
+// The app's own account (this computer or this phone): its person belongs to the app, so there's no signing out of it.
+export const isLocalApp = () => inApp && activeAccount()?.kind === "local";
 
-export const canAddLocal = () => inApp && !!localServer && !accounts.list.some((a) => a.kind === "local");
+// This device can keep calendars on its own (the desktop app's server started; the Android app always can).
+export const canKeepHere = () => inApp && !!localServer;
+export const canAddLocal = () => canKeepHere() && !accounts.list.some((a) => a.kind === "local");
 
 // The first start's question is still open (the apps only).
 export const choosing = () => inApp && !accounts.chosen;

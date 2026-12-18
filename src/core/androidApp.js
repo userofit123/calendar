@@ -1,13 +1,14 @@
 // Inside the Android app (android/, Capacitor): the same window.calendarApp bridge the desktop app gives
 // (desktop/preload.js), made here from Capacitor's plugins, so accounts.js works the same on both. Imported first
 // (main.js), before accounts.js looks for it. Does nothing in a browser or the desktop app.
-// A phone can't run the server, so the Android app always connects to a Calendar server somewhere else.
+// local: the phone's own account, the server's code running inside the app (src/phone/setup.js sets it up first).
 const cap = typeof window !== "undefined" ? window.Capacitor : null;
 const P = (name) => cap?.Plugins?.[name];
 
 if (cap?.getPlatform?.() === "android" && !window.calendarApp) {
   window.calendarApp = {
     android: true,
+    ...(window.calendarPhone ? { local: window.calendarPhone } : {}),
     // links to other sites open in the phone's browser, over the app
     openLink: (url) => P("Browser")?.open({ url }),
   };
