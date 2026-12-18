@@ -38,6 +38,17 @@
             android:name=".ReminderWorker"
             android:permission="android.permission.BIND_JOB_SERVICE"
             android:exported="false" />
+
+        <!-- a downloaded update handed to Android's installer (CalendarUpdaterPlugin) -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
     </application>
 
     <uses-permission android:name="android.permission.INTERNET" />
@@ -50,4 +61,6 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- the look only when there is a network: Android 14 and newer refuse it without this -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- installing an update the app downloaded: Android still asks the person each time -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 </manifest>

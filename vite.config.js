@@ -23,14 +23,30 @@ const demo = {
     .replace("<title>Calendar</title>", '<title>Calendar demo</title>\n    <meta name="claude:search" content="A demo of the Calendar app that runs in the browser with made-up events" />') },
 };
 
+// The Android app's build (npm run build:android, into dist-android): the usual app, plus the phone's own account,
+// which runs the server's calendar code inside the app (src/phone/). What that code needs from Node is swapped for the
+// phone's own: its files in the app's storage, the network through the app (CalendarHttpPlugin.java).
+const phone = (f) => fileURLToPath(new URL(`src/phone/${f}`, import.meta.url));
+const PHONE_NODE = { "node:fs": phone("fs.js"), "node:path": shim("path.js"), "node:crypto": shim("crypto.js") };
+const PHONE_SERVER = { "./net.js": phone("net.js"), "./services.js": phone("services.js"), "./webpush.js": shim("webpush.js"), "./secrets.js": shim("secrets.js") };
+const android = {
+  name: "calendar-android",
+  enforce: "pre",
+  resolveId(source, importer) {
+    if (PHONE_NODE[source]) return PHONE_NODE[source];
+    if (PHONE_SERVER[source] && /[\\/]server[\\/]/.test(importer ?? "")) return PHONE_SERVER[source];
+  },
+  transformIndexHtml: { order: "pre", handler: (html) => html.replace('src="/src/main.js"', 'src="/src/phone/main.js"') },
+};
+
 // Installable app: manifest + service worker (opens offline with the last page it loaded).
 export default defineConfig(({ mode }) => ({
   base: "./",
   define: { "import.meta.env.VITE_APP_VERSION": JSON.stringify(version) },
   // In development, /api goes to the server (npm start)
   server: { proxy: { "/api": "http://localhost:8080" } },
-  ...(mode === "demo" ? { build: { outDir: "dist-demo" } } : {}),
-  plugins: mode === "demo" ? [demo, vue()] : [
+  ...(mode === "demo" ? { build: { outDir: "dist-demo" } } : mode === "android" ? { build: { outDir: "dist-android" } } : {}),
+  plugins: mode === "demo" ? [demo, vue()] : mode === "android" ? [android, vue()] : [
     vue(),
     VitePWA({
       registerType: "autoUpdate",

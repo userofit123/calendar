@@ -1,7 +1,7 @@
 {
   "name": "calendar-desktop",
   "productName": "Calendar",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "license": "PolyForm-Noncommercial-1.0.0",
   "homepage": "https://github.com/userofit123/calendar",
   "description": "Calendar for Linux, Windows and Mac",
@@ -15,6 +15,9 @@
     "dist:linux": "node prepare.mjs && electron-builder --linux --x64 --publish never",
     "dist:win": "node prepare.mjs && electron-builder --win --x64 --publish never",
     "dist:mac": "node prepare.mjs && electron-builder --mac --publish never"
+  },
+  "dependencies": {
+    "electron-updater": "6.8.11"
   },
   "devDependencies": {
     "electron": "^44.7.0",
@@ -39,6 +42,7 @@
     "win": { "target": ["nsis"], "icon": "icon.png" },
     "nsis": { "oneClick": true, "perMachine": false, "artifactName": "Calendar-Setup-${version}.exe" },
     "mac": { "target": ["dmg", "zip"], "category": "public.app-category.productivity", "icon": "icon.png" },
-    "rpm": { "fpm": ["--rpm-rpmbuild-define", "_build_id_links none"] }
+    "rpm": { "fpm": ["--rpm-rpmbuild-define", "_build_id_links none"] },
+    "publish": { "provider": "github", "owner": "userofit123", "repo": "calendar", "releaseType": "release" }
   }
 }

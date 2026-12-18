@@ -12,6 +12,8 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(CalendarBarsPlugin.class);
         registerPlugin(CalendarNotifyPlugin.class);
         registerPlugin(CalendarFilesPlugin.class);
+        registerPlugin(CalendarHttpPlugin.class);
+        registerPlugin(CalendarUpdaterPlugin.class);
         super.onCreate(savedInstanceState);
         fastestRefresh();
     }

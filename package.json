@@ -1,6 +1,6 @@
 {
   "name": "calendar",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "license": "PolyForm-Noncommercial-1.0.0",
   "private": true,
   "type": "module",
@@ -8,6 +8,7 @@
     "dev": "vite",
     "build": "vite build",
     "build:demo": "vite build --mode demo",
+    "build:android": "vite build --mode android",
     "preview": "vite preview",
     "start": "node server/index.js",
     "test": "CALENDAR_IN_CONTAINER=1 node --test test/*.test.js"

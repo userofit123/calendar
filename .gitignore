@@ -1,6 +1,7 @@
 node_modules
 dist
 dist-demo/
+dist-android/
 data
 .env
 desktop/node_modules

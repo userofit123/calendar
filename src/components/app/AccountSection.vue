@@ -2,7 +2,7 @@
 import { ref, nextTick } from "vue";
 import { session, call, plainHttp } from "../../core/server.js";
 import { signOut } from "../../core/session.js";
-import { accounts, inApp, isLocalDesktop, canAddLocal, addLocal, addServer, switchTo, removeAccount } from "../../core/accounts.js";
+import { accounts, inApp, isLocalApp, canAddLocal, thisDevice, addLocal, addServer, switchTo, removeAccount } from "../../core/accounts.js";
 import { ask } from "../../core/ask.js";
 import { toast } from "../../stores/notes.js";
 import Icon from "../Icon.vue";
@@ -18,7 +18,7 @@ async function add() {
   catch (e) { addErr.value = e.message; addBusy.value = false; }
 }
 async function remove(a) {
-  if (await ask(`Remove ${a.name}?`, a.kind === "local" ? "Its calendars stay on this computer, and come back if you add it again." : "Its calendars stay on that server. You can add it again later.", "Remove")) removeAccount(a.id);
+  if (await ask(`Remove ${a.name}?`, a.kind === "local" ? `Its calendars stay on ${thisDevice.toLowerCase()}, and come back if you add it again.` : "Its calendars stay on that server. You can add it again later.", "Remove")) removeAccount(a.id);
 }
 
 // The password: the old one, then the new one twice.
@@ -37,14 +37,14 @@ async function out(everywhere) {
   if (everywhere && !(await ask("Sign out everywhere?", "Every device signed in to this account will need the password again.", "Sign out everywhere"))) return;
   signOut(everywhere);
 }
-const canPassword = () => session.status === "in" && session.via === "password" && !isLocalDesktop();
+const canPassword = () => session.status === "in" && session.via === "password" && !isLocalApp();
 </script>
 
 <template>
   <div class="set-tab">
         <p v-if="plainHttp()" class="set-warn" role="note"><Icon name="shield" :size="16" /><span><b>This connection isn't encrypted.</b>
           The server is reached over plain http, so passwords and calendars cross the network as plain text. Put it behind a reverse proxy with HTTPS, or give it a certificate (TLS_CERT and TLS_KEY).</span></p>
-        <section v-if="session.status === 'in' && !isLocalDesktop()" class="set-sec" aria-labelledby="set-acc">
+        <section v-if="session.status === 'in' && !isLocalApp()" class="set-sec" aria-labelledby="set-acc">
           <h3 id="set-acc">Your account</h3>
           <p class="set-who"><Icon name="user" :size="18" /><span>Signed in as <b dir="auto">{{ session.user?.name }}</b></span></p>
           <template v-if="canPassword()">
@@ -69,7 +69,7 @@ const canPassword = () => session.status === "in" && session.via === "password" 
           <ul class="set-accts">
             <li v-for="a in accounts.list" :key="a.id" :class="{ on: a.id === accounts.active }">
               <Icon :name="a.kind === 'server' ? 'server' : a.kind === 'local' ? 'desks' : 'calendar'" :size="18" />
-              <span class="set-aname"><b dir="auto">{{ a.name }}</b><small v-if="a.url">{{ a.url }}</small><small v-else-if="a.kind === 'local'">On this computer, no server needed</small><small v-else>The server this page came from</small></span>
+              <span class="set-aname"><b dir="auto">{{ a.name }}</b><small v-if="a.url">{{ a.url }}</small><small v-else-if="a.kind === 'local'">On {{ thisDevice.toLowerCase() }}, no server needed</small><small v-else>The server this page came from</small></span>
               <span v-if="a.id === accounts.active" class="set-open">Open</span>
               <button v-else class="btn ghost sm" @click="switchTo(a.id)">Open</button>
               <button v-if="a.kind !== 'here' && accounts.list.length > 1" class="ib sm" :aria-label="`Remove ${a.name}`" @click="remove(a)"><Icon name="trash" :size="16" /></button>
@@ -82,7 +82,7 @@ const canPassword = () => session.status === "in" && session.via === "password" 
           </form>
           <div v-else class="set-btns">
             <button class="btn ghost sm" @click="openAdd"><Icon name="plus" :size="15" />Add a server</button>
-            <button v-if="canAddLocal()" class="btn ghost sm" @click="addLocal"><Icon name="desks" :size="15" />Keep one on this computer</button>
+            <button v-if="canAddLocal()" class="btn ghost sm" @click="addLocal"><Icon name="desks" :size="15" />Keep one on {{ thisDevice.toLowerCase() }}</button>
           </div>
           <p v-if="!inApp" class="muted set-note">Switching here changes which server this page talks to. Your sign-in for each one is kept on this device.</p>
         </section>

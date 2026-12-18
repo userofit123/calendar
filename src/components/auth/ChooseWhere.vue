@@ -1,14 +1,14 @@
 <script setup>
 import { ref, nextTick } from "vue";
-import { addServer, chooseHere, thisDevice, canAddLocal } from "../../core/accounts.js";
+import { addServer, chooseHere, thisDevice, canKeepHere } from "../../core/accounts.js";
 import Logo from "../Logo.vue";
 import Icon from "../Icon.vue";
 
-// The apps' first start: where the calendar lives. On this computer on its own (the desktop app runs its own server),
-// or on a Calendar server. Settings → Accounts can add the other one later. A phone can't run the server, so the
-// Android app goes straight to the server's address.
+// The apps' first start: where the calendar lives. On this device on its own (the desktop app runs its own server,
+// the Android app runs the server's code inside itself), or on a Calendar server. Settings → Account can add the
+// other one later.
 const here = thisDevice.toLowerCase();
-const local = canAddLocal();
+const local = canKeepHere();
 const mode = ref(local ? "" : "server"); // "" | "server"
 const addr = ref("");
 const error = ref("");
@@ -33,7 +33,7 @@ async function connect() {
       <header class="gate-head">
         <Logo :size="52" />
         <h1>{{ local ? "Where should your calendar live?" : "Connect to your Calendar server" }}</h1>
-        <p class="muted">{{ local ? "You can add the other one later in Settings." : "A phone keeps its calendar on a server you run." }}</p>
+        <p class="muted">{{ local ? "You can add the other one later in Settings." : "Enter the address of the Calendar server you run." }}</p>
       </header>
 
       <template v-if="mode !== 'server'">
@@ -44,7 +44,7 @@ async function connect() {
         </button>
         <button type="button" class="pick" @click="chooseHere">
           <span class="pick-ic"><Icon name="desks" :size="20" /></span>
-          <span class="pick-txt"><b>On {{ here }}</b><small>No server needed. Everything stays on {{ here }}, and other devices can't open it.</small></span>
+          <span class="pick-txt"><b>On {{ here }}</b><small>No server needed. Add your calendars (Google, CalDAV like Radicale, Priore, any link) and they stay on {{ here }}.</small></span>
           <Icon name="chevron" :size="16" class="pick-go" />
         </button>
       </template>
