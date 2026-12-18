@@ -226,7 +226,7 @@ onMounted(() => { load(); loadServers(); loadKeys(); });
             <div v-else-if="browse[s.id]?.state === 'wait' || !browse[s.id]" class="chips w-loading" aria-label="Loading"><i class="sk" /><i class="sk" /></div>
             <p v-else-if="!browse[s.id].calendars.length" class="cs-hint">No calendars on {{ s.product }} yet.</p>
             <div v-else class="chips">
-              <button v-if="notAdded(s).length > 1" class="btn tonal sm cs-all" :disabled="busy" @click="addAll(s)"><Icon name="plus" :size="14" />Add all {{ notAdded(s).length }}</button>
+              <button v-if="notAdded(s).length > 1" class="btn tonal sm cs-all" :disabled="busy" @click="addAll(s)"><Icon name="plus" :size="14" />{{ notAdded(s).length < browse[s.id].calendars.length ? `Add the other ${notAdded(s).length}` : `Add all ${notAdded(s).length}` }}</button>
               <button v-for="x in browse[s.id].calendars" :key="x.url" class="chip" :class="{ on: added(s.id, x) }" :aria-pressed="added(s.id, x)" :disabled="busy" @click="addDav(s, x)">
                 <Icon :name="added(s.id, x) ? 'check' : 'plus'" :size="13" /><span dir="auto">{{ x.name }}</span>
               </button>
