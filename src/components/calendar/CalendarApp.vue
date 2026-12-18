@@ -27,12 +27,15 @@ const emit = defineEmits(["settings"]);
 const manage = () => emit("settings", "calendars");
 const win = props.win ?? reactive({});
 win.cview ??= "month";
-const label = (v) => (v.id === "week" && small.value ? "3 days" : v.label);
+// The Week tab reads "3 days" on a phone-sized calendar; on a wider one it stays "Week" even when the event panel makes
+// the view narrow enough to show three days (the tab used to change name, and width, as the panel opened and closed).
+const label = (v) => (v.id === "week" && smallCal.value ? "3 days" : v.label);
 const VIEWS = [{ id: "month", label: "Month", key: "m" }, { id: "week", label: "Week", key: "w" }, { id: "day", label: "Day", key: "d" }, { id: "agenda", label: "List", key: "a" }];
 const at = ref(startOfDay(Date.now())); // the day the view is around (and the selected day)
 // A narrow view (a phone): the week is three days from the selected one (seven columns are too thin to read), a tap
 // on the month picks a day and lists it under the month, and a sideways swipe goes back or forward.
 const small = ref(false);
+const smallCal = ref(false); // the whole calendar (not only its view) phone-sized
 const WEEK_DAYS = () => (small.value ? 3 : 7);
 const weekStart = (d) => (small.value ? d : startOfWeek(d));
 const now = ref(Date.now());
@@ -600,7 +603,10 @@ const sideShown = computed({ get: () => !!win.cside, set: (v) => { win.cside = v
 const narrow = ref(false);
 // a month too narrow to show its events' names (the same width as MonthGrid's thin bars, calendar.css)
 let viewRo;
-onMounted(() => { viewRo = new ResizeObserver(([e]) => (small.value = e.contentRect.width <= 560)); viewRo.observe(viewEl.value); });
+onMounted(() => {
+  viewRo = new ResizeObserver((list) => list.forEach((e) => (e.target === root.value ? (smallCal.value = e.contentRect.width <= 560) : (small.value = e.contentRect.width <= 560))));
+  viewRo.observe(viewEl.value); viewRo.observe(root.value);
+});
 onBeforeUnmount(() => viewRo?.disconnect());
 const atDay = computed(() => startOfDay(at.value));
 // a finger's sideways swipe over the view: the next or the last month, days, day or stretch of the list (not when it

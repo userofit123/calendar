@@ -7,6 +7,15 @@
 /* every name of the view, unseen and no taller than nothing: the title is as wide as the longest, so the arrows either
    side of it stay where they are from page to page (CalendarApp.vue, viewNames) */
 .cal-name-view { grid-area: 1 / 1; height: 0; visibility: hidden; pointer-events: none; }
+/* wider than a phone: Today, then Back and Forward together, then the period's name, so none of them moves when the
+   view changes (either side of the name they went from Month's short name to Day's long one) */
+@container cal (min-width: 561px) {
+  .cal-bar > .cal-sidebtn { order: -3; }
+  .cal-bar > .cal-today { order: -2; }
+  .cal-bar > :is(.cal-prev, .cal-next) { order: -1; }
+  .cal-bar > .cal-next { margin-inline-end: 4px; }
+  .cal-title { text-align: start; }
+}
 /* Today only where today isn't on show; its place is kept, so the bar's lines and the items after it never move */
 .cal-today.here { visibility: hidden; }
 /* right to left, Back is on the right and points right, Forward the other way */
@@ -199,17 +208,21 @@
 .mg-ev { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 6px; flex: none; min-width: 0; height: var(--ev-h); padding: 0 6px; border-radius: var(--r-xs);
   font-size: var(--fs-small); line-height: var(--ev-h); cursor: pointer; transition: background-color var(--dur-1) var(--ease-out), transform var(--dur-1) var(--ease-out); }
 .mg-ev b { min-width: 0; font-weight: var(--fw-regular); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.mg-ev.long { background: color-mix(in srgb, var(--c) 20%, transparent); }
+.mg-ev.long { background: color-mix(in srgb, var(--c) 20%, var(--bg)); } /* solid, as the week's blocks: a texture doesn't show through the name */
 .mg-ev.long.cont { margin-inline-start: -5px; border-start-start-radius: 0; border-end-start-radius: 0; box-shadow: none; }
 .mg-ev.long.goes { margin-inline-end: -5px; border-start-end-radius: 0; border-end-end-radius: 0; }
 /* A long event's name is written once, on its first day in each week */
 .mg-ev.long.cont b { visibility: hidden; }
-.mg-ev.task { background: color-mix(in srgb, var(--c) 20%, transparent); box-shadow: none; } /* a task: its mark says what it is, no edge */
+.mg-ev.task { background: color-mix(in srgb, var(--c) 20%, var(--bg)); box-shadow: none; } /* a task: its mark says what it is, no edge */
 .mg-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--c); flex: none; }
 .mg-t { color: var(--tx2); font-variant-numeric: tabular-nums; flex: none; }
+/* a day too narrow for both (a window with the side or the event open): the event's name keeps the room and its time
+   goes (the day's list and the event say it); the name used to shrink to a letter beside a whole time */
+.mg-day { container: mgday / inline-size; }
+@container mgday (max-width: 140px) { .mg-t { display: none; } }
 .mg-ev:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
 .mg-ev:active { transform: scale(.97); }
-@media (hover: hover) and (pointer: fine) { .mg-ev:not(.long):hover { background: color-mix(in srgb, var(--tx) 7%, transparent); } .mg-ev.long:hover { background: color-mix(in srgb, var(--c) 30%, transparent); } }
+@media (hover: hover) and (pointer: fine) { .mg-ev:not(.long):hover { background: color-mix(in srgb, var(--tx) 7%, transparent); } .mg-ev.long:hover { background: color-mix(in srgb, var(--c) 30%, var(--bg)); } }
 .mg-more { flex: none; padding: 0 6px; font-size: var(--fs-label); line-height: 16px; color: var(--tx2); }
 /* A small grid: just numbers and a dot per event */
 .mg.compact { grid-template-rows: auto auto; flex: none; } /* never squeezed by the calendars list under it */
@@ -243,9 +256,9 @@
   /* the phone's whole-screen month: each event's name on one line, cut short, as other calendar apps show it */
   .mg.named:not(.compact) .mg-body { --ev-h: 15px; --ev-gap: 1px; }
   .mg.named:not(.compact) .mg-day { padding: 2px 0; gap: 1px; }
-  .mg.named:not(.compact) .mg-ev { padding: 0 3px; border-radius: 0; background: color-mix(in srgb, var(--c) 24%, transparent); font-size: 10.5px; line-height: 15px; }
+  .mg.named:not(.compact) .mg-ev { padding: 0 3px; border-radius: 0; background: color-mix(in srgb, var(--c) 24%, var(--bg)); font-size: 10.5px; line-height: 15px; }
   .mg.named:not(.compact) .mg-ev > b { display: block; font-weight: var(--fw-row); letter-spacing: -.01em; }
-  .mg.named:not(.compact) .mg-ev.long { background: color-mix(in srgb, var(--c) 34%, transparent); }
+  .mg.named:not(.compact) .mg-ev.long { background: color-mix(in srgb, var(--c) 34%, var(--bg)); }
   .mg.named:not(.compact) .mg-more { font-size: 10px; color: var(--tx2); }
 }
 

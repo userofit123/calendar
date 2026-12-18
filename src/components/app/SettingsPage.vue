@@ -39,6 +39,13 @@ const box = ref(null), body = ref(null);
 const swipe = useSheetSwipe(() => (phone.value ? box.value : null), () => emit("close"), { handle: ".set-head" });
 onMounted(() => box.value?.focus({ preventScroll: true }));
 
+// A narrow window's tab strip scrolls sideways: a mouse's wheel turns it too (no Shift needed).
+function navWheel(e) {
+  const n = e.currentTarget;
+  if (n.scrollWidth <= n.clientWidth + 1 || Math.abs(e.deltaX) > Math.abs(e.deltaY) || !e.deltaY) return;
+  e.preventDefault();
+  n.scrollLeft += e.deltaY * (e.deltaMode === 1 ? 19 : 1);
+}
 // Arrow keys move between the tabs, as in any tab list.
 function navKey(e) {
   const i = TABS.findIndex((t) => t.id === tab.value);
@@ -59,7 +66,7 @@ function navKey(e) {
         <button class="ib sm" aria-label="Close settings" @click="emit('close')"><Icon name="close" :size="18" /></button>
       </header>
       <div class="set-split">
-        <nav v-seg-glide class="set-nav" role="tablist" aria-label="Settings" aria-orientation="vertical" @keydown="navKey">
+        <nav v-seg-glide class="set-nav" role="tablist" aria-label="Settings" aria-orientation="vertical" @keydown="navKey" @wheel="navWheel">
           <button v-for="t in TABS" :id="`set-tab-${t.id}`" :key="t.id" role="tab" type="button" class="set-navb" :class="{ on: tab === t.id }"
             :aria-selected="tab === t.id" :aria-controls="`set-pane-${t.id}`" :tabindex="tab === t.id ? 0 : -1" @click="pick(t.id)">
             <Icon :name="t.icon" :size="17" /><span>{{ t.label }}</span>
