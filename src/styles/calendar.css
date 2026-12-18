@@ -138,7 +138,7 @@
   letter-spacing: .06em; text-transform: uppercase; color: var(--tx2); }
 .cal-daylist h3 small { font-size: var(--fs-label); font-weight: var(--fw-regular); letter-spacing: 0; text-transform: none; }
 .cal-daylist .dl-new { flex: none; color: var(--acc); gap: 4px; padding-inline: 10px; }
-.dl-list { display: grid; align-content: start; gap: 8px; }
+.dl-list { display: grid; grid-auto-rows: max-content; align-content: start; gap: 8px; } /* each card its whole height, also when the list is shorter than its cards and scrolls */
 .dl-ev { all: unset; box-sizing: border-box; position: relative; display: flex; align-items: center; min-height: 60px; gap: 12px; padding: 10px 14px; border-radius: var(--r-lg);
   background: color-mix(in srgb, var(--tx) 6%, transparent); cursor: pointer; transition: background-color var(--dur-1) var(--ease-out), transform var(--dur-1) var(--ease-out); }
 .dl-ev::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
