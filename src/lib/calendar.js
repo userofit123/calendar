@@ -154,6 +154,13 @@ export const isLong = (ev) => ev.allDay || span(ev).e - span(ev).s >= DAY;
 export const byPlace = (a, b) => (a.so ?? 99) - (b.so ?? 99) || (a.pri ?? 4) - (b.pri ?? 4);
 export const eventsOn = (list, d) => list.filter((e) => onDay(e, d)).sort((a, b) => (isLong(b) - isLong(a)) || (isLong(a) ? byPlace(a, b) : 0) || span(a).s - span(b).s || (a.title ?? "").localeCompare(b.title ?? ""));
 
+// Which day of a long event d is, and how many days it covers: [n, of] (whole days, so a clock change doesn't count).
+export function dayOfSpan(e, d) {
+  const { s, e: end } = span(e), first = startOfDay(s), last = startOfDay(Math.max(s, end - 1));
+  const days = (a, b) => Math.round((b - a) / 86400_000);
+  return [days(first, startOfDay(d)) + 1, days(first, last) + 1];
+}
+
 // Timed events in a day column: side by side where they overlap. Gives { ev, top, height, col, cols } in minutes.
 export function layoutDay(list, d) {
   const items = list.filter((e) => !isLong(e) && onDay(e, d)).map((ev) => {
