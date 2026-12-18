@@ -1,6 +1,7 @@
 {
   "name": "calendar-android",
   "private": true,
+  "license": "PolyForm-Noncommercial-1.0.0",
   "description": "The Calendar Android app: the web app inside Capacitor.",
   "scripts": {
     "sync": "node prepare-web.mjs && cap sync android"
