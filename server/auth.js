@@ -187,18 +187,15 @@ export function createAuth(dir, {
   const goodPw = (p) => typeof p === "string" && p.length >= 8;
   let settingUp = false;
 
-  // The very first account needs a one-time code from the server's log (or CALENDAR_SETUP_CODE), so nobody else on
-  // the network, or a web page the owner happens to visit, can make it first. Also kept in DATA_DIR/setup-code.txt.
-  let code = null;
+  // On a brand-new server the first person to sign up becomes the owner. To keep anyone else on the network from
+  // doing that first, set CALENDAR_SETUP_CODE: the first account then needs that code.
   const codeFile = file("setup-code.txt");
-  if (!off && !users.length) {
-    code = String(setupCode ?? "").trim() || crypto.randomBytes(6).toString("hex").toUpperCase().replace(/(.{4})(?=.)/g, "$1-");
-    try { fs.writeFileSync(codeFile, code + "\n", { mode: 0o600 }); } catch {}
-    say(`Calendar: no account yet. The setup code for the first account is ${code}`);
-  }
+  try { fs.rmSync(codeFile, { force: true }); } catch {} // left by older versions, which always made a code
+  let code = !off && !users.length ? String(setupCode ?? "").trim() || null : null;
+  if (!off && !users.length) say(code ? "Calendar: no account yet. The first account needs the setup code from CALENDAR_SETUP_CODE." : "Calendar: no account yet. Open Calendar to make yours.");
   // Dashes, spaces and small letters don't matter when it's typed.
   const norm = (c) => Buffer.from(String(c ?? "").toUpperCase().replace(/[^A-Z0-9]/g, ""));
-  const codeOk = (c) => { const a = norm(c), b = norm(code); return !!code && a.length === b.length && crypto.timingSafeEqual(a, b); };
+  const codeOk = (c) => { if (!code) return true; const a = norm(c), b = norm(code); return a.length === b.length && crypto.timingSafeEqual(a, b); };
 
   // Attempts in progress, per address and per name: a flood sent all at once is turned away, not raced past the count.
   const busy = new Map();
@@ -219,7 +216,7 @@ export function createAuth(dir, {
     // What the sign-in screen needs to know. Open to everyone.
     "GET /api/auth/status": (req, res, url, send) => {
       const user = who(req, url);
-      send(res, 200, { mode: off ? "off" : "on", setup: !off && !users.length, user, via: user?.via ?? null });
+      send(res, 200, { mode: off ? "off" : "on", setup: !off && !users.length, code: !off && !users.length && !!code, user, via: user?.via ?? null });
     },
     // The very first account (only while there is none). Two people trying at once: only the first one wins.
     "POST /api/auth/setup": async (req, res, url, send) => {

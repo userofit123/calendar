@@ -35,7 +35,7 @@ async function go() {
   busy.value = true;
   try { await signIn(name.value.trim(), password.value, { first: first.value, server: needsServer ? server.value : undefined }); }
   catch (e) {
-    if (first.value && setup.wrong) fail("That setup code isn't right. Check it in the server's log.", "code");
+    if (first.value && setup.wrong) fail("That setup code isn't right. It's the one set in CALENDAR_SETUP_CODE on the server.", "code");
     else fail(e.message, /match/.test(e.message) ? "password" : "");
   }
   finally { busy.value = false; }
@@ -55,9 +55,9 @@ const date = computed(() => clock.value.toLocaleDateString([], { weekday: "long"
         <p class="muted">{{ first ? "Make your account on this server." : acc?.kind === "server" ? `Your calendar at ${acc.name}.` : "Your calendars, on your own server." }}</p>
       </header>
       <label v-if="needsServer" class="fld">Server address<input v-model="server" placeholder="https://calendar.example" inputmode="url" autocomplete="url" /></label>
-      <label v-if="first" class="fld">Setup code
+      <label v-if="first && setup.needed" class="fld">Setup code
         <input v-model="setup.code" data-f="code" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" required aria-describedby="code-hint" :aria-invalid="bad('code')" />
-        <small id="code-hint">It's in the server's log: <code>docker compose logs calendar</code></small>
+        <small id="code-hint">The code set in <code>CALENDAR_SETUP_CODE</code> on the server.</small>
       </label>
       <label class="fld">Name<input v-model="name" autocomplete="username" autocapitalize="none" required /></label>
       <label class="fld">Password<input v-model="password" data-f="password" type="password" :autocomplete="first ? 'new-password' : 'current-password'" required

@@ -9,8 +9,8 @@ import { createAuth } from "../server/auth.js";
 const dir = () => fs.mkdtempSync(path.join(os.tmpdir(), "hd-auth-"));
 function caller(auth) {
   return (key, { body, token, query = "" } = {}) => new Promise((resolve) => {
-    // the first account needs the setup code from the server's log
-    if (key === "POST /api/auth/setup" && body) body = { code: auth.setupCode(), ...body };
+    // a setup code, when the test set one
+    if (key === "POST /api/auth/setup" && body && auth.setupCode()) body = { code: auth.setupCode(), ...body };
     const req = Readable.from(body ? [JSON.stringify(body)] : []);
     req.headers = token ? { authorization: "Bearer " + token } : {};
     req.socket = { remoteAddress: "10.0.0.9" };
@@ -74,3 +74,18 @@ test("a data folder with more than one account: only the owner signs in", async 
   assert.ok(warned.some((m) => m.includes("for one person")));
 });
 
+
+test("the first account needs no code, unless CALENDAR_SETUP_CODE is set", async () => {
+  const open = createAuth(dir(), { mode: "on", setupCode: "", say: () => {} });
+  const status = (await caller(open)("GET /api/auth/status")).data;
+  assert.equal(status.setup, true);
+  assert.equal(status.code, false);
+  assert.equal((await caller(open)("POST /api/auth/setup", { body: { name: "Casey", password: "a long secret", code: "" } })).code, 200);
+
+  const guarded = createAuth(dir(), { mode: "on", setupCode: "only-me", say: () => {} });
+  const call = caller(guarded);
+  assert.equal((await call("GET /api/auth/status")).data.code, true);
+  assert.equal((await call("POST /api/auth/setup", { body: { code: "wrong", name: "Eve", password: "a long secret" } })).code, 403);
+  assert.equal((await call("POST /api/auth/setup", { body: { code: "ONLY ME", name: "Casey", password: "a long secret" } })).code, 200);
+  assert.equal((await call("GET /api/auth/status")).data.code, false, "no code once the account is made");
+});
