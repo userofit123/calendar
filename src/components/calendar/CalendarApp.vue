@@ -17,7 +17,7 @@ import { isPrioreEvent } from "../../lib/priore.js";
 import { forApp } from "../../lib/appKeys.js";
 import { useBack, useBackTrail } from "../../core/back.js";
 import { animate, movePx, moves, EASE } from "../../core/motion.js";
-import { addDays, addMonths, startOfDay, startOfWeek, monthDays, eventsOn, layoutDay, isLong, span, timeOf, colorOf, sameDay, dayKey, minutesOf, problemText, searchEvents, byPlace } from "../../lib/calendar.js";
+import { addDays, addMonths, startOfDay, startOfWeek, monthDays, eventsOn, layoutDay, isLong, span, timeOf, colorOf, sameDay, dayKey, minutesOf, problemText, searchEvents, byPlace, rangePieces, joinPieces } from "../../lib/calendar.js";
 
 // The Calendar app: every calendar the person has (server, holidays, links, Priore tasks, other apps) in one place,
 // as a month, a week, a day or a list of what's coming. CalDAV calendars can be written to.
@@ -492,8 +492,9 @@ async function loadPool() {
   poolState.value = "wait";
   const tz = encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone ?? "");
   try {
-    const r = await call(`calendar/events?from=${from}&to=${to}&tz=${tz}&wait=6000`);
-    if (n === poolAsk) { pool.value = r.events; poolState.value = ""; }
+    // The server reads at most 120 days per ask, so the year and a half is asked for in pieces.
+    const rs = await Promise.all(rangePieces(from, to).map(([a, b]) => call(`calendar/events?from=${a}&to=${b}&tz=${tz}&wait=6000`)));
+    if (n === poolAsk) { pool.value = joinPieces(rs.map((r) => r.events)); poolState.value = ""; }
   } catch { if (n === poolAsk) poolState.value = "off"; }
 }
 function forgetPool() { pool.value = null; if (searching.value) loadPool(); }
