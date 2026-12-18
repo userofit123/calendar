@@ -107,6 +107,12 @@
 @media (hover: hover) and (pointer: fine) { .cal-src:hover { background: color-mix(in srgb, var(--tx) 5%, transparent); } }
 
 .cal-view { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+/* pull to refresh (CalendarApp.vue: pullMove): the view follows the finger down, and springs back up when let go */
+.cal-view { transition: transform var(--dur-3) var(--ease-drawer); }
+.cal-view.pulling { transition: none; }
+.cal-pull { position: absolute; top: 0; left: 50%; z-index: 4; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%;
+  background: color-mix(in srgb, var(--acc) 12%, var(--bg)); color: var(--acc); box-shadow: 0 0 0 1px var(--pop-bd), 0 6px 18px -6px #0007; pointer-events: none;
+  transition: opacity var(--dur-2) ease, transform var(--dur-3) var(--ease-drawer); }
 .cal-view > .mg { flex: 1; padding: 0 0 2px; }
 .cal-view > .mg.w-loading .mg-body { opacity: .6; }
 /* a narrow month: the grid on top, the picked day's events listed under it */
@@ -628,30 +634,35 @@ html.phone .cal .cal-bar:where(.two) .cal-new { width: var(--ph-ib); height: var
   .cal-break, .cal-name-view { display: none; }
   /* (the whole column, the name centred in it: the room fitBar measures is the column's, whatever the name) */
   .cal-title { grid-area: title; justify-self: stretch; min-width: 0; max-width: 100%; margin: 0; padding-inline: 2px; font-size: var(--fs-title); font-weight: var(--fw-bold); letter-spacing: -.01em; text-align: center; }
-  /* searching: the period and its arrows stay; the box opens on the second line where the search button was, from
-     the start up to +, and the views give way to it (none is chosen while searching) until it closes */
-  /* (contain: the second line's wide items size to it, never the first line's columns, or the period shrinks to nothing) */
-  .cal-q { grid-area: 2 / 1 / 3 / -1; contain: inline-size; margin: 0; margin-inline-end: calc(var(--cal-nw) + 4px); transform-origin: right center;
-    transition: opacity var(--dur-1) var(--ease-out), transform var(--dur-1) var(--ease-out), box-shadow var(--dur-1) ease; }
-  .cal-q:dir(rtl) { transform-origin: left center; }
-  @starting-style { .cal-q { opacity: 0; transform: scaleX(.96); } }
-  /* the second line is laid out on the bar's whole width, not on the first line's columns: those follow the month's
-     name, and the search button moved with it from month to month. The views from the start, + at the end, search just
-     before + (--cal-nw), 4px between each (their icons have room of their own) */
-  .cal-find { grid-area: 2 / 1 / 3 / -1; margin: 0; margin-inline-end: calc(var(--cal-nw) + 4px); justify-self: end; }
-  /* Refresh at the end of the period's line, as far into the edge as the sidebar's button at its start; Today just
-     before it (its place kept: the arrows stay put) */
-  .cal-refresh { grid-area: today; justify-self: end; margin: 0; margin-inline-end: -8px; }
-  .cal-today { grid-area: today; justify-self: end; }
-  .cal-bar:has(.cal-refresh) .cal-today { margin-inline-end: calc(36px - 8px + 4px); }
+  /* searching: the box opens out of the search button at the end of the top line, across the whole line, and the
+     period, its arrows and the sidebar's button fade under it; the views stay below (none chosen while searching), so
+     a tap on one leaves the search. Closing, it folds back into the button (.q-leave-*) */
+  /* (contain: the box sizes to the bar, never the first line's columns, or the period shrinks to nothing) */
+  .cal-q { grid-area: 1 / 1 / 2 / -1; z-index: 1; contain: inline-size; margin: 0; margin-inline: -4px -6px;
+    clip-path: inset(0 round 999px); transition: clip-path var(--dur-3) var(--ease-drawer), opacity var(--dur-2) ease, box-shadow var(--dur-1) ease; }
+  @starting-style { .cal-q { clip-path: inset(0 0 0 calc(100% - 40px) round 999px); opacity: .3; } }
+  @starting-style { .cal-q:dir(rtl) { clip-path: inset(0 calc(100% - 40px) 0 0 round 999px); } }
+  .cal-q.q-leave-active { transition: clip-path var(--dur-2) var(--ease-out), opacity var(--dur-2) ease; }
+  .cal-q.q-leave-to { clip-path: inset(0 0 0 calc(100% - 40px) round 999px); opacity: 0; }
+  .cal-q.q-leave-to:dir(rtl) { clip-path: inset(0 calc(100% - 40px) 0 0 round 999px); }
+  .cal-bar > :is(.cal-sidebtn, .cal-prev, .cal-next, .cal-title, .cal-today) { transition: opacity var(--dur-1) ease; }
+  .cal-bar:has(.cal-q:not(.q-leave-active)) > :is(.cal-sidebtn, .cal-prev, .cal-next, .cal-title, .cal-today) { opacity: 0; pointer-events: none; }
+  .cal-bar:has(.cal-q) .cal-title { display: grid; }
+  .cal-bar:has(.cal-q) .cal-views { display: flex; }
+  /* Search at the end of the period's line, as far into the edge as the sidebar's button at its start; Today just
+     before it (its place kept: the arrows stay put). No refresh button: a pull down on the view refreshes (CalendarApp.vue:
+     pullMove), and the sidebar has its Refresh */
+  .cal-refresh { display: none; }
+  .cal-find { grid-area: today; justify-self: end; margin: 0; margin-inline-end: -8px; }
+  .cal-today { grid-area: today; justify-self: end; margin-inline-end: calc(36px - 8px + 4px); }
   /* the list widget (no views): its period is a two-month range, too long to leave Today room at the end of the first
      line, so Today starts the second line, where the views would be; under the search box while that is open */
   .cal-bar:not(:has(.cal-views)) { --cal-tw: 210px; }
   .cal-bar:not(:has(.cal-views)) .cal-today { grid-area: 2 / 1 / 3 / -1; justify-self: start; margin: 0; }
   .cal-bar:not(:has(.cal-views)):has(.cal-q) .cal-today { display: none; }
   .cal-new { grid-area: 2 / 1 / 3 / -1; justify-self: end; border-radius: 999px; }
-  /* the views, search and + are one line at every width: the views fill it up to the search button (36px) */
-  .cal-views { grid-area: 2 / 1 / 3 / -1; contain: inline-size; justify-self: start; width: calc(100% - var(--cal-nw) - 36px - 8px); max-width: none; }
+  /* the views and + are one line at every width: the views fill it up to + */
+  .cal-views { grid-area: 2 / 1 / 3 / -1; contain: inline-size; justify-self: start; width: calc(100% - var(--cal-nw) - 8px); max-width: none; }
   .cal-view.small .mg-body { border: 0; }
 }
 
@@ -698,7 +709,7 @@ html.phone .cs-embed .cs-swatches { padding-inline-start: 54px; }
   .cal-why { animation: none; }
   .cal-main { transition: none; }
   .cal-panel, .cal-side { transition-property: opacity, visibility; }
-  @starting-style { .cal-q { transform: none; } }
+  @starting-style { .cal-q, .cal-q:dir(rtl) { clip-path: inset(0 round 999px); } }
   @starting-style { .cal-panel, [dir=rtl] .cal-panel { transform: none; } }
   .cal-panel.cp-leave-to, [dir=rtl] .cal-panel.cp-leave-to { opacity: 0; transform: none; }
 }
