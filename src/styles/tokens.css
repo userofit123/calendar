@@ -105,9 +105,13 @@ html[data-tex="static"] { --texi: var(--noise); --texs: calc(160px / var(--tsc))
 html:is([data-tex="dots"],[data-tex="stripes"],[data-tex="grid"],[data-tex="static"]) body::before,
 html:is([data-tex="dots"],[data-tex="stripes"],[data-tex="grid"],[data-tex="static"]) .lp-tex { display: block; background-image: var(--texi); background-size: var(--texs); background-position: 0 0; }
 /* the static texture: dark and light specks laid on as they are (no blending), so the same strength is the same grain
-   in light and dark mode: on a light wallpaper the dark specks show, on a dark one the light specks, each by as much.
+   in light and dark mode: on a light wallpaper the dark specks show, on a dark one the light specks.
    Its strength is the layer's opacity. */
-html[data-tex="static"] body::before, html[data-tex="static"] .lp-tex { opacity: min(1, calc(.1 * var(--toa))); }
+html[data-tex="static"] body::before, html[data-tex="static"] .lp-tex { opacity: min(1, calc(var(--grain) * var(--toa))); }
+/* the same grain reads much bolder as light specks on a dark wallpaper than as dark specks on a light one, so dark mode
+   lays on a little over half as much: to the eye, a strength looks the same in both */
+html { --grain: .12; }
+html[data-mode="dark"] { --grain: .07; }
 
 /* surfaces: what blocks, windows and panels are made of */
 :root {
