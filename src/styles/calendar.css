@@ -107,10 +107,9 @@
 @media (hover: hover) and (pointer: fine) { .cal-src:hover { background: color-mix(in srgb, var(--tx) 5%, transparent); } }
 
 .cal-view { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
-/* pull to refresh (CalendarApp.vue: pullMove): the view follows the finger down, and springs back up when let go */
-.cal-view { transition: transform var(--dur-3) var(--ease-drawer); }
-.cal-view.pulling { transition: none; }
-.cal-pull { position: absolute; top: 0; left: 50%; z-index: 4; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%;
+/* pull to refresh (CalendarApp.vue: pullMove): the whole app follows the finger down (its bar and main, moved inline),
+   and springs back up when let go; the icon sits over them */
+.cal-pull { position: absolute; top: 0; left: 50%; z-index: 6; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%;
   background: color-mix(in srgb, var(--acc) 12%, var(--bg)); color: var(--acc); box-shadow: 0 0 0 1px var(--pop-bd), 0 6px 18px -6px #0007; pointer-events: none;
   transition: opacity var(--dur-2) ease, transform var(--dur-3) var(--ease-drawer); }
 .cal-view > .mg { flex: 1; padding: 0 0 2px; }

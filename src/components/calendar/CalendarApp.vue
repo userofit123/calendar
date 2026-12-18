@@ -677,23 +677,24 @@ function swipeEnd(e) {
   const rtl = document.documentElement.dir === "rtl";
   step((dx < 0) !== rtl ? 1 : -1);
 }
-// Pull to refresh (touch): a finger's pull down over the view, where it can't scroll up any further, draws the view
-// down after it, and the refresh icon fades in above it, turning as it comes. Let go far enough and the view springs
-// back up while the icon stays and spins until every calendar is in again (refresh, above); short of that, it all
-// goes back. Not on the smaller month while a day's list is under it: there, a swipe down closes the list.
+// Pull to refresh (touch): a finger's pull down over the app (its top bar, or the view where it can't scroll up any
+// further) draws the whole app down after it, bar, views and calendar as one, and the refresh icon fades in in the room
+// it leaves at the top, turning as it comes. Let go far enough and the app springs back up while the icon comes to rest
+// over the top of the calendar and spins until every calendar is in again (refresh, above); short of that, it all goes
+// back. Not on the smaller month while a day's list is under it: there, a swipe down closes the list.
 const pullEl = ref(null);
 const PULL_AT = 64; // how far the view must come down to refresh
-const pull = reactive({ y: 0, on: false, held: false }); // the view's drop, a finger pulling, the icon kept while refreshing
+const pull = reactive({ y: 0, on: false, held: false, at: 16 }); // the app's drop, a finger pulling, the icon kept while refreshing (and where)
 let pullFrom = null; // { x, y, scroller } while a touch may become a pull
 function scrollerOf(t) {
-  for (let e = t; e && e !== viewEl.value; e = e.parentElement) {
+  for (let e = t; e && e !== root.value; e = e.parentElement) {
     if (e.scrollHeight > e.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(e).overflowY)) return e;
   }
   return null;
 }
 function pullStart(e) {
   pullFrom = null;
-  if (e.touches.length !== 1 || !sources.value?.length || e.target.closest?.(".wk-ev, .mg-ev, .cal-daylist, .cal-first")) return;
+  if (e.touches.length !== 1 || !sources.value?.length || e.target.closest?.(".wk-ev, .mg-ev, .cal-daylist, .cal-first, .cal-q")) return;
   if (small.value && dayShown.value && win.cview === "month") return;
   const sc = scrollerOf(e.target);
   if (sc && sc.scrollTop > 0) return;
@@ -707,9 +708,10 @@ function pullMove(e) {
     // only a pull straight down, from the top of whatever scrolls under the finger
     if (dy <= 0 || dy < Math.abs(dx) * 1.2 || (pullFrom.sc && pullFrom.sc.scrollTop > 0)) { pullFrom = null; return; }
     pull.on = true; swipe = null;
-    // the icon over the middle of the view's top edge, wherever the box it is placed in starts (the frame, on a phone)
-    const i = pullEl.value, v = viewEl.value.getBoundingClientRect(), m = i?.offsetParent?.getBoundingClientRect();
-    if (i && m) { i.style.left = `${v.left - m.left + v.width / 2}px`; i.style.top = `${v.top - m.top}px`; }
+    // where the icon rests while it spins: over the middle of the calendar's top edge
+    const v = viewEl.value.getBoundingClientRect(), m = root.value.getBoundingClientRect();
+    pull.at = Math.round(v.top - m.top + 12);
+    if (pullEl.value) pullEl.value.style.left = `${v.left - m.left + v.width / 2}px`;
     pullFrom.y = t.clientY; // the pull counts from here, so it starts without a jump
     return;
   }
@@ -719,8 +721,10 @@ function pullMove(e) {
 }
 function pullEnd() {
   if (!pull.on) { pullFrom = null; return; }
-  const go = pull.y >= PULL_AT * 0.75;
+  const go = pull.y >= PULL_AT * 0.75, from = pull.y;
   pull.on = false; pullFrom = null; pull.y = 0;
+  // the app springs back up from where the finger left it
+  if (moves()) for (const el of [barEl.value, root.value?.querySelector(":scope > .cal-main")]) animate(el, [{ transform: `translateY(${from}px)` }, { transform: "none" }], { duration: 320, easing: EASE.drawer });
   if (go) holdPull();
 }
 // the icon spins until the refresh is done (one already under way counts), and long enough to be seen turning
@@ -737,9 +741,11 @@ async function holdPull() {
 }
 const pullStyle = computed(() => {
   const k = Math.min(1, pull.y / (PULL_AT * 0.75));
-  if (pull.on) return { opacity: k, transform: `translate(-50%, ${pull.y / 2 + 4}px) rotate(${Math.round(pull.y * 4)}deg) scale(${0.6 + 0.4 * k})`, transition: "none" };
-  return pull.held ? { opacity: 1, transform: "translate(-50%, 16px)" } : { opacity: 0, transform: "translate(-50%, 4px) scale(.6)" };
+  // (in the room above the app as it comes down: half way down that room)
+  if (pull.on) return { opacity: k, transform: `translate(-50%, ${pull.y / 2 - 19}px) rotate(${Math.round(pull.y * 4)}deg) scale(${0.6 + 0.4 * k})`, transition: "none" };
+  return pull.held ? { opacity: 1, transform: `translate(-50%, ${pull.at}px)` } : { opacity: 0, transform: "translate(-50%, -19px) scale(.6)" };
 });
+const appShift = computed(() => (pull.y ? { transform: `translateY(${pull.y}px)` } : null));
 
 // The mouse wheel or a touchpad over the month goes to the next or last month; a sideways swipe on a touchpad does the
 // same in the month, week and day. Small turns add up to one step, and one flick (its tail included) is one step.
@@ -795,7 +801,9 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
 
 <template>
   <div ref="root" class="cal" :class="{ 'has-panel': panel, 'side-shut': !sideShown }" tabindex="-1">
-    <header ref="barEl" class="cal-bar" :class="{ two: barTwo }">
+    <!-- pull to refresh: the icon in the room above the app as it comes down, then over the calendar's top (pullStyle) -->
+    <div ref="pullEl" class="cal-pull" :class="{ spin: pull.held }" :style="pullStyle" aria-hidden="true"><Icon name="refresh" :size="18" /></div>
+    <header ref="barEl" class="cal-bar" :class="{ two: barTwo }" :style="appShift" @touchstart.passive="pullStart" @touchmove="pullMove" @touchend="pullEnd" @touchcancel="pullEnd">
       <button class="ib sm cal-sidebtn" :class="{ on: sideOn }" :aria-label="sideOn ? 'Hide the sidebar' : 'Show the sidebar'" :data-tip="sideOn ? 'Hide the sidebar' : 'Show the sidebar'" :aria-expanded="sideOn" @click="toggleSide"><Icon name="sidebar" :size="18" /></button>
       <button class="ib sm cal-prev" aria-label="Back" data-tip="←" @click="step(-1)"><Icon name="chevronl" :size="18" /></button>
       <!-- the period stays while searching: a wide bar puts the search box in its place (CSS), a narrow one in the
@@ -825,7 +833,7 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
       <button class="btn filled sm cal-new" data-tip="Shortcut: N" @click="newEvent()"><Icon name="plus" :size="16" /><span>New event</span></button>
     </header>
 
-    <div class="cal-main">
+    <div class="cal-main" :style="appShift">
       <aside ref="sideEl" class="cal-side" :class="{ open: sideOpen }" @touchstart.passive="sideSwipe.start" @touchmove.passive="sideSwipe.move" @touchend="sideSwipe.end" @touchcancel="sideSwipe.end">
         <div v-if="narrow" class="cal-side-top">
           <b>Calendar</b>
@@ -876,7 +884,7 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
       </aside>
       <Transition name="fade"><div v-if="sideOpen" class="cal-scrim side-scrim" @click="sideOpen = false" @touchmove.prevent></div></Transition>
 
-      <section ref="viewEl" class="cal-view" :class="['v-' + win.cview, { small, pulling: pull.on }]" :style="pull.y ? { transform: `translateY(${pull.y}px)` } : null"
+      <section ref="viewEl" class="cal-view" :class="['v-' + win.cview, { small }]"
         @touchstart.passive="swipeStart($event); pullStart($event)" @touchmove="pullMove" @touchend="swipeEnd($event); pullEnd()" @touchcancel="pullEnd" @wheel="wheel">
         <p v-if="state === 'off'" class="cal-note bad"><Icon name="server" :size="16" />Can't reach the calendar server, so your calendars can't load.</p>
         <p v-else-if="failed.length" class="cal-note"><Icon name="info" :size="16" class="cal-warn" />
@@ -977,8 +985,6 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
         </section>
         </Transition>
       </section>
-      <!-- pull to refresh: the icon over the top of the view (pullStyle) -->
-      <div ref="pullEl" class="cal-pull" :class="{ spin: pull.held }" :style="pullStyle" aria-hidden="true"><Icon name="refresh" :size="18" /></div>
 
       <!-- beside or over the view -->
       <!-- on a phone the open event is a sheet: the app behind it is dimmed and still, and a tap there closes it -->
