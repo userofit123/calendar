@@ -41,6 +41,8 @@ a.btn { color: var(--tx); text-decoration: none; }
 .btn.filled { background: var(--acc); color: var(--on); }
 .btn.tonal { background: var(--accc); color: var(--onc); }
 .btn.ghost { background: transparent; }
+/* plain: the everyday button (Today, New, Cancel): the light fill, said on purpose */
+.btn.plain { background: var(--fill); }
 /* small buttons still make a comfortable target for a mouse (34px) */
 .btn.sm { height: 36px; padding: 0 14px; font-size: var(--fs-small); }
 .ib { display: inline-grid; place-items: center; width: 40px; height: 40px; border-radius: 999px; border: 0; background: transparent;
