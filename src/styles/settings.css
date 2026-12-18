@@ -82,6 +82,8 @@ input[type=checkbox].switch:focus-visible, .set .set-body input[type=checkbox]:f
    width under its label, its buttons sharing it evenly; five or more go on two even lines. Nothing runs past the
    card. Buttons in a row share the width. The tab's one line about itself sits clear of the tab strip above. */
 @container set (max-width: 560px) {
+  /* a row with a picker: the label on its own line, the picker the full width under it (D-5 on phones) */
+  .set .set-row:has(> .pf) { grid-template-columns: minmax(0, 1fr); gap: 8px; }
   .set .srow > .seg { flex: 1 1 100%; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); justify-self: stretch; }
   .set .srow > .seg:has(> button:nth-child(5)) { grid-auto-flow: row; grid-template-columns: repeat(3, minmax(0, 1fr)); border-radius: 20px; }
   /* Mode: icons and words, two by two. Own rule: inside the :is() above it would lose to the :has() weight. */
