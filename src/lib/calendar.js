@@ -176,8 +176,11 @@ export function layoutDay(list, d) {
 
 const tf = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 export const timeOf = (t) => tf.format(t);
+// A time never breaks across lines ("3:00" here, "PM" on the next): its own spaces don't break, the ones around it do.
+const timeNb = (t) => timeOf(t).replace(/\s/g, "\u00a0");
 export function whenText(e) {
   const { s, e: end } = span(e);
+  const timeOf = timeNb;
   const date = (t, o = {}) => new Date(t).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric", ...o });
   if (e.allDay) {
     const last = addDays(end, -1);

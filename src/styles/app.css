@@ -79,9 +79,10 @@ html.phone .set-head::before { content: ""; position: absolute; top: 8px; left: 
   .set-split { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .set-nav { display: flex; gap: 6px; padding: 2px 16px 10px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; border-block-end: 1px solid var(--ol); }
   .set-nav::-webkit-scrollbar { display: none; }
+  /* with a mouse (a narrow window, not a phone): the tabs wrap onto a second line rather than run out of sight */
+  html:not(.phone) .set-nav { flex-wrap: wrap; overflow-x: visible; }
   .set-navb { flex: none; min-height: 40px; border-radius: 999px; }
   .set-wide .set-body { padding-inline: 16px; }
-  .set-pane-t { display: none; }
   .set-pane-h { padding-top: 10px; } /* the tab's one line, clear of the strip's border above it */
 }
 /* a phone's sheet keeps one height whatever the tab (it used to grow and shrink with each), up to the room under the

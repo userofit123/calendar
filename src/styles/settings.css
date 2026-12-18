@@ -70,6 +70,10 @@ input[type=checkbox].switch:focus-visible, .set .set-body input[type=checkbox]:f
 .set .set-sec > .set-row ~ .set-row { border-top: 1px solid var(--ol); }
 /* the account list's rows line up with the card's title and buttons (their highlight reaches past them) */
 .set .set-accts li { margin-inline: -10px; }
+/* a row with a picker (Notifications' usual reminders): the label on one line in its own column, and every picker in a
+   card starting at the same place with the same width */
+.set .set-row:has(> .pf) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 240px); }
+.set .set-row > .pf { width: 100%; }
 /* button rows: one look, wherever they are (three names for the same thing) */
 .set :is(.set-btns, .set-acts, .arow2) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 
@@ -89,7 +93,6 @@ input[type=checkbox].switch:focus-visible, .set .set-body input[type=checkbox]:f
   .set :is(.set-btns, .set-acts, .arow2) > :is(.btn, label.btn) { flex: 1 1 auto; justify-content: center; }
   .set .set-form .set-btns > .btn { flex: 1 1 0; }
   .set .set-row { flex-wrap: wrap; }
-  .set .set-row > :is(.pf, .sel, .selbox) { margin-inline-start: auto; }
   /* wallpapers three across, the times of day two across, so the tab isn't a long column of big tiles */
   .set .bgs { grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); }
   .set .look-parts { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); }
