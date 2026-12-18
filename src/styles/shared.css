@@ -47,8 +47,6 @@ input[aria-invalid="true"]:focus { box-shadow: 0 0 0 3px color-mix(in srgb, var(
 .srow.tog input { margin: 0; }
 .seg { display: inline-flex; justify-self: start; max-width: 100%; gap: 2px; padding: 3px; border-radius: 999px; background: var(--fill); }
 .seg.wrap { flex-wrap: wrap; border-radius: 20px; }
-/* .even: every button as wide as the widest (Mode) */
-.seg.even { display: inline-grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
 .seg button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 34px; padding: 0 13px; border: 0; border-radius: 999px; background: transparent; cursor: pointer; font-size: var(--fs-body); font-weight: var(--fw-regular); white-space: nowrap; transition: background-color var(--d-hover) ease, color var(--d-hover) ease, transform var(--d-press) var(--ease-out); }
 .seg.wrap button { border-radius: 17px; }
 .seg button.on { background: var(--bg); color: var(--acc); box-shadow: 0 1px 3px color-mix(in srgb, #000 14%, transparent); }
