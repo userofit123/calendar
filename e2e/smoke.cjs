@@ -67,6 +67,16 @@ async function sidebar(p) {
 async function phoneMonth(p) {
   await p.locator(".cal-views button", { hasText: "Month" }).click();
   res(await p.locator(".mg.named").isVisible() && (await p.locator(".cal-daylist").count()) === 0, "phone: the month fills the screen");
+  // opening search lies over the top line: nothing below it moves (R: it nudged the calendar down)
+  const y0 = (await p.locator(".cal-view").boundingBox()).y;
+  await p.locator(".cal-find").click(); await p.waitForTimeout(500);
+  res(Math.abs((await p.locator(".cal-view").boundingBox()).y - y0) < 0.5, "phone: opening search leaves the calendar where it is");
+  await p.locator("[aria-label='Close search']").click(); await p.waitForTimeout(500);
+  // a new event opens as a sheet across the whole screen (R: it opened off the screen)
+  await p.locator(".cal-new").first().click(); await p.waitForTimeout(700);
+  const sheet = await p.locator(".cal-panel").boundingBox(), vw = p.viewportSize().width;
+  res(sheet && sheet.x >= -0.5 && Math.abs(sheet.width - vw) < 1, `phone: the New event sheet fits the screen (${JSON.stringify(sheet)})`);
+  await p.keyboard.press("Escape"); await p.waitForTimeout(600);
   await p.locator(".cal-view .mg-day").nth(10).click();
   res(await p.locator(".cal-daylist").isVisible(), "phone: a tapped day shows its list");
   await p.goBack();
