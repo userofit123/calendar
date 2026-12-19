@@ -607,6 +607,9 @@ html.phone .cw-login > * { flex: 1 1 100%; }
 .cal-scrim { display: none; }
 @container cal (max-width: 860px) {
   .cal-main, .cal.has-panel .cal-main { grid-template-columns: minmax(0, 1fr); transition: none; }
+  /* the panel is a sheet over the whole view here: placed in no cell, it is laid out against the whole of .cal-main
+     (in a cell, its insets would count from that cell's edges and it would open off the screen) */
+  .cal-main > .cal-panel { grid-area: auto; }
   /* the side opens over the whole window, the top bar too (so .cal-main isn't what it is placed in), and the
      window behind it stays still: a tap there or a swipe toward the edge closes it */
   .cal-main { position: static; }
@@ -709,7 +712,8 @@ html.frameless .cal-bar:dir(rtl) { padding-inline-end: 14px; padding-left: calc(
      period, its arrows and the sidebar's button fade under it; the views stay below (none chosen while searching), so
      a tap on one leaves the search. Closing, it folds back into the button (.q-leave-*) */
   /* (contain: the box sizes to the bar, never the first line's columns, or the period shrinks to nothing) */
-  .cal-q { grid-area: 1 / 1 / 2 / -1; z-index: 1; contain: inline-size; margin: 0; margin-inline: -4px -6px;
+  /* (margin-block: it lies over the line without making it taller, so nothing below moves, test/layout.test.js) */
+  .cal-q { grid-area: 1 / 1 / 2 / -1; z-index: 1; contain: inline-size; margin: 0; margin-inline: -4px -6px; margin-block: -8px; align-self: center;
     clip-path: inset(0 round 999px); transition: clip-path var(--dur-3) var(--ease-drawer), opacity var(--dur-2) ease, box-shadow var(--dur-1) ease; }
   @starting-style { .cal-q { clip-path: inset(0 0 0 calc(100% - 40px) round 999px); opacity: .3; } }
   @starting-style { .cal-q:dir(rtl) { clip-path: inset(0 calc(100% - 40px) 0 0 round 999px); } }
