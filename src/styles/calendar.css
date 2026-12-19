@@ -178,6 +178,8 @@
 .mg-day.out .mg-pips { opacity: calc(.5 * var(--pip-o, 1)); }
 /* when the month changes size, what the days show (bars or dots) fades in instead of popping in */
 .mg.swap-in :is(.mg-ev, .mg-more, .mg-cnt, .mg-pips) { animation: mg-swap 220ms ease-out both; }
+/* growing back (a day's list closed): the bars wait until the days are nearly full height (their 320ms glide), then fade in */
+.mg.swap-grow :is(.mg-ev, .mg-more, .mg-cnt) { animation: mg-swap 150ms ease-out 190ms both; }
 @keyframes mg-swap { from { opacity: 0; } }
 /* the phone's whole-screen month: the six weeks share all the height down to the screen's bottom edge (above the
    gesture bar), and taller rows show more events before "N more" */

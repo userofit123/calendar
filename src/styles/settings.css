@@ -91,10 +91,10 @@ input[type=checkbox].switch:focus-visible, .set .set-body input[type=checkbox]:f
   /* Mode: icons and words, two by two. Own rule: inside the :is() above it would lose to the :has() weight. */
   .set .srow > .seg.even { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); border-radius: 20px; }
   .set .srow > .seg > button { min-width: 0; padding-inline: 6px; }
-  /* a row of real tabs (Add a calendar's): one line that scrolls sideways, faded where it goes on (segGlide) */
-  .set .cs-sec > .seg[role=tablist] { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; border-radius: 999px; max-width: 100%; justify-self: stretch; }
-  .set .cs-sec > .seg[role=tablist]::-webkit-scrollbar { display: none; }
-  .set .cs-sec > .seg[role=tablist] > button { flex: none; border-radius: 999px; }
+  /* a row of real tabs (Add a calendar's): every tab in view, in as many lines as they take (none hidden off to the
+     side, R) */
+  .set .cs-sec > .seg[role=tablist] { display: flex; flex-wrap: wrap; overflow: visible; border-radius: 20px; max-width: 100%; justify-self: stretch; }
+  .set .cs-sec > .seg[role=tablist] > button { flex: 1 1 auto; border-radius: 17px; }
   .set :is(.set-btns, .set-acts, .arow2) > :is(.btn, label.btn) { flex: 1 1 auto; justify-content: center; }
   .set .set-form .set-btns > .btn { flex: 1 1 0; }
   .set .set-row { flex-wrap: wrap; }

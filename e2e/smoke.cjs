@@ -27,6 +27,54 @@ async function pullTurn(p) {
   await p.waitForTimeout(1500);
 }
 
+// RULE (R): a day reached in Day or Week view isn't marked as picked when Month comes back; only today's mark shows
+async function noCarriedDay(p, name) {
+  const tab = (v) => p.locator(".cal-views [role=tab]", { hasText: v === "Week" ? /Week|3 days/ : new RegExp(`^${v}$`) }).first();
+  for (const v of ["Day", "Week"]) {
+    await tab(v).click(); await p.waitForTimeout(300);
+    for (let i = 0; i < 3; i++) { await p.locator(".cal-next").click(); await p.waitForTimeout(150); }
+    await tab("Month").click(); await p.waitForTimeout(500);
+    if (!(await p.locator(".cal-view .mg-day").count())) return;
+    const n = await p.locator(".cal-view .mg-day.sel, .cal-daylist").count();
+    res(n === 0, `${name}: after ${v} view moves on, Month marks no day as picked (${n})`);
+  }
+  await p.locator(".cal-today").first().click().catch(() => {});
+}
+
+// Settings on a narrow phone (360 wide): no choice's words spill past its button, nothing runs off the screen (R)
+async function settingsFit(p) {
+  const was = p.viewportSize();
+  await p.setViewportSize({ width: 360, height: 760 });
+  await p.keyboard.press("Control+,"); await p.waitForTimeout(700);
+  for (const n of await p.locator(".set-navb").allInnerTexts()) {
+    await p.locator(".set-navb", { hasText: n.trim() }).first().click(); await p.waitForTimeout(400);
+    const bad = await p.evaluate(() => [...document.querySelectorAll(".set .seg > button, .set .srow, .set .set-card")]
+      .filter((e) => (e.matches(".seg > button") && !e.closest("[role=tablist]") && e.scrollWidth > e.clientWidth + 1) || e.getBoundingClientRect().right > innerWidth + 1)
+      .map((e) => e.textContent.trim().slice(0, 24)));
+    res(!bad.length, `phone, 360 wide, Settings > ${n.trim()}: everything fits${bad.length ? " (" + bad.join(", ") + ")" : ""}`);
+  }
+  await p.keyboard.press("Escape"); await p.waitForTimeout(300);
+  await p.setViewportSize(was);
+}
+
+// Phone: hiding a day's list, the month's days grow back first; their event bars show only once they're nearly full height (R)
+async function hideDaySmooth(p) {
+  const days = p.locator(".cal-view .mg-day:not(.out)");
+  if (!(await days.count())) return;
+  await days.nth(10).click(); await p.waitForTimeout(800);
+  if (!(await p.locator(".dl-hide").count())) return;
+  const probe = () => p.evaluate(() => {
+    const d = [...document.querySelectorAll(".cal-view .mg-day")].find((x) => x.querySelector(".mg-ev")), ev = d?.querySelector(".mg-ev");
+    return d && ev ? [d.getBoundingClientRect().height, +getComputedStyle(ev).opacity] : null;
+  });
+  await p.locator(".dl-hide").click();
+  const f = [];
+  for (let i = 0; i < 30; i++) { f.push(await probe()); await p.waitForTimeout(16); }
+  const full = Math.max(...f.filter(Boolean).map((x) => x[0]));
+  const early = f.filter((x) => x && x[0] < full * 0.9 && x[1] > 0.05).length;
+  res(full > 0 && early === 0, `phone: hiding a day's list, the bars come in only once the days have grown (${early} frames early)`);
+}
+
 async function arrows(p, name) {
   for (const [label] of [["Month"], ["Week"], ["Day"]]) {
     await p.locator(".cal-views [role=tab]", { hasText: label === "Week" ? /Week|3 days/ : new RegExp(`^${label}$`) }).first().click();
@@ -142,6 +190,7 @@ async function phoneMonth(p) {
     await desk.locator(".cal-views").waitFor({ timeout: 15000 });
     await views(desk, "desktop");
     await arrows(desk, "desktop");
+    await noCarriedDay(desk, "desktop");
     await desk.locator(".cal-sidebtn").click();
     await arrows(desk, "desktop, sidebar shut");
     await desk.locator(".cal-sidebtn").click();
@@ -157,7 +206,10 @@ async function phoneMonth(p) {
     await phone.locator(".cal-views").waitFor({ timeout: 15000 });
     await views(phone, "phone");
     await arrows(phone, "phone");
+    await noCarriedDay(phone, "phone");
+    await hideDaySmooth(phone);
     await pullTurn(phone);
+    await settingsFit(phone);
     await phoneMonth(phone);
     res(errors.length === 0, `no errors in the page${errors.length ? ": " + errors.join(" | ") : ""}`);
   } catch (e) { fails++; console.log("FAIL " + e.message); }

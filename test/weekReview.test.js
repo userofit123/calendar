@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { weekReview } from "../src/lib/weekReview.js";
+import { weekReview, reviewDay } from "../src/lib/weekReview.js";
 
 const from = new Date(2026, 11, 20).getTime(); // a Sunday
 const at = (d, h, m = 0) => new Date(2026, 11, 20 + d, h, m).getTime();
@@ -27,4 +27,11 @@ test("free time: each day's hours from 8 to 20 that no event takes", () => {
   // day 0: 12h less 9-12 (3h) = 9h; day 1: 12h less 8-9 (1h) = 11h; five free days of 12h
   assert.equal(r.free.minutes, (9 + 11 + 5 * 12) * 60);
   assert.equal(r.free.freest.minutes, 12 * 60);
+});
+
+test("the review's note comes on the week's first day as set (and the day after), not always Sunday", () => {
+  const sun = new Date(2026, 11, 20), mon = new Date(2026, 11, 21), tue = new Date(2026, 11, 22), sat = new Date(2026, 11, 19);
+  assert.equal(reviewDay(sun, 0), true); assert.equal(reviewDay(mon, 0), true); assert.equal(reviewDay(tue, 0), false);
+  assert.equal(reviewDay(sun, 1), false); assert.equal(reviewDay(mon, 1), true); assert.equal(reviewDay(tue, 1), true);
+  assert.equal(reviewDay(sat, 6), true); assert.equal(reviewDay(sun, 6), true); assert.equal(reviewDay(mon, 6), false);
 });

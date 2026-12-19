@@ -37,3 +37,7 @@ export function weekReview(events, from) {
 }
 // the week's key, to say it once (the day it starts, as yyyy-mm-dd)
 export const weekKey = (from) => { const d = new Date(from); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; };
+
+// The review's note shows on the week's first day (as Settings > Appearance > Start the week on has it), or the day after
+// for someone who didn't open Calendar that day (R: not fixed to Sunday)
+export const reviewDay = (date, weekStart) => (new Date(date).getDay() - weekStart + 7) % 7 <= 1;
