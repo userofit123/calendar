@@ -39,6 +39,7 @@ export const remind = reactive({
   busy: false,
   error: "",
   upcoming: [], // the next ones, for Settings
+  ahead: 24, // how many hours ahead they were looked for
 });
 
 const tz = () => Intl.DateTimeFormat().resolvedOptions().timeZone ?? "";
@@ -153,6 +154,7 @@ export async function sync() {
   const span = own && remind.how === "android" ? 7 * 24 : 24;
   try { list = (await call(`reminders?from=${now - 60_000}&to=${now + span * 3600_000}`)).reminders ?? []; } catch { return; }
   remind.upcoming = list.filter((r) => r.at > now).slice(0, 5);
+  remind.ahead = span;
   if (remind.how === "android") {
     // its 15-minute look asks the server; the phone's own account has none to ask
     const server = own ? "" : serverBase() || location.origin;

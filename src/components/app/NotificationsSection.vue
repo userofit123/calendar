@@ -88,9 +88,13 @@ const when = (r) => new Date(r.at).toLocaleString(undefined, { weekday: "short",
         </label>
       </section>
 
-      <section v-if="remind.on && remind.upcoming.length" class="set-sec" aria-labelledby="nt-next">
+      <!-- always shown, since the settings list names it: the next reminders, or why there are none -->
+      <section class="set-sec" aria-labelledby="nt-next">
         <h3 id="nt-next">Coming up</h3>
-        <ul class="nt-next">
+        <p class="muted set-note">The reminders this device will show next.</p>
+        <p v-if="!remind.on" class="muted set-note">None while reminders are off on this device.</p>
+        <p v-else-if="!remind.upcoming.length" class="muted set-note">No reminders in the next {{ remind.ahead >= 48 ? `${Math.round(remind.ahead / 24)} days` : `${remind.ahead} hours` }}.</p>
+        <ul v-else class="nt-next">
           <li v-for="r in remind.upcoming" :key="r.id"><b>{{ when(r) }}</b><span>{{ r.title }}</span></li>
         </ul>
       </section>

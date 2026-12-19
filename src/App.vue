@@ -9,6 +9,7 @@ import { startDeviceReport } from "./core/thisDevice.js";
 import { startWebIncoming } from "./core/incoming.js";
 import { startReminders, stopReminders } from "./core/reminders.js";
 import { startUpdateCheck } from "./core/update.js";
+import { startTray } from "./core/tray.js";
 import { startSegGlide } from "./core/segGlide.js";
 import SignIn from "./components/auth/SignIn.vue";
 import ChooseWhere from "./components/auth/ChooseWhere.vue";
@@ -44,7 +45,10 @@ watch(() => session.status, (s) => (s === "in" ? startLive() : stopLive()), { im
 watch(() => session.status, (s) => (s === "in" ? startReminders() : stopReminders()), { immediate: true });
 watch(() => session.status, (s) => { if (s === "in") startUpdateCheck(); }, { immediate: true });
 
-onMounted(() => { startSegGlide(); checkSession(); startDesktopApp(); startDeviceReport(); startWebIncoming(); addEventListener("keydown", down); });
+onMounted(() => { startSegGlide(); checkSession(); startDesktopApp(); startDeviceReport(); startWebIncoming();
+  // the icon by the clock: Settings, or a new event (the calendar starts it: calendar:new-event)
+  startTray({ open: openSettings, newEvent: () => { if (settings.value !== null) closeSettings(); dispatchEvent(new Event("calendar:new-event")); } });
+  addEventListener("keydown", down); });
 onUnmounted(() => removeEventListener("keydown", down));
 </script>
 

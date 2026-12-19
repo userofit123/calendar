@@ -135,16 +135,51 @@ function saveSettings(s) { try { fs.writeFileSync(SETTINGS(), JSON.stringify({ .
 let quitting = false;
 app.on("before-quit", () => { quitting = true; });
 
-// Kept running: an icon by the clock (the tray), with Open and Quit.
+// Kept running: an icon by the clock (the tray). Its menu opens the app, a new event or Settings, handles updates
+// (the page tells their state: "tray-state") and quits.
 let tray = null;
 function showWindow() { if (!win) return createWindow(); if (win.isMinimized()) win.restore(); win.show(); win.focus(); }
+// { version, latest, behind, busy, can, state, next, pct, auto: { check, download } } from src/core/tray.js
+let trayInfo = {};
+// A menu choice for the page; open (a new event, Settings) brings the window forward first.
+function toPage(a, v, open = false) {
+  if (open || !win) showWindow();
+  const send = () => win?.webContents.send("tray", { a, v });
+  if (win?.webContents.isLoading()) win.webContents.once("did-finish-load", send); else send();
+}
+function trayMenu() {
+  const u = trayInfo, auto = u.auto ?? {};
+  const pct = u.pct >= 0 ? ` ${Math.round(u.pct * 100)}%` : "…";
+  const upd = u.state === "ready" ? { label: `Install ${u.next || "the update"} and restart`, click: () => toPage("install") }
+    : u.state === "downloading" ? { label: `Downloading ${u.next || "the update"}${pct}`, enabled: false }
+    : u.busy ? { label: "Checking for updates…", enabled: false }
+    : u.state === "failed" ? { label: "The download failed: try again", click: () => toPage("download") }
+    : u.behind && u.can ? { label: `Download ${u.latest}`, click: () => toPage("download") }
+    : u.behind ? { label: `Get ${u.latest} from its page`, click: () => toPage("get") }
+    : { label: "Check for updates", click: () => toPage("check") };
+  return [
+    { label: `Open ${NAME}`, click: showWindow },
+    { label: "New event", click: () => toPage("new", null, true) },
+    { label: "Settings", click: () => toPage("settings", null, true) },
+    { type: "separator" },
+    { label: `${NAME} ${u.version || app.getVersion()}${u.latest && !u.behind && !u.state ? " (up to date)" : ""}`, enabled: false },
+    upd,
+    { label: "Check for updates automatically", type: "checkbox", checked: auto.check !== false, click: (m) => toPage("auto-check", m.checked) },
+    ...(u.can ? [{ label: "Download and install updates automatically", type: "checkbox", checked: auto.download !== false, click: (m) => toPage("auto-download", m.checked) }] : []),
+    { label: "Update settings…", click: () => toPage("about", null, true) },
+    { type: "separator" },
+    { label: "Quit", click: () => { quitting = true; app.quit(); } },
+  ];
+}
+const setTrayMenu = () => tray?.setContextMenu(Menu.buildFromTemplate(trayMenu()));
+ipcMain.on("tray-state", (e, s) => { if (!fromApp(e) || !s || typeof s !== "object") return; trayInfo = s; setTrayMenu(); });
 function setTray(on) {
   if (!on) { tray?.destroy(); tray = null; return; }
   if (tray) return;
   try {
     tray = new Tray(nativeImage.createFromPath(path.join(__dirname, "icon.png")).resize({ width: 18, height: 18 }));
     tray.setToolTip(NAME);
-    tray.setContextMenu(Menu.buildFromTemplate([{ label: `Open ${NAME}`, click: showWindow }, { type: "separator" }, { label: "Quit", click: () => { quitting = true; app.quit(); } }]));
+    setTrayMenu();
     tray.on("click", showWindow);
   } catch { tray = null; } // a desktop with no tray: the window then closes as usual (keepRunning needs somewhere to come back from)
 }
@@ -224,6 +259,7 @@ ipcMain.handle("update-download", async (e) => {
     const r = await u.checkForUpdates();
     const v = r?.updateInfo?.version ?? null;
     if (!v || !r.isUpdateAvailable) return null;
+    win?.webContents.send("update-found", v); // the page says "Downloading" only now
     await u.downloadUpdate();
     updateReady(v);
     return v;

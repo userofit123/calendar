@@ -30,8 +30,11 @@ if (window === window.top && location.protocol === "file:") contextBridge.expose
     download: () => ipcRenderer.invoke("update-download"),
     install: () => ipcRenderer.invoke("update-install"),
   } : null,
+  // The icon by the clock: its menu shows the update's state (src/core/tray.js) and its choices come as on("tray",
+  // { a, v }).
+  trayState: (s) => ipcRenderer.send("tray-state", s),
   on: (what, cb) => {
-    if (!["open-failed", "update-progress", "win-state", "incoming"].includes(what)) return;
+    if (!["open-failed", "update-progress", "win-state", "incoming", "tray", "update-found"].includes(what)) return;
     ipcRenderer.on(what, (_e, data) => cb(data));
   },
 });
