@@ -91,14 +91,15 @@ public class CalendarNotifyPlugin extends Plugin {
     @PermissionCallback
     private void asked(PluginCall call) { state(call); }
 
-    // { server, token, on }: what the closed app needs to look for reminders itself.
+    // { server, token, device, on }: what the closed app needs to look for reminders itself (device: this phone's id,
+    // for its own reminder settings).
     @PluginMethod
     public void setup(PluginCall call) {
         SharedPreferences.Editor e = prefs(getContext()).edit();
         if (call.getData().has("server")) {
             String s = call.getString("server");
             if (s == null || s.isEmpty()) e.remove("server").remove("token");
-            else e.putString("server", s.replaceAll("/+$", "")).putString("token", call.getString("token", ""));
+            else e.putString("server", s.replaceAll("/+$", "")).putString("token", call.getString("token", "")).putString("device", call.getString("device", ""));
         }
         if (call.getData().has("on")) e.putBoolean("on", Boolean.TRUE.equals(call.getBoolean("on")));
         e.apply();

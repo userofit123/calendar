@@ -64,7 +64,7 @@ are used, and from then on only that certificate is accepted.
 
 ### Updates
 
-Settings → This device shows when a newer Calendar is out. The desktop app (Linux and Windows) and the Android app
+Settings → About shows when a newer Calendar is out. The desktop app (Linux and Windows) and the Android app
 update themselves: they download the new version in the background (Android only on Wi-Fi), then install it when you
 choose *Restart to update* or *Install*. The macOS app, and an Android test build (a debug APK), point to the release
 page instead.

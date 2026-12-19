@@ -73,6 +73,13 @@ html.phone .set-head::before { content: ""; position: absolute; top: 8px; left: 
    and the strip fades where it goes on */
 .set-nav { --glide-bg: var(--accc); --glide-sh: none; }
 .set-navb:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
+/* each page's sections, under it: one press goes to that page and that section (SettingsPage.vue, goPart) */
+.set-parts { display: grid; margin: 0 0 6px; padding-inline-start: 39px; }
+.set-part { all: unset; box-sizing: border-box; display: block; padding: 4px 10px; border-radius: var(--r-sm); font-size: var(--fs-small); color: var(--tx2); cursor: pointer;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: background-color var(--dur-1) ease, color var(--dur-1) ease; }
+.set-part:hover { background: var(--s1); color: var(--tx); }
+.set-part.here { color: var(--acc); font-weight: var(--fw-medium); }
+.set-part:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
 .set-wide .set-body { container: set / inline-size; padding-inline: 24px; } /* room for the cards' shadows (Raised surfaces) either side: the scroll box clips what goes past it */
 .set-pane-t { font-size: var(--fs-title); font-weight: var(--fw-bold); }
 .set-tab { display: grid; gap: 26px; align-content: start; }
@@ -84,6 +91,7 @@ html.phone .set-head::before { content: ""; position: absolute; top: 8px; left: 
   /* with a mouse (a narrow window, not a phone): the tabs wrap onto a second line rather than run out of sight */
   html:not(.phone) .set-nav { flex-wrap: wrap; overflow-x: visible; }
   .set-navb { flex: none; min-height: 40px; border-radius: 999px; }
+  .set-parts { display: none; } /* (the narrow strip lists the pages only) */
   .set-wide .set-body { padding-inline: 16px; }
   .set-pane-h { padding-top: 10px; } /* the tab's one line, clear of the strip's border above it */
 }
