@@ -91,6 +91,13 @@ const tabDay = computed(() => {
   const list = days.value.map((x) => x.d);
   return list.find((d) => props.selected != null && sameDay(d, props.selected)) ?? list.find((d) => d === today.value && inMonth(d)) ?? list.find(inMonth);
 });
+// Where a pointer can point (a computer), the day's number opens the day and the rest of the day starts a new event on
+// it, as in most calendars (R). A tap on a phone, and the small month, open the day.
+const pointer = typeof matchMedia === "function" && matchMedia("(hover: hover) and (pointer: fine)").matches;
+function cellClick(e, x) {
+  if (pointer && !props.compact && !props.dots && !props.noMore && !e.target.closest?.(".mg-n")) emit("add", x.d);
+  else emit("pick", x.d);
+}
 function onKey(e, x) {
   if (e.target !== e.currentTarget) return; // an event's own button
   if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); emit("pick", x.d); return; }
@@ -112,7 +119,7 @@ function onKey(e, x) {
     <div ref="body" class="mg-body" role="rowgroup">
       <div v-for="(w, wi) in weeks" :key="wi" class="mg-week" role="row">
       <div v-for="x in w" :key="x.d" class="mg-day" role="gridcell" :data-day="x.d" :tabindex="x.d === tabDay ? 0 : -1" :class="{ out: !inMonth(x.d), today: x.d === today, sel: selected != null && sameDay(x.d, selected), drop: dropOn?.has(x.d), off: min != null && x.d < min }"
-        :aria-label="label(x)" :aria-selected="selected != null && sameDay(x.d, selected)" :aria-disabled="min != null && x.d < min ? 'true' : null" @click="emit('pick', x.d)" @keydown="onKey($event, x)">
+        :aria-label="label(x)" :aria-selected="selected != null && sameDay(x.d, selected)" :aria-disabled="min != null && x.d < min ? 'true' : null" @click="cellClick($event, x)" @keydown="onKey($event, x)">
         <span class="mg-n">{{ new Date(x.d).getDate() }}</span>
         <span v-if="dots" class="mg-dots" aria-hidden="true"><i v-for="c in x.colors" :key="c" :style="{ background: c }"></i></span>
         <!-- how many events the day has, at the end of its number's line (none: nothing) -->
