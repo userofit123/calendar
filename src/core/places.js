@@ -30,11 +30,11 @@ export function rememberPlace(q, found, now = Date.now()) {
 let leaflet = null;
 export const loadLeaflet = () => (leaflet ??= Promise.all([import("leaflet"), import("leaflet/dist/leaflet.css")]).then(([m]) => m.default ?? m));
 
-// The map's pictures: CARTO's free maps of OpenStreetMap's data, served from a fast network near you, sharp on a
-// sharp screen, and dark in dark mode. ({s}: four servers at once; {r}: "@2x" on a sharp screen)
-export function tilesFor(dark) {
+// The map's pictures: OpenStreetMap's own (no key needed; the desktop app names itself to it, desktop/main.js).
+// Dark mode darkens them with a filter on the map's pictures (EventMap.vue: .em-dark), not another map service.
+export function tilesFor() {
   return {
-    url: `https://{s}.basemaps.cartocdn.com/rastertiles/${dark ? "dark_all" : "voyager"}/{z}/{x}/{y}{r}.png`,
-    opts: { subdomains: "abcd", maxZoom: 20, attribution: "© OpenStreetMap contributors © CARTO" },
+    url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+    opts: { maxZoom: 19, attribution: "© OpenStreetMap contributors" },
   };
 }

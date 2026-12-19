@@ -1,6 +1,7 @@
 // The desktop app (Linux, Windows, Mac): the calendar in a window of its own. It can keep its calendars on this computer
 // (its own server, local-server.js) or connect to a Calendar server elsewhere; the page decides (src/core/accounts.js).
-const { app, BrowserWindow, ipcMain, nativeTheme, shell, clipboard, Menu, screen, Notification, Tray, nativeImage } = require("electron");
+const { app, BrowserWindow, ipcMain, nativeTheme, shell, clipboard, Menu, screen, Notification, Tray, nativeImage, globalShortcut } = require("electron");
+const QUICK_KEY = "CommandOrControl+Alt+N"; // Quick add from anywhere (below)
 const path = require("path");
 const fs = require("fs");
 const os = require("os");
@@ -159,7 +160,7 @@ function trayMenu() {
     : { label: "Check for updates", click: () => toPage("check") };
   return [
     { label: `Open ${NAME}`, click: showWindow },
-    { label: "New event", click: () => toPage("new", null, true) },
+    { label: "New event", accelerator: QUICK_KEY, registerAccelerator: false, click: () => toPage("new", null, true) },
     { label: "Your week ahead", click: () => toPage("week", null, true) },
     { label: "Settings", click: () => toPage("settings", null, true) },
     { type: "separator" },
@@ -319,15 +320,20 @@ app.on("second-instance", (_e, argv) => { const items = incomingOf(argv.slice(1)
 app.on("activate", () => { if (!win) createWindow(); });
 app.on("window-all-closed", () => { if (process.platform !== "darwin" && !(settings().keepRunning && tray)) app.quit(); });
 app.on("before-quit", () => local.stop());
+app.on("will-quit", () => { try { globalShortcut.unregisterAll(); } catch {} });
 
 app.whenReady().then(async () => {
-  // The event map's tiles (EventMap.vue, core/places.js): map servers may turn away tile requests that say where they
+  // The event map's tiles (EventMap.vue, core/places.js): OpenStreetMap turns away tile requests that say where they
   // come from by nothing (this app's page is a file, so it sends no Referer). They name the app's home page.
-  require("electron").session.defaultSession.webRequest.onBeforeSendHeaders({ urls: ["https://*.basemaps.cartocdn.com/*", "https://tile.openstreetmap.org/*"] }, (d, cb) => {
+  require("electron").session.defaultSession.webRequest.onBeforeSendHeaders({ urls: ["https://tile.openstreetmap.org/*"] }, (d, cb) => {
     d.requestHeaders.Referer = "https://github.com/userofit123/calendar";
     cb({ requestHeaders: d.requestHeaders });
   });
   if (process.platform !== "darwin") Menu.setApplicationMenu(null);
+  // Quick add from anywhere: Ctrl+Alt+N (Command+Option+N on a Mac) brings Calendar up on a new event, its Quick add
+  // ready to type in. (If another app holds that key, the icon menu's New event still does it.)
+  try { if (!globalShortcut.register(QUICK_KEY, () => toPage("new", null, true))) console.error(`${NAME}: ${QUICK_KEY} is taken by another app`); }
+  catch (e) { console.error(`${NAME}: no ${QUICK_KEY}: ${e.message}`); }
   // The local server first, so the page finds it ready (a failure only means "Not connected" for that account).
   try { localServer = await local.start(); } catch (e) { console.error(`${NAME}: the local server didn't start: ${e.message}`); }
   setTray(!!settings().keepRunning);

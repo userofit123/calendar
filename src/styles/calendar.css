@@ -597,6 +597,7 @@ html.phone .cp-sw { width: 34px; height: 34px; } /* like the calendar swatches i
 .cs-default { display: grid; grid-template-columns: minmax(0, 1fr) minmax(160px, 220px); gap: 4px 16px; align-items: center; margin-top: 10px; padding-top: 12px; border-top: 1px solid var(--ol); } /* where new events go (core/defaultCal.js) */
 .cs-default > span { display: grid; gap: 2px; } .cs-default b { font-weight: var(--fw-medium); } .cs-default small { color: var(--tx2); font-size: var(--fs-small); }
 @container (max-width: 460px) { .cs-default { grid-template-columns: 1fr; } }
+.cs-row + .cs-default { margin-top: 0; border-top: 0; } /* the last calendar's own line is the divider */
 .cs-candles { display: grid; gap: 10px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--ol); }
 ul.cs-hint { padding-inline-start: 18px; display: grid; gap: 4px; }
 .cs-row { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto auto auto; align-items: center; gap: 4px 10px; padding: 6px 0; border-block-end: 1px solid var(--ol); }
@@ -794,9 +795,13 @@ html.frameless .cal-bar:dir(rtl) { padding-inline-end: 14px; padding-left: calc(
   /* Search at the end of the period's line, as far into the edge as the sidebar's button at its start; Today just
      before it (its place kept: the arrows stay put). No refresh button: a pull down on the view refreshes (CalendarApp.vue:
      pullMove), and the sidebar has its Refresh */
-  .cal-refresh, .cal-wrev { display: none; } /* (the week review is in the sidebar here) */
+  .cal-refresh { display: none; }
   .cal-find { grid-area: today; justify-self: end; margin: 0; margin-inline-end: -8px; }
   .cal-today { grid-area: today; justify-self: end; margin-inline-end: calc(36px - 8px + 4px); }
+  /* the week review, just before search; Today moves along for it */
+  .cal-wrev { grid-area: today; justify-self: end; margin: 0; margin-inline-end: calc(36px - 8px + 2px); }
+  .cal-bar:has(> .cal-wrev) .cal-today { margin-inline-end: calc(72px - 8px + 6px); }
+  .cal-bar:has(.cal-q:not(.q-leave-active)) > .cal-wrev { opacity: 0; pointer-events: none; }
   /* the list widget (no views): its period is a two-month range, too long to leave Today room at the end of the first
      line, so Today starts the second line, where the views would be; under the search box while that is open */
   .cal-bar:not(:has(.cal-views)) { --cal-tw: 210px; }

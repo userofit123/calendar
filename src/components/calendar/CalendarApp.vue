@@ -7,6 +7,7 @@ import { hebrewDate } from "../../lib/hebrewDate.js";
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { call } from "../../core/server.js";
 import Icon from "../Icon.vue";
+import { desktopApp } from "../../core/desktopApp.js";
 import MonthGrid from "./MonthGrid.vue";
 import PeriodPicker from "./PeriodPicker.vue";
 import UpdateNotice from "../app/UpdateNotice.vue";
@@ -468,9 +469,23 @@ function copyEvent(ev) {
   const src = writable.value.some((s) => s.id === ev.src) ? ev.src : writable.value[0].id;
   panel.value = { mode: "new", ev: { src, title: ev.title ?? "", where: ev.where ?? "", notes: ev.notes ?? "", allDay: !!ev.allDay, at: ev.at, end: ev.end, day: ev.day, endDay: ev.endDay } };
 }
-function done(changed) {
+// made: a new event's { uid, at }: the calendar goes to its day and opens it, so you see where it landed
+async function done(changed, made) {
   panel.value = null;
-  if (changed) { load(true); forgetPool(); }
+  if (made?.uid && made.at) {
+    at.value = startOfDay(made.at);
+    forgetPool();
+    await nextTick();
+    load(true);
+    // (other reads may start meanwhile: going to its day, the change told back by the server; the last one has it)
+    for (let i = 0; i < 6 && !panel.value; i++) {
+      const last = loading;
+      await last?.catch(() => {});
+      const e = events.value.find((x) => x.uid === made.uid);
+      if (e) { if (!panel.value) openEvent(e); return; }
+      if (loading === last) { await new Promise((r) => setTimeout(r, 400)); load(true); }
+    }
+  } else if (changed) { load(true); forgetPool(); }
   nextTick(() => { if (!root.value?.contains(document.activeElement) || document.activeElement === document.body) root.value?.focus({ preventScroll: true }); });
 }
 
@@ -860,8 +875,15 @@ onMounted(() => addEventListener("calendar:new-event", fromTray));
 onBeforeUnmount(() => removeEventListener("calendar:new-event", fromTray));
 // the week review (WeekReview.vue), opened from the sidebar
 const weekReviewEl = ref(null);
-// the week on show
-function reviewWeek() { weekReviewEl.value?.show(win.cview === "week" ? cols.value[0] ?? at.value : at.value); }
+// the week in view: the days' first in Week and Day view; in Month view today's week when this is today's month,
+// else the month's first week; in List the day it's at
+function reviewWeek() {
+  const v = win.cview, a = at.value, t = new Date(), m = new Date(a);
+  const day = v === "week" || v === "day" ? cols.value[0] ?? a
+    : v === "month" ? (m.getFullYear() === t.getFullYear() && m.getMonth() === t.getMonth() ? Date.now() : new Date(m.getFullYear(), m.getMonth(), 1).getTime())
+    : a;
+  weekReviewEl.value?.show(day);
+}
 const atDay = computed(() => startOfDay(at.value));
 // a finger's sideways swipe over the view: the next or the last month, days, day or stretch of the list (not when it
 // starts on an event that may be dragged; the list's events can't be, so a swipe can start on them)
@@ -1051,8 +1073,6 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
         </template>
         <button class="btn ghost sm" @click="manage"><Icon name="plus" :size="15" />Add or change calendars</button>
         <button v-if="sources?.length" class="btn ghost sm cal-side-refresh" :class="{ spin: refreshing }" :aria-busy="refreshing" @click="refresh"><Icon name="refresh" :size="15" />{{ refreshing ? "Refreshing all calendars…" : "Refresh all calendars" }}</button>
-        <!-- the week review, any day (on Sundays it comes by itself) -->
-        <button v-if="sources?.length" class="btn ghost sm" @click="narrow && (sideOpen = false); reviewWeek()"><Icon name="calendar" :size="15" />Week review</button>
       </section>
       <UpdateNotice @settings="narrow && (sideOpen = false); emit('settings', 'about')" />
       <div class="cal-side-foot">
@@ -1078,8 +1098,8 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
         <span class="cal-names" aria-hidden="true"><span ref="nowEl" class="cal-name-two">{{ title }}</span><span ref="allEl" class="cal-name-one"><template v-for="t in allNames" :key="t">{{ t }}<br /></template></span></span></h2>
       <button class="ib sm cal-next" aria-label="Forward" data-tip="→" @click="step(1)"><Icon name="chevron" :size="18" /></button>
       <button class="ib sm cal-find" :class="{ under: searching }" :tabindex="searching ? -1 : 0" aria-label="Search your events" data-tip="Search (/)" @click="openSearch"><Icon name="search" :size="17" /></button>
-      <!-- the week review, in Week view (also in the sidebar) -->
-      <button v-if="sources?.length && win.cview === 'week'" class="ib sm cal-wrev" aria-label="Review this week" data-tip="Week review" @click="reviewWeek"><Icon name="list" :size="17" /></button>
+      <!-- the week review, in every view -->
+      <button v-if="sources?.length" class="ib sm cal-wrev" aria-label="Review this week" data-tip="Week review" @click="reviewWeek"><Icon name="list" :size="17" /></button>
       <Transition name="q">
       <label v-if="searching" class="cal-q">
         <Icon name="search" :size="16" />
@@ -1089,13 +1109,13 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
       </label>
       </Transition>
       <button v-if="sources?.length" class="ib sm cal-refresh" :class="{ spin: refreshing }" :aria-busy="refreshing" aria-label="Refresh all calendars" :data-tip="refreshing ? 'Refreshing all calendars…' : 'Refresh all calendars (R)'" @click="refresh"><Icon name="refresh" :size="17" /></button>
-      <button class="ib sm cal-cals" aria-label="Your calendars: add and manage them" data-tip="Calendars" @click="manage"><Icon name="calendar" :size="17" /></button>
+      <button class="ib sm cal-cals" aria-label="Your calendars: add and manage them" data-tip="Calendars" @click="manage"><Icon name="calendarplus" :size="17" /></button>
       <button class="ib sm cal-set" aria-label="Settings" data-tip="Settings (Ctrl+,)" @click="emit('settings')"><Icon name="settings" :size="17" /></button>
       <i class="cal-break" aria-hidden="true"></i><!-- the second line starts here (two lines only: calendar.css) -->
       <nav ref="viewsEl" class="seg cal-views" role="tablist" aria-label="View">
         <button v-for="v in VIEWS" :key="v.id" role="tab" :class="{ on: !searching && win.cview === v.id }" :aria-selected="!searching && win.cview === v.id" :data-tip="v.key.toUpperCase()" :data-label="label(v)" @click="win.cview = v.id; searching && closeSearch()">{{ label(v) }}</button>
       </nav>
-      <button class="btn filled sm cal-new" data-tip="Shortcut: N" @click="newEvent()"><Icon name="plus" :size="16" /><span>New event</span></button>
+      <button class="btn filled sm cal-new" :data-tip="desktopApp ? 'Shortcut: N or Ctrl+N (Ctrl+Alt+N from any app)' : 'Shortcut: N'" @click="newEvent()"><Icon name="plus" :size="16" /><span>New event</span></button>
     </header>
     <!-- a newer Calendar, the sidebar shut: a bar along the bottom (in the sidebar, above Settings, when it's open) -->
     <UpdateNotice v-if="narrow ? !sideOpen : !sideShown" bar @settings="emit('settings', 'about')" />

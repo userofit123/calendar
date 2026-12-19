@@ -27,8 +27,8 @@ async function draw(el, interactive) {
   const m = L.map(el, { zoomControl: interactive, dragging: interactive, scrollWheelZoom: interactive, touchZoom: interactive, doubleClickZoom: interactive,
     boxZoom: false, keyboard: interactive, attributionControl: true, fadeAnimation: false }).setView([lat, lon], zoom());
   m.attributionControl.setPrefix(false);
-  const t = tilesFor(document.documentElement.dataset.mode === "dark");
-  L.tileLayer(t.url, { ...t.opts, keepBuffer: interactive ? 4 : 1 }).addTo(m);
+  const t = tilesFor();
+  L.tileLayer(t.url, { ...t.opts, keepBuffer: interactive ? 4 : 1, className: "em-tiles" }).addTo(m);
   L.circleMarker([lat, lon], { radius: 8, weight: 3, color: "#fff", fillColor: getComputedStyle(el).getPropertyValue("--acc").trim() || "#2a8f8a", fillOpacity: 1 }).addTo(m);
   return m;
 }
@@ -140,6 +140,8 @@ function go(href) {
 .em .leaflet-container, .em-full .leaflet-container { background: var(--fill); font: inherit; }
 .em .leaflet-control-attribution, .em-full .leaflet-control-attribution { font-size: 10px; background: color-mix(in srgb, var(--bg) 70%, transparent); color: var(--tx2); }
 .em .leaflet-control-attribution a, .em-full .leaflet-control-attribution a { color: inherit; }
+/* dark mode: the map's pictures darkened (the marker and buttons keep their colors) */
+html[data-mode="dark"] .em-tiles { filter: invert(1) hue-rotate(180deg) brightness(.95) contrast(.9); }
 .em-big { position: absolute; top: 6px; inset-inline-end: 6px; z-index: 500; background: color-mix(in srgb, var(--bg) 80%, transparent); box-shadow: 0 1px 4px #0003; }
 .em-acts { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .em-note { margin: 0; color: var(--tx2); font-size: var(--fs-small); }

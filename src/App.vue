@@ -34,9 +34,15 @@ const settings = ref(null);
 function openSettings(tab = "") { settings.value = tab; }
 // Calendars may have changed in Settings: the calendar loads them again.
 function closeSettings() { settings.value = null; tellChanged("calendar"); }
-// Ctrl+, (Command+, on a Mac): Settings
+// Ctrl+, (Command+, on a Mac): Settings. Ctrl+N: a new event, typed in Quick add (N alone does it too; a browser may
+// keep Ctrl+N for a new window, the installed app doesn't).
 function down(e) {
   if (e.key === "," && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && !gated() && !choosing()) { e.preventDefault(); settings.value === null ? openSettings() : closeSettings(); }
+  if (e.key?.toLowerCase() === "n" && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && !gated() && !choosing()) {
+    e.preventDefault();
+    if (settings.value !== null) closeSettings();
+    dispatchEvent(new Event("calendar:new-event"));
+  }
 }
 
 // Live updates (a change made on another device shows here at once) while signed in.
