@@ -2,6 +2,7 @@ import { reactive, watch } from "vue";
 import { toast } from "../stores/notes.js";
 import { theme, isDark } from "./theme.js";
 import { goBack } from "./back.js";
+import { receive } from "./incoming.js";
 
 // When Calendar runs as the desktop app (desktop/), window.calendarApp handles starting with the computer, the window's
 // light or dark title bar, and links that open in the browser. null in a browser.
@@ -12,6 +13,9 @@ export function startDesktopApp() {
   if (!desktopApp) return;
   // no system title bar: the top bar is the window's (calendar.css and app.css: html.frameless)
   if (desktopApp.frameless) document.documentElement.classList.add("frameless");
+  // opened with an event or a calendar (desktop/main.js): what waited, then as they come
+  desktopApp.on?.("incoming", receive);
+  for (const x of desktopApp.takeIncoming?.() ?? []) receive(x);
   // The window's title bar in the app's light or dark. "Like the device" stays "system".
   watch(() => (theme.mode === "auto" ? "system" : isDark() ? "dark" : "light"), (t) => desktopApp.theme?.(t), { immediate: true });
   // A link that no browser took (desktop/main.js): its address is on the clipboard.

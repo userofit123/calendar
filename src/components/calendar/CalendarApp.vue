@@ -5,6 +5,8 @@ import Icon from "../Icon.vue";
 import MonthGrid from "./MonthGrid.vue";
 import PeriodPicker from "./PeriodPicker.vue";
 import UpdateNotice from "../app/UpdateNotice.vue";
+import { incoming, understand } from "../../core/incoming.js";
+import { ask } from "../../core/ask.js";
 import EventPanel from "./EventPanel.vue";
 import { phone } from "../../core/device.js";
 import { theme, isDark } from "../../core/theme.js";
@@ -428,6 +430,32 @@ function newEvent(d = at.value, from = null, to = null) {
   const m = from ?? (sameDay(d, Date.now()) ? Math.min(new Date().getHours() + 1, 23) : 9) * 60;
   const t = (min) => new Date(base.getFullYear(), base.getMonth(), base.getDate(), 0, min).getTime(); // on the clock, so a day the clocks change keeps its times
   panel.value = { mode: "new", ev: { src: writable.value[0].id, title: "", allDay: false, at: t(m), end: t(to ?? m + 60), day: dayKey(base), endDay: dayKey(addDays(base.getTime(), 1)) } };
+}
+// Opened from elsewhere (core/incoming.js): an event to add (an .ics file, another app's "Add to calendar"), a file of
+// several, or a calendar to subscribe to. Acted on once the calendars are known.
+watch(() => [incoming.queue.length, !!sources.value], () => {
+  if (!sources.value || !incoming.queue.length) return;
+  for (const x of incoming.queue.splice(0)) takeIncoming(understand(x));
+}, { immediate: true });
+async function takeIncoming(w) {
+  if (!w) return toast("Couldn't open that", { message: "It isn't an event or a calendar Calendar can read.", level: "warn" });
+  if (w.kind === "link") { incoming.link = w.url; return manage(); }
+  const into = writable.value[0];
+  if (!into) return newEvent(); // (says to add a calendar that can be written to)
+  if (w.kind === "many") {
+    if (!(await ask(`Add ${w.count} events?`, `They go into ${into.name}. Events already there are left as they are.`, "Add them"))) return;
+    try { const r = await call("calendar/import", { method: "POST", body: { src: into.id, ics: w.ics } }); toast(`${r.added} ${r.added === 1 ? "event" : "events"} added`, { message: `To ${into.name}.` }); load(true); forgetPool(); }
+    catch { toast("Couldn't add them", { message: "The calendar server isn't answering.", level: "warn" }); }
+    return;
+  }
+  const e = w.ev;
+  if (Number.isFinite(e.at)) at.value = startOfDay(e.at);
+  newEvent(Number.isFinite(e.at) ? e.at : at.value);
+  const ev = panel.value?.ev;
+  if (!ev) return;
+  const s0 = Number.isFinite(e.at) ? e.at : ev.at, s1 = Number.isFinite(e.end) && e.end > s0 ? e.end : s0 + (e.allDay ? 86_400_000 : 3_600_000);
+  Object.assign(ev, { title: e.title ?? "", where: e.where ?? "", notes: e.notes ?? "", allDay: !!e.allDay, at: s0, end: s1,
+    day: e.day ?? dayKey(new Date(startOfDay(s0))), endDay: e.endDay ?? dayKey(new Date(e.allDay ? startOfDay(s1) : addDays(startOfDay(s0), 1))) });
 }
 // "Make a copy": a new event with what this one says, on the same calendar when it can be written to.
 function copyEvent(ev) {

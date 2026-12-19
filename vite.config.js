@@ -64,6 +64,9 @@ export default defineConfig(({ mode }) => ({
           { src: "icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
           { src: "icon-maskable-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
         ],
+        // installed from Chrome or Edge: .ics files and webcal:// links can open with it (src/core/incoming.js)
+        file_handlers: [{ action: "./?open-file", accept: { "text/calendar": [".ics"] } }],
+        protocol_handlers: [{ protocol: "webcal", url: "./?open=%s" }],
       },
       // sw-push.js (public/): reminders that come by Web Push while Calendar is closed
       workbox: { globPatterns: ["**/*.{js,css,html,svg,png,woff2}"], navigateFallbackDenylist: [/^\/api\//], importScripts: ["sw-push.js"] },

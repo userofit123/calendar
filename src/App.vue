@@ -6,6 +6,7 @@ import { choosing } from "./core/accounts.js";
 import { startLive, stopLive, tellChanged } from "./core/live.js";
 import { startDesktopApp } from "./core/desktopApp.js";
 import { startDeviceReport } from "./core/thisDevice.js";
+import { startWebIncoming } from "./core/incoming.js";
 import { startReminders, stopReminders } from "./core/reminders.js";
 import { startUpdateCheck } from "./core/update.js";
 import { startSegGlide } from "./core/segGlide.js";
@@ -43,7 +44,7 @@ watch(() => session.status, (s) => (s === "in" ? startLive() : stopLive()), { im
 watch(() => session.status, (s) => (s === "in" ? startReminders() : stopReminders()), { immediate: true });
 watch(() => session.status, (s) => { if (s === "in") startUpdateCheck(); }, { immediate: true });
 
-onMounted(() => { startSegGlide(); checkSession(); startDesktopApp(); startDeviceReport(); addEventListener("keydown", down); });
+onMounted(() => { startSegGlide(); checkSession(); startDesktopApp(); startDeviceReport(); startWebIncoming(); addEventListener("keydown", down); });
 onUnmounted(() => removeEventListener("keydown", down));
 </script>
 

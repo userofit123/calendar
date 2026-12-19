@@ -1,5 +1,6 @@
 package app.calendar.android;
 
+import android.content.Intent;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.Display;
@@ -14,8 +15,17 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(CalendarFilesPlugin.class);
         registerPlugin(CalendarHttpPlugin.class);
         registerPlugin(CalendarUpdaterPlugin.class);
+        registerPlugin(CalendarIncomingPlugin.class);
         super.onCreate(savedInstanceState);
         fastestRefresh();
+        CalendarIncomingPlugin.deliver(this, getIntent());
+    }
+
+    // Opened again from another app while it runs (singleTask): an event to add, a file, a link.
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        CalendarIncomingPlugin.deliver(this, intent);
     }
 
     // Ask for the screen's fastest refresh rate at its current size: some phones keep an app at 60 Hz unless it asks.

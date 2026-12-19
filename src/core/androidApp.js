@@ -19,6 +19,8 @@ if (cap?.getPlatform?.() === "android" && !window.calendarApp) {
     const r = document.documentElement.style;
     r.setProperty("--nst", top + "px"); r.setProperty("--nsb", bottom + "px"); r.setProperty("--nsl", left + "px"); r.setProperty("--nsr", right + "px");
   };
+  // opened from another app: an event to add, an .ics file, a webcal:// link (CalendarIncomingPlugin, core/incoming.js)
+  P("CalendarIncoming")?.addListener?.("incoming", ({ url }) => import("./incoming.js").then((m) => m.receive(url)));
   P("CalendarBars")?.addListener?.("insets", pad);
   P("CalendarBars")?.insets?.().then(pad, () => {});
   // The clock and the navigation buttons go light on a dark look and dark on a light one (theme.js).
