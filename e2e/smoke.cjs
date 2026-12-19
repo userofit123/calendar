@@ -67,7 +67,7 @@ async function sidebar(p) {
 async function phoneMonth(p) {
   await p.locator(".cal-views button", { hasText: "Month" }).click();
   res(await p.locator(".mg.named").isVisible() && (await p.locator(".cal-daylist").count()) === 0, "phone: the month fills the screen");
-  await p.locator(".mg-day").nth(10).click();
+  await p.locator(".cal-view .mg-day").nth(10).click();
   res(await p.locator(".cal-daylist").isVisible(), "phone: a tapped day shows its list");
   await p.goBack();
   await p.waitForTimeout(300);
