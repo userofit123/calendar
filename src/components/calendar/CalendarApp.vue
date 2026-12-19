@@ -1,5 +1,6 @@
 <script setup>
 import { pickCal } from "../../core/defaultCal.js";
+import WeekReview from "./WeekReview.vue";
 import { zone2, zoneShort, timeIn } from "../../core/zone2.js";
 import { hebrewDays } from "../../core/viewPrefs.js";
 import { hebrewDate } from "../../lib/hebrewDate.js";
@@ -612,19 +613,44 @@ async function shift(ev, days) {
 }
 const colAt = (x) => { const i = [...(grid.value?.querySelectorAll(".wk-col") ?? [])].findIndex((c) => { const r = c.getBoundingClientRect(); return x >= r.left && x < r.right; }); return i < 0 ? null : cols.value[i]; };
 const adDrag = useDayDrag({
-  can: movable,
+  can: (ev) => movable(ev) || !!ev.task,
   dayAt: (x) => colAt(x),
-  drop: shift,
+  drop: (ev, days) => movable(ev) && shift(ev, days),
+  // the day planner: a Priore task let go over the hours becomes a block of time for it, there
+  timeAt: (x, y, ev) => {
+    if (!ev.task || !writable.value.length || !grid.value) return null;
+    const g = grid.value.getBoundingClientRect();
+    if (y < g.top || y > g.bottom || colAt(x) == null) return null;
+    const m = Math.round(((y - g.top + grid.value.scrollTop) / HOUR) * 60 / 15) * 15;
+    return Math.max(0, Math.min(1440 - 60, m));
+  },
+  place: planTask,
   // it lands in the column it was dropped on, in the row it was in
   slotAt: (day, s) => {
     const c = grid.value?.querySelectorAll(".wk-col")[cols.value.indexOf(day)];
     return c ? { left: c.getBoundingClientRect().left + 2, top: s.rect.top } : null;
   },
 });
+// The day planner: a Priore task dropped on the hours gets an hour of time in your calendar for it (in the calendar
+// new events go to), named as the task, with its link in the notes. Priore keeps only a due day, so the task itself
+// stays as it is.
+async function planTask(ev, day, minute) {
+  const into = pickCal(writable.value);
+  if (!into) return;
+  const b = new Date(day), t = (m) => new Date(b.getFullYear(), b.getMonth(), b.getDate(), 0, m).getTime();
+  try {
+    await call("calendar/event", { method: "POST", body: { src: into.id, tz: Intl.DateTimeFormat().resolvedOptions().timeZone, title: ev.title ?? "Task",
+      where: "", notes: ev.link ? `Priore task: ${ev.link}` : "Priore task", allDay: false, repeat: "none", at: t(minute), end: t(minute + 60) } });
+    load(true); forgetPool();
+    toast(`Planned “${ev.title ?? "Task"}”`, { message: `${timeOf(new Date(t(minute)))} on ${new Date(day).toLocaleDateString(undefined, { weekday: "long" })}, in ${into.name}.` });
+  } catch { toast("Couldn't plan it", { message: "The calendar server isn't answering.", level: "warn" }); }
+}
+// while a task is over the hours: where its hour would go
+const planSlot = computed(() => { const x = adDrag.drag.value; return x?.at != null ? { d: x.to, a: x.at, b: x.at + 60 } : null; });
 // the drop zone in the all-day row: the columns the event would cover
 const adDrop = computed(() => {
   const x = adDrag.drag.value;
-  if (!x || x.to === x.from) return null;
+  if (!x || x.to === x.from || x.at != null) return null;
   const on = shiftedDays(x.ev, Math.round((x.to - x.from) / 86400_000)).map((d) => cols.value.indexOf(d)).filter((i) => i >= 0);
   return on.length ? { c0: Math.min(...on), c1: Math.max(...on) + 1 } : null;
 });
@@ -1061,6 +1087,7 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
     </header>
     <!-- a newer Calendar, the sidebar shut: a bar along the bottom (in the sidebar, above Settings, when it's open) -->
     <UpdateNotice v-if="narrow ? !sideOpen : !sideShown" bar @settings="emit('settings', 'about')" />
+    <WeekReview v-if="sources?.length" @week="(d) => { at = d; win.cview = 'week'; }" @day="openDay" />
     <Teleport to="body"><Transition name="pp" :duration="{ enter: 220, leave: 150 }"><PeriodPicker v-if="picking" :at="at" :anchor="titleEl" @go="pickDay" @close="closePicker" /></Transition></Teleport>
 
     <div class="cal-main" :style="appShift">
@@ -1126,6 +1153,7 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
               </button>
               <i v-if="d === today" class="wk-now" :style="{ top: nowTop + 'px' }" aria-hidden="true"></i>
               <div v-if="moving?.d === d" class="wk-ghost moving" :style="{ top: 0, translate: `0 ${moving.a * HOUR / 60}px`, height: (moving.b - moving.a) * HOUR / 60 - 2 + 'px', '--c': colorOf(moving.ev.color) }" aria-hidden="true"><b dir="auto">{{ moving.ev.title || "(No title)" }}</b><small>{{ dragText(moving) }}</small></div>
+              <div v-if="planSlot?.d === d" class="wk-ghost plan" :style="{ top: planSlot.a * HOUR / 60 + 'px', height: HOUR - 2 + 'px' }" aria-hidden="true"><small>{{ dragText(planSlot) }}</small></div>
               <div v-if="drag?.d === d" class="wk-ghost" :style="{ top: drag.a * HOUR / 60 + 'px', height: (drag.b - drag.a) * HOUR / 60 - 2 + 'px' }" aria-hidden="true"><small>{{ dragText(drag) }}</small></div>
             </div>
           </div>

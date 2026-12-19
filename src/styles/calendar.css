@@ -409,6 +409,8 @@ html[data-mode="dark"] .mg:not(.compact) .mg-day.out { background: color-mix(in 
   transform: scale(1.02); transition: opacity var(--dur-1) var(--ease-out); } /* it follows the pointer at once (translate from CalendarApp), snapping by quarter hours */
 .wk-ghost.moving b { font-size: var(--fs-small); font-weight: var(--fw-medium); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wk-ghost.moving small { font-weight: var(--fw-regular); color: var(--tx2); }
+/* the day planner: where a Priore task's hour would go */
+.wk-ghost.plan { border-style: solid; background: color-mix(in srgb, var(--acc) 18%, transparent); border-color: var(--acc); color: var(--acc); }
 /* the new event being dragged out */
 .wk-ghost { position: absolute; inset-inline: 2px 3px; z-index: 2; display: flex; align-items: flex-start; padding: 3px 7px; overflow: hidden; pointer-events: none;
   border-radius: var(--r-sm); background: color-mix(in srgb, var(--acc) 22%, var(--bg)); box-shadow: inset 0 0 0 1.5px var(--acc); color: var(--tx); }
