@@ -16,10 +16,20 @@ const opts = new WeakMap(); // container → { active }
 const tracked = new Set();
 let ro = null;
 
+// A choice whose words are wider than its button (a narrow screen): .seg-tight lets them wrap inside it (shared.css),
+// so nothing spills past the button or the row, and the highlight covers its words. Asked with the words on one line
+// (the class off for that moment, within one frame), so the answer is the same every time for the same width.
+function fitWords(el) {
+  if (!el.matches(".seg") || el.matches(TABS)) return;
+  el.classList.remove("seg-tight");
+  const over = [...el.children].some((b) => b.tagName === "BUTTON" && b.scrollWidth > b.clientWidth + 1) || el.scrollWidth > el.clientWidth + 1;
+  el.classList.toggle("seg-tight", over);
+}
 function measure(el) {
   if (!el.isConnected) { forget(el); return; }
   const o = opts.get(el);
   if (!o) return;
+  fitWords(el);
   const b = [...el.querySelectorAll(o.active)].find((x) => x.parentElement === el || x.closest(".glide") === el);
   if (!b || !b.offsetWidth) { el.style.setProperty("--glide-o", "0"); return; }
   const s = el.style;

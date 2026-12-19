@@ -9,6 +9,24 @@ const res = (ok, m) => { if (!ok) fails++; console.log((ok ? "PASS " : "FAIL ") 
 
 // RULE (from the app's owner): Back and Forward ALWAYS sit either side of the period's name (‹ December 2026 ›), in
 // every layout and with the sidebar open or shut. See test/bar.test.js and CONTRIBUTING.md.
+// Pull to refresh: once the finger lets go the icon goes on turning the same way, never winding back first (R)
+async function pullTurn(p) {
+  const c = await p.context().newCDPSession(p);
+  const t = (type, y) => c.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x: 200, y }] });
+  const ang = () => p.evaluate(() => {
+    const e = document.querySelector(".cal-pull"); if (!e) return 0;
+    const rot = (m) => { if (!m || m === "none") return 0; const v = m.match(/matrix\(([^)]+)\)/)[1].split(",").map(Number); return Math.atan2(v[1], v[0]) * 180 / Math.PI; };
+    return rot(getComputedStyle(e).transform) + rot(getComputedStyle(e.querySelector("svg")).transform);
+  });
+  await t("touchStart", 120);
+  for (let y = 130; y <= 700; y += 15) { await t("touchMove", y); await p.waitForTimeout(16); }
+  let prev = await ang(), back = 0;
+  await t("touchEnd");
+  for (let i = 0; i < 25; i++) { await p.waitForTimeout(16); const a = await ang(); let d = a - prev; while (d > 180) d -= 360; while (d < -180) d += 360; if (d < -1) back++; prev = a; }
+  res(back === 0, `phone: the refresh icon never winds back when the pull is let go (${back} frames back)`);
+  await p.waitForTimeout(1500);
+}
+
 async function arrows(p, name) {
   for (const [label] of [["Month"], ["Week"], ["Day"]]) {
     await p.locator(".cal-views [role=tab]", { hasText: label === "Week" ? /Week|3 days/ : new RegExp(`^${label}$`) }).first().click();
@@ -139,6 +157,7 @@ async function phoneMonth(p) {
     await phone.locator(".cal-views").waitFor({ timeout: 15000 });
     await views(phone, "phone");
     await arrows(phone, "phone");
+    await pullTurn(phone);
     await phoneMonth(phone);
     res(errors.length === 0, `no errors in the page${errors.length ? ": " + errors.join(" | ") : ""}`);
   } catch (e) { fails++; console.log("FAIL " + e.message); }

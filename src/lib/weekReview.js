@@ -1,4 +1,4 @@
-// The week ahead, said in a few lines on Sunday (WeekReview.vue): how many events, the busiest day, and the times two
+// The week ahead, said in a few lines at the start of the week (WeekReview.vue): how many events, the busiest day, and the times two
 // events of yours overlap. events: the next seven days' events ({ at, end, allDay, title, task }); from: that day's start.
 // (free time is counted between these hours)
 export const FREE_FROM = 8, FREE_TO = 20;

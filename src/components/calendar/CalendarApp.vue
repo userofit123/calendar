@@ -1048,7 +1048,7 @@ function pullMove(e) {
 function pullEnd() {
   if (!pull.on) { pullFrom = null; return; }
   const go = pull.y >= PULL_AT * 0.75, from = pull.y;
-  pull.turn = Math.round(from * 4) % 360; // (the icon goes on turning from where the finger left it)
+  pull.turn = Math.round(from * 4); // (the icon goes on turning from where the finger left it: the same angle, not one turn less, or it would wind back to it, R)
   pull.on = false; pullFrom = null; pull.y = 0;
   // the app springs back up from where the finger left it
   if (moves()) for (const el of [barEl.value, root.value?.querySelector(".cal-body > .cal-main")]) animate(el, [{ transform: `translateY(${from}px)` }, { transform: "none" }], { duration: 320, easing: EASE.drawer });

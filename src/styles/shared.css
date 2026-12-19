@@ -50,6 +50,13 @@ input[aria-invalid="true"]:focus { box-shadow: 0 0 0 3px color-mix(in srgb, var(
 .seg.wrap { flex-wrap: wrap; border-radius: 20px; }
 .seg button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 34px; padding: 0 13px; border: 0; border-radius: 999px; background: transparent; cursor: pointer; font-size: var(--fs-body); font-weight: var(--fw-regular); white-space: nowrap; transition: background-color var(--d-hover) ease, color var(--d-hover) ease, transform var(--d-press) var(--ease-out); }
 .seg.wrap button { border-radius: 17px; }
+/* a word with its example under it (Time: "24-hour" over "14:30") */
+.seg.subs { border-radius: 18px; }
+.seg.subs button { flex-direction: column; gap: 0; height: auto; min-height: 44px; padding-block: 4px; border-radius: 15px; line-height: 1.2; }
+.seg-sub { font-size: var(--fs-small, 12px); opacity: .7; }
+/* a choice whose words don't fit its button (a narrow screen): the words wrap inside it, never past it (core/segGlide.js) */
+.seg.seg-tight { border-radius: 18px; }
+.seg.seg-tight > button { white-space: normal; height: auto; min-height: 34px; padding-block: 5px; border-radius: 15px; line-height: 1.2; text-align: center; overflow-wrap: anywhere; }
 .seg button.on { background: var(--bg); color: var(--acc); box-shadow: 0 1px 3px color-mix(in srgb, #000 14%, transparent); }
 html[data-mode="dark"] .seg { --glide-bg: color-mix(in srgb, var(--tx) 15%, transparent); }
 html[data-mode="dark"] .seg:not(.glide) button.on { background: color-mix(in srgb, var(--tx) 15%, transparent); }

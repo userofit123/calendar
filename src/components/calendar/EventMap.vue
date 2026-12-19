@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import Icon from "../Icon.vue";
 import { call } from "../../core/server.js";
 import { useBack } from "../../core/back.js";
-import { placeOf, rememberPlace, loadLeaflet, tilesFor, nearParam, areaState, areaAsked, areaNotNow, deviceArea, setArea } from "../../core/places.js";
+import { placeOf, rememberPlace, loadLeaflet, tilesFor, nearParam, areaState, areaAsked, areaNotNow, deviceArea, setArea, canOpenAppSettings, openAppSettings } from "../../core/places.js";
 
 // An event's place on a small map, under the place in the event panel (EventPanel.vue). The place's words become a
 // point once, on the Calendar server (server/geo.js: OpenStreetMap's Nominatim), and the point is kept here too
@@ -61,11 +61,11 @@ watch(() => areaState.v, find); // (an area set: the place is looked for near it
 
 // Places are found near you once your area is known: asked once, under a map, with why
 const asking = ref(!areaAsked());
-const areaErr = ref("");
+const areaErr = ref(""), areaDenied = ref(false);
 async function useHere() {
-  areaErr.value = "";
+  areaErr.value = ""; areaDenied.value = false;
   try { setArea({ ...(await deviceArea()), name: "" }); asking.value = false; }
-  catch (e) { areaErr.value = `${e.message} You can type your town in Settings, under Appearance.`; }
+  catch (e) { areaDenied.value = !!e.denied && canOpenAppSettings(); areaErr.value = `${e.message} ${areaDenied.value ? "Turn it on in app settings, or type" : "You can type"} your town in Settings, under Appearance.`; }
 }
 function notNow() { areaNotNow(); asking.value = false; }
 onBeforeUnmount(drop);
@@ -121,6 +121,7 @@ function go(href) {
       <button type="button" class="btn tonal sm" @click="useHere"><Icon name="navigate" :size="14" />Use my location</button>
       <button type="button" class="btn ghost sm" @click="notNow">Not now</button>
       <small v-if="areaErr">{{ areaErr }}</small>
+      <button v-if="areaDenied" type="button" class="btn ghost sm" @click="openAppSettings">Open app settings</button>
     </div>
     <div class="em-acts">
       <button type="button" class="btn ghost sm" :aria-expanded="phone ? null : choosing" @click="navigate"><Icon name="navigate" :size="15" />Navigate</button>
