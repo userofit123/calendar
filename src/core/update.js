@@ -46,6 +46,10 @@ export async function setReleaseToken(token) {
 // over it, which is why a test build (the debug APK) gets the release page instead.
 // state: "" | "downloading" | "ready" | "failed"
 export const self = reactive({ can: false, state: "", pct: -1, version: "", error: "" });
+// The apps' own choices (Settings > About): look for a newer version by themselves, and download it by themselves.
+const AUTO = "calendar:update-auto";
+export const auto = reactive({ check: true, download: true, ...(() => { try { return JSON.parse(localStorage.getItem(AUTO)) ?? {}; } catch { return {}; } })() });
+export function setAuto(k, v) { auto[k] = !!v; localStorage.setItem(AUTO, JSON.stringify({ check: auto.check, download: auto.download })); if (k === "check" && v) lookForUpdate(); }
 const desktopUp = () => (window.calendarApp?.desktop ? window.calendarApp.update ?? null : null);
 const droid = () => (window.calendarApp?.android ? window.Capacitor?.Plugins?.CalendarUpdater ?? null : null);
 const MANIFEST = "https://github.com/userofit123/calendar/releases/latest/download/android-latest.json";
@@ -97,7 +101,7 @@ export async function lookForUpdate(again = false) {
     if (r?.path && newer(r.version, update.app)) { staged = r.path; Object.assign(self, { state: "ready", version: r.version }); return; }
     if (!again && (await droid().metered().catch(() => null))?.metered) return; // on mobile data: Settings has Download
   }
-  if (self.state !== "ready") await getUpdate();
+  if (self.state !== "ready" && auto.download) await getUpdate(); // (else Download, in Settings or the notice)
 }
 
 // The apps: on start, then twice a day (a desktop app can stay open for days). Where it can't update itself, a word
@@ -116,6 +120,6 @@ export function startUpdateCheck() {
       toast(`Calendar ${update.latest} is out`, { message: `You have ${update.app}.`, action: { label: "Get it", run: openRelease }, life: 15000 });
     }
   };
-  setTimeout(look, 8000);
-  setInterval(look, 12 * 3600_000);
+  setTimeout(() => auto.check && look(), 8000);
+  setInterval(() => auto.check && look(), 12 * 3600_000);
 }
