@@ -19,8 +19,8 @@ test("not on the map is asked again after a day", () => {
   assert.equal(placeOf("Nowhere", 1000).fresh, true);
   assert.equal(placeOf("Nowhere", 2 * 86400_000).fresh, false);
 });
-test("the map's pictures: light and dark", () => {
-  assert.match(tilesFor(false).url, /voyager/);
-  assert.match(tilesFor(true).url, /dark_all/);
-  assert.match(tilesFor(false).opts.attribution, /OpenStreetMap/);
+test("the map's pictures: OpenStreetMap's own, no key", () => {
+  assert.equal(tilesFor().url, "https://tile.openstreetmap.org/{z}/{x}/{y}.png");
+  assert.doesNotMatch(tilesFor().url, /key|carto/i);
+  assert.match(tilesFor().opts.attribution, /OpenStreetMap/);
 });

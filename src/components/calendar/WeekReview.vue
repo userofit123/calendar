@@ -1,6 +1,8 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import Icon from "../Icon.vue";
+import PrioreMark from "./PrioreMark.vue";
+import { isPrioreEvent } from "../../lib/priore.js";
 import { call } from "../../core/server.js";
 import { useBack } from "../../core/back.js";
 import { weekReview, weekKey, FREE_FROM, FREE_TO } from "../../lib/weekReview.js";
@@ -9,7 +11,7 @@ import { addDays, startOfDay, startOfWeek, eventsOn, span, timeOf, colorOf, same
 
 // A week at a glance, in a popup in the middle of the screen (a full-screen sheet on a phone): how many events, the
 // busiest day, overlaps and free time, then each day's events, overlaps marked; each event opens. The arrows go to the
-// week before or after. Opened from the top bar in Week view, the sidebar's "Week review" or the desktop app's icon
+// week before or after. Opened from the top bar (every view; beside search on a phone) or the desktop app's icon
 // menu. On Sunday (and Monday, if Calendar wasn't opened on Sunday) a small note at the bottom offers this week's
 // review, once. Off in Settings > Appearance > Calendar view. open: an event; week: show that week in Week view.
 const emit = defineEmits(["open", "week"]);
@@ -134,7 +136,7 @@ function pick(e) { emit("open", e); close(); }
                 <p v-if="!d.list.length" class="wr-free">Nothing planned</p>
                 <button v-for="(e, i) in d.list" :key="i" type="button" class="wr-ev" :class="{ clash: clashOf.has(e), task: e.task }" :style="{ '--c': colorOf(e.color) }" @click="pick(e)">
                   <span class="wr-when">{{ e.task ? "Due" : when(e, d.day) }}</span>
-                  <span class="wr-what"><b dir="auto">{{ e.title || "(No title)" }}</b><small v-if="clashOf.has(e)" dir="auto">Overlaps {{ others(e) }}</small></span>
+                  <span class="wr-what"><b dir="auto"><PrioreMark v-if="isPrioreEvent(e)" :size="13" />{{ e.title || "(No title)" }}</b><small v-if="clashOf.has(e)" dir="auto">Overlaps {{ others(e) }}</small></span>
                 </button>
               </div>
             </template>

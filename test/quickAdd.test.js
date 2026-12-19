@@ -65,3 +65,13 @@ test("the date order comes from the language", () => {
   assert.equal(dateOrder("en-US"), "mdy");
   assert.equal(dateOrder("en-GB"), "dmy");
 });
+
+test("the examples asked about: tomorrow at 9am, at 19:00, #calendar", () => {
+  const now = new Date(2026, 11, 19, 17, 0).getTime(), cals = [{ id: "w", name: "Work" }, { id: "f", name: "Family" }];
+  const a = quickAdd("shopping tomorrow at 9am", { now });
+  assert.equal(a.title, "shopping"); assert.equal(new Date(a.day).getDate(), 20); assert.equal(a.from, "09:00"); assert.equal(a.to, "10:00");
+  const b = quickAdd("dentist at 19:00", { now });
+  assert.equal(b.title, "dentist"); assert.equal(new Date(b.day).getDate(), 19); assert.equal(b.from, "19:00");
+  const c = quickAdd("dinner tomorrow at 20:00 #fam", { now, calendars: cals });
+  assert.equal(c.title, "dinner"); assert.equal(c.cal, "f"); assert.equal(c.from, "20:00");
+});

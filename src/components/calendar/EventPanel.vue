@@ -44,6 +44,18 @@ function quickFill() {
     from: r.from ?? b.from, to: r.to ?? b.to,
   });
 }
+// what's in the box now, read from the box itself: a phone's keyboard can hold back the word being typed, and the
+// form must never be saved from words it hasn't read
+function quickRead(e) { quick.value = e.target.value; quickFill(); }
+function quickEnter(e) {
+  quick.value = e.target.value;
+  if (!quick.value.trim()) return;
+  quickFill();
+  save();
+}
+// its keys: N in the calendar; in the installed app also Ctrl+N, and Ctrl+Alt+N from any app
+const mac = /Mac/.test(navigator.platform);
+const quickKey = window.calendarApp?.desktop ? (mac ? "⌘N, or ⌘⌥N from any app" : "Ctrl+N, or Ctrl+Alt+N from any app") : "N";
 // "#" being typed: the calendars it could mean, to pick with a press
 const quickCals = computed(() => {
   const m = quick.value.match(/#([\p{L}\p{N}_-]*)$/u);
@@ -206,7 +218,10 @@ async function save(scope) {
   }
   ask.value = null;
   busy.value = true; err.value = "";
-  try { await call("calendar/event", { method: props.mode === "edit" ? "PUT" : "POST", body }); emit("close", true); }
+  try {
+    const r = await call("calendar/event", { method: props.mode === "edit" ? "PUT" : "POST", body });
+    emit("close", true, props.mode === "new" && r?.uid ? { uid: r.uid, at: body.at ?? fromKey(body.day) } : null);
+  }
   catch (e) { err.value = MSG[e.data?.error] ?? "Couldn't save it. Try again."; }
   finally { busy.value = false; }
 }
@@ -288,7 +303,8 @@ const MSG = {
     <form v-else-if="f" class="cp-form" @submit.prevent="save">
       <!-- a new event: typed in plain words, it fills the form as you go (lib/quickAdd.js), to check before Add -->
       <label v-if="mode === 'new'" class="cp-quick"><Icon name="plus" :size="15" />
-        <input ref="quickEl" v-model="quick" placeholder="Quick add: dentist tomorrow at 19:00 #family" aria-label="Quick add, in plain words" maxlength="300" dir="auto" autocomplete="off" @input="quickFill" @keydown.enter.prevent="quick.trim() && save()" />
+        <input ref="quickEl" :value="quick" placeholder="Quick add: dentist tomorrow at 19:00 #family" aria-label="Quick add, in plain words" :data-tip="`Quick add (${quickKey})`" maxlength="300" dir="auto" autocomplete="off"
+          @input="quickRead" @compositionend="quickRead" @keydown.enter.prevent="quickEnter" />
       </label>
       <p v-if="mode === 'new' && quickCals.length" class="cp-quick-cals" role="listbox" aria-label="Calendars">
         <button v-for="c in quickCals" :key="c.id" type="button" role="option" class="chip" @mousedown.prevent @click="quickCal(c)"><i :style="{ background: colorOf(c.color) }"></i>{{ c.name }}</button>
