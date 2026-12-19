@@ -75,6 +75,30 @@ async function hideDaySmooth(p) {
   res(full > 0 && early === 0, `phone: hiding a day's list, the bars come in only once the days have grown (${early} frames early)`);
 }
 
+// Phone: the month scrolls up and down by weeks (a finger), left and right still go a month; a day opened and hidden
+// again leaves the same weeks in view (R)
+async function phoneWeeks(p) {
+  const body = p.locator(".cal-view .mg.scroll .mg-body");
+  if (!(await body.count())) { res(false, "phone: the month is a page of weeks"); return; }
+  const c = await p.context().newCDPSession(p);
+  const t = (type, x, y) => c.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y }] });
+  const top = () => body.evaluate((b) => b.scrollTop);
+  const was = await top();
+  await t("touchStart", 200, 650); for (let y = 630; y >= 300; y -= 20) { await t("touchMove", 200, y); await p.waitForTimeout(16); } await t("touchEnd");
+  await p.waitForTimeout(900);
+  res((await top()) > was + 50, "phone: a finger scrolls the month's weeks up and down");
+  const title = await p.locator(".cal-title").innerText();
+  await t("touchStart", 330, 400); for (let x = 310; x >= 60; x -= 25) { await t("touchMove", x, 405); await p.waitForTimeout(16); } await t("touchEnd");
+  await p.waitForTimeout(900);
+  res((await p.locator(".cal-title").innerText()) !== title, "phone: a swipe sideways still goes to another month");
+  const first = () => body.evaluate((b) => { const y = b.getBoundingClientRect().top; return [...b.querySelectorAll(".mg-day")].find((d) => d.getBoundingClientRect().bottom > y + 2)?.dataset.day; });
+  const bb = await body.boundingBox(), before = await first();
+  await p.mouse.click(bb.x + bb.width / 2, bb.y + bb.height * 0.5); await p.waitForTimeout(900);
+  if (await p.locator(".dl-hide").count()) { await p.locator(".dl-hide").click(); await p.waitForTimeout(900); }
+  res((await first()) === before, "phone: a day opened and hidden leaves the same weeks in view");
+  await p.locator(".cal-today").first().click().catch(() => {});
+}
+
 async function arrows(p, name) {
   for (const [label] of [["Month"], ["Week"], ["Day"]]) {
     await p.locator(".cal-views [role=tab]", { hasText: label === "Week" ? /Week|3 days/ : new RegExp(`^${label}$`) }).first().click();
@@ -208,6 +232,7 @@ async function phoneMonth(p) {
     await arrows(phone, "phone");
     await noCarriedDay(phone, "phone");
     await hideDaySmooth(phone);
+    await phoneWeeks(phone);
     await pullTurn(phone);
     await settingsFit(phone);
     await phoneMonth(phone);

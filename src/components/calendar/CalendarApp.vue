@@ -63,7 +63,9 @@ function listAround(d) { d = startOfDay(d); list.from = addDays(d, -21); list.to
 listAround(Date.now());
 // The month on a computer is one page of weeks that scrolls (MonthGrid.vue: scroll): what's read is what's near what's
 // in sight (monthNear), and the bar names the month mostly in sight.
-const contMonth = computed(() => win.cview === "month" && !small.value);
+// the month as one page of weeks that scrolls up and down (a computer; a phone too, while no day is open under it, R)
+// (one grid the whole time: a phone's day opening or closing shrinks and grows its weeks, nothing is drawn anew)
+const contMonth = computed(() => win.cview === "month");
 const monthNear = ref(null);
 const range = computed(() => {
   if (win.cview === "month" && contMonth.value && monthNear.value) return monthNear.value;
@@ -326,6 +328,8 @@ async function toggleSource(s) {
 function step(n) {
   if (searching.value) closeSearch();
   if (win.cview === "agenda") { const m = new Date(list.top); m.setDate(1); listGo(addMonths(m.getTime(), n)); return; }
+  // (a phone's day open: the same day of the next month is picked, as before)
+  if (contMonth.value && small.value && dayShown.value) { at.value = addMonths(at.value, n); monthRef.value?.goTo(at.value); return; }
   if (contMonth.value) { const m = new Date(at.value); m.setDate(1); at.value = addMonths(startOfDay(m.getTime()), n); monthRef.value?.goTo(at.value); return; }
   if (win.cview === "month") at.value = addMonths(at.value, n);
   else at.value = addDays(at.value, n * (win.cview === "week" ? WEEK_DAYS() : win.cview === "day" ? 1 : 30));
@@ -333,7 +337,7 @@ function step(n) {
 }
 // the page of weeks scrolled to another month: the bar names it (and nothing scrolls back)
 let fromScroll = false;
-function monthInView(m) { fromScroll = true; at.value = m; nextTick(() => (fromScroll = false)); }
+function monthInView(m) { if (small.value && dayShown.value) return; fromScroll = true; at.value = m; nextTick(() => (fromScroll = false)); }
 // a day gone to otherwise (Today, the picker, the keys, a new event): the page scrolls there if it's out of sight
 watch(at, (v) => { if (contMonth.value && !fromScroll) monthRef.value?.goTo(v, { ifAway: true }); }, { flush: "post" });
 // Is today in what is on screen (for the month view: is this the current month)? Today only shows when not.
@@ -376,7 +380,7 @@ const dayShown = ref(false);
 // a day reached in Day or Week view isn't carried over, only today's mark shows. (e2e/smoke.cjs checks it.)
 const monthPicked = computed(() => (small.value && dayShown.value ? at.value : null));
 watch(() => win.cview, (v) => { if (v !== "month") dayShown.value = false; }); // (the day picked there isn't open on coming back)
-function pickSmall(d) { pickDay(d); dayShown.value = true; }
+function pickSmall(d) { pickDay(d); dayShown.value = true; nextTick(() => monthRef.value?.goTo(d)); } // (its month's weeks come into view as they shrink)
 // A drag down on the day's list (while it's scrolled to its top) takes it away like a sheet: the month grows with the
 // finger (the list gives up the room from its top, so nothing opens between them); let go far enough and the month
 // grows on to the whole screen, else it goes back.
@@ -419,13 +423,15 @@ let swapT = 0;
 const monthBody = () => monthRef.value?.$el?.querySelector?.(".mg-body");
 watch(dayShown, () => { monthFrom = grownFrom || (monthBody()?.getBoundingClientRect().height ?? 0); grownFrom = 0; }, { flush: "pre" });
 watch(dayShown, async () => {
-  const el = monthBody();
-  if (!el || !monthFrom || !small.value || !moves()) return;
+  if (!monthFrom || !small.value || !moves()) return;
   await nextTick();
+  // (after the change: closing a day's list brings back the page of weeks, a new grid, and that is the one that grows)
+  const el = monthBody();
+  if (!el) return;
   const to = el.getBoundingClientRect().height;
   if (Math.abs(to - monthFrom) < 2) return;
   // (growing back: the bars come in only once the days are nearly their full height, not while they still grow, R)
-  swapIn.value = to > monthFrom ? "grow" : "shrink"; clearTimeout(swapT); swapT = setTimeout(() => (swapIn.value = false), 500);
+  swapIn.value = to > monthFrom ? "grow" : "shrink"; clearTimeout(swapT); swapT = setTimeout(() => (swapIn.value = false), 600);
   // the same grid, its weeks sharing the height as it changes (calendar.css: .mg.dotted rows are 1fr)
   animate(el, [{ height: `${monthFrom}px` }, { height: `${to}px` }], { duration: 320, easing: EASE.drawer });
 });

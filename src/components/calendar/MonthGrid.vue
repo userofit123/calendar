@@ -3,7 +3,7 @@ import PrioreMark from "./PrioreMark.vue";
 import { hebrewDays, dimmed } from "../../core/viewPrefs.js";
 import { hebrewDate } from "../../lib/hebrewDate.js";
 import { isPrioreEvent } from "../../lib/priore.js";
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useDayDrag } from "../../lib/dayDrag.js";
 import { shiftedDays } from "../../lib/calendarMove.js";
 import { monthDays, eventsOn, isLong, span, timeOf, colorOf, sameDay, startOfDay, startOfWeek, weekStart, addDays, addMonths } from "../../lib/calendar.js";
@@ -14,7 +14,7 @@ import { monthDays, eventsOn, isLong, span, timeOf, colorOf, sameDay, startOfDay
 // dots: a phone's month: each day a number and up to three dots in its calendars' colours (its events are listed under
 // the month), roomy rows, no lines, and no sixth week that is all next month.
 const props = defineProps({ month: Number, events: Array, selected: Number, rows: { type: Number, default: 3 }, compact: Boolean, dots: Boolean, noMore: Boolean, canMove: Function, min: Number, scroll: Boolean });
-// scroll: the weeks as one page that scrolls (a computer's month view), not a month at a time. view: the month mostly
+// scroll: the weeks as one page that scrolls (the month view, on a computer and a phone), not a month at a time. view: the month mostly
 // in sight changed (its first day); range: the days near what's in sight, to read their events ([from, to)).
 // min: days before it are shown dimmed and can't be picked (a form's end day).
 // pick: a day clicked (or Enter); move: the arrow keys went to a day (the view follows it to another month); open: an event.
@@ -27,6 +27,7 @@ const body = ref(null);
 const room = ref(null);
 const PIP = 5, PIP_GAP = 3; // calendar.css .mg-pips
 function measure() {
+  if (held != null) return; // (not while a phone's day opens or closes: the days fill in once their size is settled)
   const cell = body.value?.querySelector(".mg-day"), n = cell?.querySelector(".mg-n");
   if (!cell || !n) return;
   const cs = getComputedStyle(cell), gap = parseFloat(cs.rowGap) || 0;
@@ -45,7 +46,9 @@ const fits = (count) => {
 // ---- One page of weeks (scroll) ----
 // A stretch of weeks is drawn (WIN of them), the month in view about in its middle; scrolled near either end, more weeks
 // come on that side (and as many go from the other, so the page stays light), the view staying where it was.
-const WIN = 60, MORE = 26, NEAR = 8;
+// (a phone draws fewer at a time: drawing them all at once held its screen up for a moment, R)
+const narrow = typeof innerWidth === "number" && innerWidth < 700;
+const WIN = narrow ? 22 : 60, MORE = narrow ? 8 : 26, NEAR = narrow ? 4 : 8;
 const first = ref(0); // the first week drawn (its first day)
 const rowH = ref(0); // a week's height: a fifth of what's in sight
 const firstOf = (t) => { const d = new Date(t); d.setDate(1); return startOfDay(d.getTime()); };
@@ -75,13 +78,16 @@ const inMonth = (d) => { const a = new Date(d), b = new Date(props.month); retur
 const monthShort = new Intl.DateTimeFormat(undefined, { month: "short" });
 const dayNum = (d) => { const t = new Date(d); return props.scroll && t.getDate() === 1 ? `${monthShort.format(t)} 1` : t.getDate(); };
 
+const roomOf = (b) => b.clientHeight; // the room the weeks have
 let lastView = 0, lastRange = "", frame = 0, steering = 0;
 function sizeRows() {
   const b = body.value;
   if (!props.scroll || !b) return;
-  const h = Math.max(96, Math.round(b.clientHeight / 5));
-  if (h === rowH.value) return;
-  const top = b.scrollTop / (rowH.value || h); // (the same week stays at the top)
+  // (a phone's day open under it, noMore: six short weeks share the room, as the month's weeks did)
+  // (a phone: no least height, so the weeks grow and shrink smoothly with the room as a day's list closes or opens)
+  const h = props.noMore ? roomOf(b) / 6 : narrow ? roomOf(b) / 5 : Math.max(96, Math.round(roomOf(b) / 5));
+  if (Math.abs(h - rowH.value) < 0.5) return;
+  const top = held ?? b.scrollTop / (rowH.value || h); // (the same week stays at the top)
   rowH.value = h;
   b.style.setProperty("--mg-row", `${h}px`);
   b.scrollTop = top * h;
@@ -91,7 +97,7 @@ function looked() {
   frame = 0;
   const b = body.value;
   if (!props.scroll || !b || !rowH.value) return;
-  const top = b.scrollTop / rowH.value, rows = b.clientHeight / rowH.value;
+  const top = b.scrollTop / rowH.value, rows = roomOf(b) / rowH.value;
   const mid = addDays(first.value, Math.floor(top + rows / 2) * 7 + 3);
   const m = firstOf(mid);
   if (m !== lastView && !steering) { lastView = m; emit("view", m); }
@@ -101,14 +107,26 @@ function looked() {
   const key = `${from}-${to}`;
   if (key !== lastRange) { lastRange = key; emit("range", [from, to]); }
   // near an end: more weeks on that side
+  if (held != null) return;
   if (top < NEAR) grow(-1);
   else if (top + rows > WIN - NEAR) grow(1);
 }
-function grow(side) {
+// A phone's day opening or closing (noMore): the room changes before the weeks do, and the page would be clamped to
+// its old end on the way (the weeks then off by a part of one, R). The week at the top is held until the change is over.
+let held = null, heldT = 0;
+watch(() => props.noMore, () => {
   const b = body.value;
+  if (!props.scroll || !b || !rowH.value) return;
+  held ??= b.scrollTop / rowH.value;
+  clearTimeout(heldT); heldT = setTimeout(() => { held = null; looked(); measure(); }, 330); // (the glide takes 320ms, CalendarApp.vue)
+  // each frame meanwhile, the held week back at the top (the browser may have clamped the page while it changed size)
+  const keep = () => { const x = body.value; if (held == null || !x) return; const want = held * rowH.value; if (Math.abs(x.scrollTop - want) > 0.5) x.scrollTop = want; requestAnimationFrame(keep); };
+  nextTick(keep);
+}, { flush: "pre" });
+function grow(side) {
+  const b = body.value, top = b.scrollTop / rowH.value - side * MORE; // (in weeks: the rows may be changing height)
   first.value = addDays(first.value, side * MORE * 7);
-  const by = side * MORE * rowH.value;
-  nextTick(() => { b.scrollTop -= by; }); // (once they are drawn: the weeks in sight stay put)
+  nextTick(() => { b.scrollTop = top * rowH.value; }); // (once they are drawn: the weeks in sight stay put)
 }
 function onScroll() { if (!frame) frame = requestAnimationFrame(looked); }
 // Go to a month (or a day's month): its first week at the top. smooth: glide there (when it's near). If (ifAway) the
@@ -118,7 +136,7 @@ function goTo(t, { smooth = true, ifAway = false } = {}) {
   if (!props.scroll || !b || !rowH.value) return;
   if (ifAway) {
     const row = wks(first.value, weekOf(t)), top = b.scrollTop / rowH.value;
-    if (row >= top - 0.01 && row + 1 <= top + b.clientHeight / rowH.value + 0.01) return;
+    if (row >= top - 0.01 && row + 1 <= top + roomOf(b) / rowH.value + 0.01) return;
   }
   let row = wks(first.value, weekOf(firstOf(t)));
   if (row < NEAR || row > WIN - NEAR - 6) { first.value = addDays(weekOf(firstOf(t)), -MORE * 7); row = MORE; smooth = false; }
