@@ -12,6 +12,7 @@ import { createPrioreKeys } from "./prioreKeys.js";
 import { createReminders } from "./reminders.js";
 import { createDevices } from "./devices.js";
 import { createRelease } from "./release.js";
+import { createGeo } from "./geo.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT ?? 8080);
@@ -72,6 +73,7 @@ const reminders = createReminders(DATA, { calendar });
 const devices = createDevices(DATA, { auth, reminders });
 // The newest release, so the apps can say there is a newer version (Settings → This device).
 const VERSION = JSON.parse(fs.readFileSync(path.join(here, "..", "package.json"), "utf8")).version;
+const geo = createGeo(DATA);
 const release = createRelease(DATA, { current: VERSION, isAdmin: (u) => auth.list().some((x) => x.id === u && x.admin) });
 
 // Other apps and the Android app ask from another origin, so every answer says it may be read. A browser never sends
@@ -141,7 +143,7 @@ const server = (TLS ? (h) => https.createServer({ ...TLS, minVersion: "TLSv1.2" 
   if (req.method === "OPTIONS") { res.writeHead(204, { ...CORS, "access-control-max-age": "7200" }); return res.end(); }
   const key = `${req.method} ${url.pathname}`;
   if (auth.off && url.pathname.startsWith("/api/") && !fromApp(req) && !byKey[key]?.(req, url)) return send(res, 403, { error: "not-from-app" });
-  const route = routes[key] ?? calendar[key] ?? reminders[key] ?? devices[key] ?? release[key] ?? prioreKeys[key] ?? auth.routes[key];
+  const route = routes[key] ?? calendar[key] ?? reminders[key] ?? devices[key] ?? release[key] ?? geo[key] ?? prioreKeys[key] ?? auth.routes[key];
   if (route) {
     // Everything needs a signed-in person, except signing in itself, and apps sending events with their key.
     req.user = auth.who(req, url);

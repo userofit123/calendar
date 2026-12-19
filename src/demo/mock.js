@@ -47,6 +47,8 @@ export async function answer(path, search, init = {}) {
   const key = `${method} ${path}`;
   if (key === "GET /api/auth/status") return json(200, { mode: "off", setup: false, user: ME, via: "off" });
   if (path.startsWith("/api/auth/")) return json(200, { ok: true });
+  // places in the demo: one pretend point (the real server asks OpenStreetMap, server/geo.js)
+  if (key === "GET /api/geo") return json(200, { found: { lat: 51.5074, lon: -0.1278, label: "Demo place" } });
   const route = routes[key];
   if (!route) return json(404, { error: "not-found" });
   const req = { method, headers: {}, user: ME, bodyText: typeof init.body === "string" ? init.body : "", on() {} };

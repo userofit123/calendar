@@ -5,6 +5,8 @@ import android.net.Uri;
 import android.util.Base64;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
@@ -29,6 +31,23 @@ public class CalendarIncomingPlugin extends Plugin {
         String url = addressOf(c, intent);
         if (url == null) return;
         if (live != null) live.send(url); else pending = url;
+    }
+
+    /**
+     * A place to go to (EventMap.vue, Navigate): a geo: address handed to the phone, which asks which app to use
+     * (Google Maps, Waze or another), every time. Only geo: addresses.
+     */
+    @PluginMethod
+    public void navigate(PluginCall call) {
+        String url = call.getString("url", "");
+        if (!url.startsWith("geo:")) { call.reject("not a place"); return; }
+        try {
+            Intent view = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+            Intent pick = Intent.createChooser(view, "Navigate with");
+            pick.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(pick);
+            call.resolve();
+        } catch (Exception e) { call.reject("no app for places"); }
     }
 
     private void send(String url) {

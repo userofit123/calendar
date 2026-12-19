@@ -7,6 +7,7 @@ import { createCalendar } from "../../server/calendar.js";
 import { createReminders } from "../../server/reminders.js";
 import { createPrioreKeys } from "../../server/prioreKeys.js";
 import { createRelease } from "../../server/release.js";
+import { createGeo } from "../../server/geo.js";
 
 const DATA = "/data";
 const ME = { id: "me", name: "Me", admin: true };
@@ -29,7 +30,8 @@ const ready = load().then(() => {
     keys: prioreKeys, isAdmin: () => true });
   const reminders = createReminders(DATA, { calendar });
   const release = createRelease(DATA, { current: import.meta.env.VITE_APP_VERSION ?? "", isAdmin: () => true });
-  routes = { ...prioreKeys, ...release, ...reminders, ...calendar }; // the first one wins, as on the server
+  const geo = createGeo(DATA);
+  routes = { ...prioreKeys, ...release, ...geo, ...reminders, ...calendar }; // the first one wins, as on the server
   for (const k of Object.keys(routes)) if (!/^[A-Z]+ \/api\//.test(k)) delete routes[k];
 });
 

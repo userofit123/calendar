@@ -2,6 +2,7 @@
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { call } from "../../core/server.js";
 import PrioreTask from "../priore/PrioreTask.vue";
+import EventMap from "./EventMap.vue";
 import Icon from "../Icon.vue";
 import DateField from "../fields/DateField.vue";
 import TimeField from "../fields/TimeField.vue";
@@ -210,7 +211,9 @@ const MSG = {
       <h2 :class="{ none: !ev.title }"><i :style="{ background: colorOf(ev.color) }"></i><span dir="auto">{{ ev.title || "(No title)" }}</span></h2>
       <p class="cp-row"><Icon name="clock" :size="16" /><span>{{ ev.task ? "Due " : "" }}{{ whenText(ev) }}<small>{{ soon }}{{ ev.rep ? " · Repeats" : "" }}</small></span></p>
       <p v-if="ev.where" class="cp-row"><Icon name="pin" :size="16" /><span dir="auto">{{ ev.where }}</span>
-        <a v-if="whereLink" class="btn ghost sm cp-go" :href="whereLink.href" target="_blank" rel="noopener noreferrer">{{ whereLink.label }}<Icon name="external" :size="13" /></a></p>
+        <a v-if="whereLink?.label === 'Join'" class="btn ghost sm cp-go" :href="whereLink.href" target="_blank" rel="noopener noreferrer">{{ whereLink.label }}<Icon name="external" :size="13" /></a></p>
+      <!-- a place that isn't a web address: on a small map, with Enlarge and Navigate -->
+      <EventMap v-if="whereLink && whereLink.label !== 'Join'" :key="ev.where" :place="ev.where.trim()" />
       <p v-if="zoneTimes" class="cp-row"><Icon name="auto" :size="16" /><span>{{ zoneTimes }}<small>Its own time zone</small></span></p>
       <p v-if="src" class="cp-row"><Icon name="calendar" :size="16" /><span>{{ src.name }}<small>{{ KIND[src.kind] }}</small></span></p>
       <p v-if="shownAlarms" class="cp-row"><Icon name="bell" :size="16" /><span>{{ shownAlarms }}<small v-if="!remind.on">Reminders are off on this device</small></span></p>
