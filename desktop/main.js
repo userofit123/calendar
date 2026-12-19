@@ -280,7 +280,7 @@ ipcMain.handle("update-download", async (e) => {
 // could hold it (the one-window lock, so the new one isn't turned away as a second copy; the icon by the clock) and,
 // once the installer has run, leaves for sure. If the install can't run (the system's password prompt was closed, the
 // file is gone), it says why and stays as it was.
-ipcMain.handle("update-install", (e) => {
+ipcMain.handle("update-install", async (e) => {
   const u = fromApp(e) ? getUpdater() : null;
   if (!u) return { ok: false, error: "This copy of Calendar can't update itself." };
   let failed = null;
@@ -297,6 +297,15 @@ ipcMain.handle("update-install", (e) => {
     app.requestSingleInstanceLock();
     if (hadTray) setTray(true);
     updateLog(`install failed: ${String(failed?.message ?? failed ?? "not started")}`);
+    // Linux .rpm or .deb: the system's password prompt may not come (Fedora's pkexec can turn the app away, code 127).
+    // Then the downloaded package goes to the system's own software installer (GNOME Software, Discover), which
+    // asks for the password itself: Install there, then Calendar opens as the new version.
+    const file = process.platform === "linux" ? u.downloadedUpdateHelper?.file : null;
+    if (file && /\.(rpm|deb)$/i.test(file) && fs.existsSync(file)) {
+      const opened = await shell.openPath(file).catch((err) => String(err?.message ?? err));
+      updateLog(opened ? `handing to the software installer failed: ${opened}` : `handed to the software installer: ${file}`);
+      if (!opened) return { ok: false, handed: true };
+    }
     return { ok: false, error: String(failed?.message ?? "The installer didn't start.").replace(/^Error: /, "").slice(0, 200) };
   }
   updateLog("installing, restarting");

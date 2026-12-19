@@ -94,6 +94,8 @@ export async function installUpdate() {
   if (desktopUp()) {
     // (it restarts by itself; an answer back means it couldn't, and why)
     const r = await desktopUp().install().catch((e) => ({ ok: false, error: String(e?.message ?? e) }));
+    // Linux: the system's software installer opened with the update (the app's own install couldn't ask for the password)
+    if (r?.handed) { toast("Install the update in your software installer", { message: `It opened with Calendar ${update.latest || "the new version"}. Choose Install there, then close and open Calendar again.`, life: 20000 }); return; }
     if (r && r.ok === false) toast("The update couldn't be installed", { message: `${r.error} You can also install it from the release page.`, action: update.url ? { label: "Release page", run: openRelease } : null, level: "warn", life: 15000 });
     return;
   }
