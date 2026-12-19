@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { call } from "../../core/server.js";
 import Icon from "../Icon.vue";
 import MonthGrid from "./MonthGrid.vue";
+import PeriodPicker from "./PeriodPicker.vue";
 import EventPanel from "./EventPanel.vue";
 import { phone } from "../../core/device.js";
 import { theme, isDark } from "../../core/theme.js";
@@ -266,6 +267,10 @@ function slideView() {
 }
 watch(() => win.cview, () => nextTick(() => animate(shown(), [{ opacity: 0, transform: `translateY(${movePx(8)}px)` }, { opacity: 1, transform: "none" }], { duration: 220 })));
 function pickDay(d) { at.value = d; }
+// the period's name pressed: a picker to go to any month, year or day (PeriodPicker.vue)
+const picking = ref(false);
+function titleKey(e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); picking.value = !picking.value; } }
+function closePicker() { picking.value = false; nextTick(() => titleEl.value?.focus({ preventScroll: true })); }
 // A day picked in the side's small month: on a narrow window the side closes, so the day is in view.
 function pickMini(d) { pickDay(d); if (narrow.value) sideOpen.value = false; }
 // The phone's month: at first the whole screen, each day with its events' names; a tap on a day makes the month
@@ -881,7 +886,7 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
       <button class="ib sm cal-prev" aria-label="Back" data-tip="←" @click="step(-1)"><Icon name="chevronl" :size="18" /></button>
       <!-- the period stays while searching: a wide bar puts the search box in its place (CSS), a narrow one in the
            search button's place on the second line -->
-      <h2 ref="titleEl" class="cal-title" aria-live="polite"><span class="sr-only">{{ title }}</span><span class="cal-name" aria-hidden="true">{{ titleCut ? shortTitle : title }}</span>
+      <h2 ref="titleEl" class="cal-title" aria-live="polite" role="button" tabindex="0" aria-haspopup="dialog" :aria-expanded="picking" data-tip="Go to a date" @click="picking = !picking" @keydown="titleKey"><span class="sr-only">{{ title }}</span><span class="cal-name" aria-hidden="true">{{ titleCut ? shortTitle : title }}</span>
         <!-- every name of this view, unseen: the title is as wide as the longest, so the arrows beside it stay put from page to page -->
         <span class="cal-name-view" aria-hidden="true"><template v-for="t in viewNames" :key="t">{{ t }}<br /></template></span>
         <!-- hidden copies, measured by fitBar: the whole name on show at two lines' size, and every name at one line's -->
@@ -905,6 +910,7 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
       </nav>
       <button class="btn filled sm cal-new" data-tip="Shortcut: N" @click="newEvent()"><Icon name="plus" :size="16" /><span>New event</span></button>
     </header>
+    <PeriodPicker v-if="picking" :at="at" :anchor="titleEl" @go="pickDay" @close="closePicker" />
 
     <div class="cal-main" :style="appShift">
 
