@@ -93,7 +93,12 @@ export async function getUpdate() {
 }
 export async function installUpdate() {
   if (self.state !== "ready") return;
-  if (desktopUp()) return desktopUp().install();
+  if (desktopUp()) {
+    // (it restarts by itself; an answer back means it couldn't, and why)
+    const r = await desktopUp().install().catch((e) => ({ ok: false, error: String(e?.message ?? e) }));
+    if (r && r.ok === false) toast("The update couldn't be installed", { message: `${r.error} You can also install it from the release page.`, action: update.url ? { label: "Release page", run: openRelease } : null, level: "warn", life: 15000 });
+    return;
+  }
   try { await droid().install({ path: staged }); }
   catch (e) {
     if (/allow/.test(String(e?.message ?? e))) toast("Allow Calendar to install its updates", { message: "Turn on \"Allow from this source\", come back, then choose Install again.", life: 15000 });

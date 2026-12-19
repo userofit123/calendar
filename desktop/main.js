@@ -234,6 +234,7 @@ function getUpdater() {
   if (!updater) {
     ({ autoUpdater: updater } = require("electron-updater"));
     updater.autoDownload = false;
+    updater.logger = { info: (m) => updateLog(m), warn: (m) => updateLog(`warn: ${m}`), error: (m) => updateLog(`error: ${m}`), debug: () => {} };
     updater.autoInstallOnAppQuit = false;
     updater.on("download-progress", (p) => {
       win?.setProgressBar(p.total > 0 ? p.percent / 100 : -1);
@@ -241,6 +242,14 @@ function getUpdater() {
     });
   }
   return updater;
+}
+// What the updater did, kept in update.log beside the app's settings (the last 200 lines), to see why an update failed.
+function updateLog(line) {
+  try {
+    const f = path.join(app.getPath("userData"), "update.log");
+    const old = fs.existsSync(f) ? fs.readFileSync(f, "utf8").split("\n").slice(-199) : [];
+    fs.writeFileSync(f, [...old, `${new Date().toISOString()} ${String(line).slice(0, 500)}`].join("\n"));
+  } catch {}
 }
 // held here: a notification that is garbage-collected loses its click
 let updateNotice = null;
@@ -265,7 +274,34 @@ ipcMain.handle("update-download", async (e) => {
     return v;
   } catch (err) { win?.setProgressBar(-1); throw new Error(String(err?.message ?? err).slice(0, 200)); }
 });
-ipcMain.handle("update-install", (e) => { const u = fromApp(e) ? getUpdater() : null; if (!u) return; quitting = true; u.quitAndInstall(false, true); });
+// "Restart to update": one press installs it and starts the new version. The old one lets go of everything that
+// could hold it (the one-window lock, so the new one isn't turned away as a second copy; the icon by the clock) and,
+// once the installer has run, leaves for sure. If the install can't run (the system's password prompt was closed, the
+// file is gone), it says why and stays as it was.
+ipcMain.handle("update-install", (e) => {
+  const u = fromApp(e) ? getUpdater() : null;
+  if (!u) return { ok: false, error: "This copy of Calendar can't update itself." };
+  let failed = null;
+  const onError = (err) => { failed = err; };
+  u.on("error", onError);
+  quitting = true;
+  app.releaseSingleInstanceLock();
+  const hadTray = !!tray;
+  setTray(false);
+  try { u.quitAndInstall(false, true); } catch (err) { failed = err; }
+  u.removeListener("error", onError);
+  if (failed || !u.quitAndInstallCalled) {
+    quitting = false;
+    app.requestSingleInstanceLock();
+    if (hadTray) setTray(true);
+    updateLog(`install failed: ${String(failed?.message ?? failed ?? "not started")}`);
+    return { ok: false, error: String(failed?.message ?? "The installer didn't start.").replace(/^Error: /, "").slice(0, 200) };
+  }
+  updateLog("installing, restarting");
+  // the updater quits the app itself; whatever might still hold it, it goes now
+  setTimeout(() => { for (const w of BrowserWindow.getAllWindows()) w.destroy(); app.exit(0); }, 1500);
+  return { ok: true };
+});
 
 // opened again while it runs (Linux, Windows): its arguments are what it was opened with
 app.on("second-instance", (_e, argv) => { const items = incomingOf(argv.slice(1)); if (items.length) deliver(items); else showWindow(); });

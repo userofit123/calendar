@@ -460,6 +460,16 @@ html[data-mode="dark"] .mg:not(.compact) .mg-day.out { background: color-mix(in 
 .cal-panel.cp-leave-to { opacity: 0; transform: translateX(var(--move)); }
 [dir=rtl] .cal-panel.cp-leave-to { transform: translateX(calc(var(--move) * -1)); }
 .cal.has-panel .cal-panel.cp-leave-active { transition: none; }
+/* a wide window (R): the panel only slides, straight in from the right and back out, carried by its column opening
+   and closing (.cal-main above); what's in it is there all along, with no fade or shrinking. Closing, it stays whole
+   until its column has shut. */
+@container cal (min-width: 861px) {
+  @starting-style { .cal-panel, [dir=rtl] .cal-panel { opacity: 1; transform: none; } }
+  .cal-panel.cp-leave-active { transition: visibility 0s linear calc(var(--dur-3) * .7); }
+  .cal-panel.cp-leave-to, [dir=rtl] .cal-panel.cp-leave-to { opacity: 1; transform: none; visibility: hidden; }
+  .cal.has-panel .cal-panel.cp-leave-active { transition: none; }
+  .cp-show > * { animation: none; }
+}
 .cal-panel:focus { outline: none; }
 .cal-panel:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
 .cal-panel > header { display: flex; align-items: center; justify-content: space-between; min-height: 34px; }
