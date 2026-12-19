@@ -372,6 +372,10 @@ function pickMini(d) { pickDay(d); if (narrow.value) sideOpen.value = false; }
 // The phone's month: at first the whole screen, each day with its events' names; a tap on a day makes the month
 // smaller, with that day's events listed under it. Back (or Escape) goes back to the whole month.
 const dayShown = ref(false);
+// RULE (R): the month marks no day as picked unless it was picked in the month itself (a phone's day, its list open):
+// a day reached in Day or Week view isn't carried over, only today's mark shows. (e2e/smoke.cjs checks it.)
+const monthPicked = computed(() => (small.value && dayShown.value ? at.value : null));
+watch(() => win.cview, (v) => { if (v !== "month") dayShown.value = false; }); // (the day picked there isn't open on coming back)
 function pickSmall(d) { pickDay(d); dayShown.value = true; }
 // A drag down on the day's list (while it's scrolled to its top) takes it away like a sheet: the month grows with the
 // finger (the list gives up the room from its top, so nothing opens between them); let go far enough and the month
@@ -420,7 +424,8 @@ watch(dayShown, async () => {
   await nextTick();
   const to = el.getBoundingClientRect().height;
   if (Math.abs(to - monthFrom) < 2) return;
-  swapIn.value = true; clearTimeout(swapT); swapT = setTimeout(() => (swapIn.value = false), 400);
+  // (growing back: the bars come in only once the days are nearly their full height, not while they still grow, R)
+  swapIn.value = to > monthFrom ? "grow" : "shrink"; clearTimeout(swapT); swapT = setTimeout(() => (swapIn.value = false), 500);
   // the same grid, its weeks sharing the height as it changes (calendar.css: .mg.dotted rows are 1fr)
   animate(el, [{ height: `${monthFrom}px` }, { height: `${to}px` }], { duration: 320, easing: EASE.drawer });
 });
@@ -1149,7 +1154,7 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
           <b aria-live="polite">{{ miniTitle }}</b>
           <button class="ib sm" aria-label="Month after" @click="mini = addMonths(mini, 1)"><Icon name="chevron" :size="16" /></button>
         </div>
-        <MonthGrid ref="miniEl" class="cal-mini" :month="mini" :events="events" :selected="at" compact @pick="pickMini" @move="pickDay" />
+        <MonthGrid ref="miniEl" class="cal-mini" :month="mini" :events="events" :selected="win.cview === 'month' ? null : at" compact @pick="pickMini" @move="pickDay" />
       </div>
       <section ref="listEl" class="cal-list" aria-labelledby="cal-yours">
         <h3 id="cal-yours">Calendars</h3>
@@ -1260,7 +1265,7 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
           </template>
         </div>
 
-        <MonthGrid v-else-if="win.cview === 'month'" ref="monthRef" :key="contMonth ? 'page' : 'months'" :scroll="contMonth" @view="monthInView" @range="(r) => (monthNear = r)" :month="at" :events="events" :selected="contMonth ? null : at" :rows="4" :no-more="small && dayShown" :class="{ 'w-loading': state === 'wait', named: small && !dayShown, 'swap-in': swapIn }" :can-move="movable" @add="(d) => newEvent(d)" @pick="(d) => (small ? pickSmall(d) : openDay(d))" @move="pickDay" @open="openEvent" @shift="shift" />
+        <MonthGrid v-else-if="win.cview === 'month'" ref="monthRef" :key="contMonth ? 'page' : 'months'" :scroll="contMonth" @view="monthInView" @range="(r) => (monthNear = r)" :month="at" :events="events" :selected="monthPicked" :rows="4" :no-more="small && dayShown" :class="{ 'w-loading': state === 'wait', named: small && !dayShown, 'swap-in': swapIn, 'swap-grow': swapIn === 'grow' }" :can-move="movable" @add="(d) => newEvent(d)" @pick="(d) => (small ? pickSmall(d) : openDay(d))" @move="pickDay" @open="openEvent" @shift="shift" />
 
         <div v-else-if="win.cview === 'week' || win.cview === 'day'" class="cal-week" :class="{ z2: zone2 }" :style="{ '--cols': cols.length, '--hour': HOUR + 'px' }">
           <div class="wk-heads">

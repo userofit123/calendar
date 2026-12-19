@@ -5,7 +5,7 @@ import PrioreMark from "./PrioreMark.vue";
 import { isPrioreEvent } from "../../lib/priore.js";
 import { call } from "../../core/server.js";
 import { useBack } from "../../core/back.js";
-import { weekReview, weekKey, FREE_FROM, FREE_TO } from "../../lib/weekReview.js";
+import { weekReview, weekKey, reviewDay, FREE_FROM, FREE_TO } from "../../lib/weekReview.js";
 import { weekReviewOn, dimmed } from "../../core/viewPrefs.js";
 import { addDays, startOfDay, startOfWeek, weekStart, eventsOn, span, timeOf, colorOf, sameDay } from "../../lib/calendar.js";
 
@@ -56,7 +56,7 @@ useBack(() => open.value, close);
 
 // the first day's note: this week's review, once (the week starting as Settings says, R)
 onMounted(async () => {
-  if (!weekReviewOn.value || (new Date().getDay() - weekStart + 7) % 7 > 1 || localStorage.getItem(SEEN) === weekKey(startOfWeek(Date.now()))) return;
+  if (!weekReviewOn.value || !reviewDay(Date.now(), weekStart) || localStorage.getItem(SEEN) === weekKey(startOfWeek(Date.now()))) return;
   if (await load()) nudge.value = true;
 });
 function skip() { nudge.value = false; seen(); }
