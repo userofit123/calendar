@@ -11,6 +11,8 @@ if (cap?.getPlatform?.() === "android" && !window.calendarApp) {
     ...(window.calendarPhone ? { local: window.calendarPhone } : {}),
     // links to other sites open in the phone's browser, over the app
     openLink: (url) => P("Browser")?.open({ url }),
+    // a place, to the phone's choice of map or navigation app (CalendarIncomingPlugin.navigate)
+    navigate: (url) => P("CalendarIncoming")?.navigate?.({ url }),
   };
 
   // The page runs behind clear status and navigation bars (CalendarBarsPlugin), so its own background shows under the
