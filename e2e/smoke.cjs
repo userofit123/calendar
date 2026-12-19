@@ -52,6 +52,8 @@ async function settingsFit(p) {
       .filter((e) => (e.matches(".seg > button") && !e.closest("[role=tablist]") && e.scrollWidth > e.clientWidth + 1) || e.getBoundingClientRect().right > innerWidth + 1)
       .map((e) => e.textContent.trim().slice(0, 24)));
     res(!bad.length, `phone, 360 wide, Settings > ${n.trim()}: everything fits${bad.length ? " (" + bad.join(", ") + ")" : ""}`);
+    const tabsOff = await p.evaluate(() => { const nav = document.querySelector(".set-nav"); return nav.scrollWidth > nav.clientWidth + 1 || [...nav.querySelectorAll(".set-navb")].some((b) => { const r = b.getBoundingClientRect(); return r.left < -0.5 || r.right > innerWidth + 0.5; }); });
+    res(!tabsOff, `phone, 360 wide, Settings > ${n.trim()}: every page's tab in sight, none cut at the edges`);
   }
   await p.keyboard.press("Escape"); await p.waitForTimeout(300);
   await p.setViewportSize(was);
