@@ -468,7 +468,16 @@ html.phone .cp-sw { width: 34px; height: 34px; } /* like the calendar swatches i
 /* Cancel and Add / Save stay at the panel's foot while the form scrolls, on its ground with a line above (M-15, D-14) */
 .cal-panel:has(> .cp-form) { padding-bottom: 0; --cp-foot: linear-gradient(var(--panel), var(--panel)), var(--bg); --cp-foot-pb: 16px; }
 .cp-form > :is(.cp-btns, .cp-which):last-child { position: sticky; bottom: 0; z-index: 2; margin-inline: -18px; padding: 12px 18px var(--cp-foot-pb);
-  background: var(--cp-foot); border-top: 1px solid var(--ol); }
+  background: none; border-top: 1px solid transparent; }
+/* No band of its own (R): the row sits on the panel. Only while fields are scrolled under it does it take the
+   panel's ground and a line, and it drops both again at the form's end. A form that fits never shows them. */
+@supports (animation-timeline: scroll()) {
+  .cp-form > :is(.cp-btns, .cp-which):last-child { animation: cp-foot linear both; animation-timeline: scroll(nearest block); }
+}
+@keyframes cp-foot {
+  0%, 94% { background: var(--cp-foot); border-top-color: var(--ol); }
+  100% { background: none; border-top-color: transparent; }
+}
 .cp-when { display: grid; gap: 10px; container: cpwhen / inline-size; }
 /* The day and the time (the app's own pickers) keep at least 150px and 120px, room for "Thu, Dec 17, 2026" and
    "12:45 PM" at 14px. With the 56px name that's 342px: in a narrower form the name goes above, and only under 278px do
