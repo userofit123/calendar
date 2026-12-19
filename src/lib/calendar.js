@@ -31,7 +31,7 @@ export const colorOf = (n) => (typeof n === "string" && /^#[0-9a-f]{6}$/i.test(n
 export const TIMED_REMINDERS = [0, 5, 10, 15, 30, 60, 120, 1440, 2880, 10080];
 // a whole day's: on the day at 9:00 (-540), the day before at 18:00 (360) or 9:00 (900), two days or a week before at 9:00
 export const DAY_REMINDERS = [-540, 360, 900, 2340, 9540];
-const clock = (min) => new Date(2000, 0, 1, 0, min).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+const clock = (min) => new Date(2000, 0, 1, 0, min).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", ...hourOpts });
 export function reminderText(min, allDay = false) {
   if (allDay) {
     const days = Math.ceil(min / 1440), at = days * 1440 - min;
@@ -121,10 +121,25 @@ export const atTime = (key, hm = "00:00") => { const m = /^(\d{4})-(\d{2})-(\d{2
 export const fromKey = (s) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s ?? ""); return m ? new Date(+m[1], m[2] - 1, +m[3]).getTime() : null; };
 
 // The first day of the week, from the language's region (Monday in most of the world, Sunday in the US, Japan...).
-export const weekStart = (() => {
+export const autoWeekStart = (() => {
   try { const w = new Intl.Locale(navigator.language).getWeekInfo?.() ?? new Intl.Locale(navigator.language).weekInfo; if (w?.firstDay) return w.firstDay % 7; } catch {}
   return /-(US|CA|IL|JP|BR|MX|PH|KR|TW|IN|ZA|SA)$/i.test(navigator.language ?? "") || navigator.language === "en" ? 0 : 1;
 })();
+// ...or as chosen in Settings > Appearance ("auto", or "0" Sunday, "1" Monday, "6" Saturday), on this device. The
+// whole calendar is drawn from it, so a new choice starts the app again.
+const WEEK_START = "calendar:week-start";
+export const weekStartChoice = (() => { try { return globalThis.localStorage?.getItem(WEEK_START) ?? "auto"; } catch { return "auto"; } })();
+export const weekStart = ["0", "1", "6"].includes(weekStartChoice) ? Number(weekStartChoice) : autoWeekStart;
+// The time's form: as the device's language has it ("auto"), or "24" (14:30) or "12" (2:30 PM), chosen in Settings >
+// Appearance for the whole account (core/clock.js keeps every device to it). hourOpts: what a time's format adds.
+const CLOCK = "calendar:clock";
+export const clockChoice = (() => { try { return globalThis.localStorage?.getItem(CLOCK) ?? "auto"; } catch { return "auto"; } })();
+export const hourOpts = clockChoice === "24" ? { hourCycle: "h23" } : clockChoice === "12" ? { hour12: true } : {};
+export function keepClock(v) { try { if (!v || v === "auto") localStorage.removeItem(CLOCK); else localStorage.setItem(CLOCK, v); } catch {} }
+export function setWeekStart(v) {
+  try { if (v === "auto") localStorage.removeItem(WEEK_START); else localStorage.setItem(WEEK_START, String(v)); } catch {}
+  location.reload();
+}
 export const startOfWeek = (t) => { const d = new Date(startOfDay(t)); return addDays(d.getTime(), -((d.getDay() - weekStart + 7) % 7)); };
 
 // The 6 weeks a month grid shows (always 6 rows, so the grid doesn't jump from month to month).
@@ -194,7 +209,7 @@ export function layoutDay(list, d) {
   return items;
 }
 
-const tf = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+const tf = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit", ...hourOpts });
 export const timeOf = (t) => tf.format(t);
 // A time never breaks across lines ("3:00" here, "PM" on the next): its own spaces don't break, the ones around it do.
 const timeNb = (t) => timeOf(t).replace(/\s/g, "\u00a0");

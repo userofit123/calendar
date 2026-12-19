@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import Icon from "../Icon.vue";
 import { call } from "../../core/server.js";
 import { useBack } from "../../core/back.js";
-import { placeOf, rememberPlace, loadLeaflet, tilesFor } from "../../core/places.js";
+import { placeOf, rememberPlace, loadLeaflet, tilesFor, nearParam, areaState, areaAsked, areaNotNow, deviceArea, setArea } from "../../core/places.js";
 
 // An event's place on a small map, under the place in the event panel (EventPanel.vue). The place's words become a
 // point once, on the Calendar server (server/geo.js: OpenStreetMap's Nominatim), and the point is kept here too
@@ -42,7 +42,7 @@ async function find() {
   if (known) { await nextTick(); mini = await draw(small.value, false); if (known.fresh) return; }
   const asked = props.place;
   try {
-    const r = await call(`geo?q=${encodeURIComponent(asked)}`);
+    const r = await call(`geo?q=${encodeURIComponent(asked)}${nearParam()}`);
     if (asked !== props.place) return;
     if (r?.error) { if (!known) { point.value = null; state.value = "off"; } return; }
     const found = r?.found ?? null;
@@ -57,6 +57,17 @@ async function find() {
 }
 onMounted(find);
 watch(() => props.place, find);
+watch(() => areaState.v, find); // (an area set: the place is looked for near it)
+
+// Places are found near you once your area is known: asked once, under a map, with why
+const asking = ref(!areaAsked());
+const areaErr = ref("");
+async function useHere() {
+  areaErr.value = "";
+  try { setArea({ ...(await deviceArea()), name: "" }); asking.value = false; }
+  catch (e) { areaErr.value = `${e.message} You can type your town in Settings, under Appearance.`; }
+}
+function notNow() { areaNotNow(); asking.value = false; }
 onBeforeUnmount(drop);
 
 async function enlarge() {
@@ -104,6 +115,13 @@ function go(href) {
     <p v-if="state === 'none'" class="em-note">This place isn't on the map. Navigate still finds it by its words.</p>
     <p v-else-if="state === 'off'" class="em-note">The map service isn't answering just now.</p>
     <p v-else-if="state === 'ok' && point?.approx" class="em-note">Near this place: the street wasn't found.</p>
+    <!-- once: places are looked for near you when your area is known (else anywhere: "the mall" could be in London) -->
+    <div v-if="asking && state !== 'wait'" class="em-area">
+      <p>Find places near you? Your area stays on this device.</p>
+      <button type="button" class="btn tonal sm" @click="useHere"><Icon name="navigate" :size="14" />Use my location</button>
+      <button type="button" class="btn ghost sm" @click="notNow">Not now</button>
+      <small v-if="areaErr">{{ areaErr }}</small>
+    </div>
     <div class="em-acts">
       <button type="button" class="btn ghost sm" :aria-expanded="phone ? null : choosing" @click="navigate"><Icon name="navigate" :size="15" />Navigate</button>
       <div v-if="choosing" class="em-ways" role="menu">
@@ -145,16 +163,21 @@ html[data-mode="dark"] .em-tiles { filter: invert(1) hue-rotate(180deg) brightne
 .em-big { position: absolute; top: 6px; inset-inline-end: 6px; z-index: 500; background: color-mix(in srgb, var(--bg) 80%, transparent); box-shadow: 0 1px 4px #0003; }
 .em-acts { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .em-note { margin: 0; color: var(--tx2); font-size: var(--fs-small); }
+.em-area { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 10px; border-radius: var(--r-md); background: var(--fill); font-size: var(--fs-small); }
+.em-area p { flex: 1 1 100%; margin: 0; color: var(--tx); }
+.em-area small { flex: 1 1 100%; color: var(--tx2); }
 .em-ways { display: flex; flex-wrap: wrap; gap: 4px; }
 /* the big map: a popup over the whole app, its close at its own top left, well away from the window's buttons */
-.em-scrim { position: fixed; inset: 0; z-index: calc(var(--z-ask) + 2); display: grid; padding: 24px; background: color-mix(in srgb, #000 45%, transparent); }
-html.frameless .em-scrim { padding-top: 56px; }
-.em-full { display: flex; flex-direction: column; min-height: 0; overflow: hidden; border-radius: var(--r-lg); background: var(--bg); box-shadow: 0 18px 60px #0006; outline: none; }
+/* a click anywhere outside it closes it (the dimmed app around it; in the desktop app also where the window is dragged by) */
+.em-scrim { position: fixed; inset: 0; z-index: calc(var(--z-ask) + 2); display: grid; place-items: center; padding: 48px; background: color-mix(in srgb, #000 45%, transparent); -webkit-app-region: no-drag; }
+html.frameless .em-scrim { padding-top: 64px; }
+.em-full { display: flex; flex-direction: column; width: min(1200px, 100%); height: min(860px, 100%); min-height: 0; overflow: hidden; border-radius: var(--r-lg); background: var(--bg); box-shadow: 0 18px 60px #0006; outline: none; }
 .em-full-top { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-block-end: 1px solid var(--ol); }
 .em-full-top b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .em-full-ways { padding: 8px 12px; border-block-end: 1px solid var(--ol); }
 .em-full > .em-full-map { position: relative; inset: auto; flex: 1; min-height: 0; }
-html.phone .em-scrim { padding: 0; }
+html.phone .em-scrim { padding: 0; place-items: stretch; }
+html.phone .em-full { width: auto; height: auto; }
 html.phone .em-full { border-radius: 0; }
 html.phone .em-full-top { padding-top: calc(var(--st, 0px) + 8px); }
 html.phone .em-full > .em-full-map { margin-bottom: var(--sb, 0px); }

@@ -1,5 +1,5 @@
 <script setup>
-import { ref } from "vue";
+import { ref, computed } from "vue";
 import { theme, ATM, BGS, TEXS, SURFS, RADS, FONTS, swatch, resetTheme, photoUrl, PARTS, partOfDay, MOTIONS } from "../../core/theme.js";
 import { call } from "../../core/server.js";
 import { shrink, asDataUrl } from "../../lib/photo.js";
@@ -8,9 +8,11 @@ import TimeField from "../fields/TimeField.vue";
 import SelectBox from "../fields/SelectBox.vue";
 import { ask } from "../../core/ask.js";
 import { zone2, setZone2, zoneShort } from "../../core/zone2.js";
-import { hebrewDays, setHebrewDays, weekReviewOn, setWeekReviewOn } from "../../core/viewPrefs.js";
+import { hebrewDays, setHebrewDays, weekReviewOn, setWeekReviewOn, dimPast, setDimPast } from "../../core/viewPrefs.js";
+import { setClock } from "../../core/clock.js";
+import { areaState, setArea, deviceArea } from "../../core/places.js";
 const HEB = [["", "Off"], ["en", "In English"], ["he", "בעברית"]];
-import { zones } from "../../lib/calendar.js";
+import { zones, autoWeekStart, weekStartChoice, setWeekStart, clockChoice } from "../../lib/calendar.js";
 
 // None, or any zone ("New York · EST")
 const here = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -49,6 +51,33 @@ function choosePhoto(part = null) { pickPart = part; fileEl.value?.click(); }
 async function reset() {
   if (await ask("Go back to the default look?", "Colours, wallpaper, surfaces and motion go back to how the app started.", "Reset")) resetTheme();
 }
+
+// Your area, for places on the map (core/places.js): a town typed here, or the device's location
+const areaText = ref(""), areaBusy = ref(false), areaErr = ref("");
+const areaNow = computed(() => areaState.v ? `Now: ${areaState.v.name || "your location"}.` : "Not set yet, so places are looked for anywhere.");
+async function areaTown() {
+  const q = areaText.value.trim();
+  if (!q) return;
+  areaBusy.value = true; areaErr.value = "";
+  try {
+    const r = await call(`geo?q=${encodeURIComponent(q)}`);
+    if (r?.found) { setArea({ lat: r.found.lat, lon: r.found.lon, name: q }); areaText.value = ""; }
+    else areaErr.value = r?.error ? "The map service isn't answering just now." : "That town wasn't found. Try its name with the country.";
+  } catch { areaErr.value = "The calendar server isn't answering."; }
+  finally { areaBusy.value = false; }
+}
+async function areaHere() {
+  areaErr.value = "";
+  try { setArea({ ...(await deviceArea()), name: "" }); } catch (e) { areaErr.value = `${e.message} Type your town instead.`; }
+}
+
+// The week's first day: as the device's region has it, or chosen
+const dayName = (n) => new Date(2024, 0, 7 + n).toLocaleDateString(undefined, { weekday: "long" }); // (2024-01-07: a Sunday)
+const WEEK_STARTS = [["auto", `Automatic (${dayName(autoWeekStart)})`], ["0", dayName(0)], ["1", dayName(1)], ["6", dayName(6)]];
+
+// The time's form, for every device of the account (core/clock.js): as the device's language has it, or chosen
+const autoClock = new Date(2000, 0, 1, 14, 30).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+const CLOCKS = [["auto", `Automatic (${autoClock})`], ["24", "24-hour (14:30)"], ["12", "12-hour (2:30 PM)"]];
 </script>
 
 <template>
@@ -153,8 +182,34 @@ async function reset() {
         </div>
       </div>
       <div class="srow">
+        <span class="lbl"><b>Start the week on</b><small class="wrap">Automatic follows your device's region. Calendar restarts to show the change.</small></span>
+        <div class="seg" role="radiogroup" aria-label="Start the week on">
+          <button v-for="[v, l] in WEEK_STARTS" :key="v" role="radio" :class="{ on: weekStartChoice === v }" :aria-checked="weekStartChoice === v" @click="weekStartChoice !== v && setWeekStart(v)">{{ l }}</button>
+        </div>
+      </div>
+      <div class="srow">
+        <span class="lbl"><b>Time</b><small class="wrap">On all your devices, and in reminders. Calendar restarts to show the change.</small></span>
+        <div class="seg" role="radiogroup" aria-label="Time">
+          <button v-for="[v, l] in CLOCKS" :key="v" role="radio" :class="{ on: clockChoice === v }" :aria-checked="clockChoice === v" @click="clockChoice !== v && setClock(v)">{{ l }}</button>
+        </div>
+      </div>
+      <label class="srow">
+        <span class="lbl"><b>Dim past events</b><small class="wrap">Events that have ended show fainter, in every view.</small></span>
+        <input type="checkbox" class="switch" :checked="dimPast" @change="setDimPast($event.target.checked)" />
+      </label>
+      <div class="srow">
         <span class="lbl"><b>Second time zone</b><small class="wrap">Its hours beside yours, in the week and day views.</small></span>
         <SelectBox :model-value="zone2" :options="zoneChoices" label="Second time zone" @update:model-value="setZone2" />
+      </div>
+      <div class="srow area-row">
+        <span class="lbl"><b>Your area, for places</b><small class="wrap">An event's place is looked for near here first, so "the mall" is the one near you. Kept on this device. {{ areaNow }}</small></span>
+        <form class="area-set" @submit.prevent="areaTown">
+          <input v-model="areaText" placeholder="Your town" aria-label="Your town" maxlength="80" dir="auto" autocomplete="address-level2" />
+          <button type="submit" class="btn tonal sm" :disabled="areaBusy || !areaText.trim()">Set</button>
+          <button type="button" class="btn ghost sm" @click="areaHere">Use my location</button>
+          <button v-if="areaState.v" type="button" class="btn ghost sm" @click="setArea(null)">Clear</button>
+        </form>
+        <small v-if="areaErr" class="area-err" role="alert">{{ areaErr }}</small>
       </div>
       <label class="srow">
         <span class="lbl"><b>Week review on Sundays</b><small class="wrap">The week ahead in a few lines: how much is on, the busiest day, and where events overlap.</small></span>

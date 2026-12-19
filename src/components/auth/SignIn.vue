@@ -1,4 +1,5 @@
 <script setup>
+import { hourOpts } from "../../lib/calendar.js";
 import { ref, computed, nextTick } from "vue";
 import { session, serverBase, setup, plainHttp } from "../../core/server.js";
 import { signIn } from "../../core/session.js";
@@ -41,7 +42,7 @@ async function go() {
   finally { busy.value = false; }
 }
 const bad = (f) => (field.value === f ? "true" : null);
-const time = computed(() => clock.value.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }));
+const time = computed(() => clock.value.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", ...hourOpts }));
 const date = computed(() => clock.value.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" }));
 </script>
 

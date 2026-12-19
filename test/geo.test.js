@@ -58,3 +58,19 @@ test("when only a shorter form is found, the point says it's near", async () => 
   const g = createGeo(dir, { fetcher, wait: async () => {} });
   assert.deepEqual(await g.find("Herzl 10, Sample Town, Mall floor 3"), { lat: 1, lon: 2, label: "P", approx: true });
 });
+
+test("near: the closest of several answers, and the area searched first", async () => {
+  const { parsePlace, nearOf, createGeo } = await import("../server/geo.js");
+  const list = [{ lat: "51.5", lon: "-0.12", display_name: "London mall" }, { lat: "32.08", lon: "34.78", display_name: "Near mall" }];
+  assert.equal(parsePlace(list).label, "London mall");
+  assert.equal(parsePlace(list, { lat: 32.1, lon: 34.8 }).label, "Near mall");
+  assert.deepEqual(nearOf("32.0853,34.7818"), { lat: 32.1, lon: 34.8 });
+  assert.equal(nearOf("x"), null);
+  const asked = [];
+  const fs = await import("node:fs"), os = await import("node:os"), path = await import("node:path");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "geo-"));
+  const g = createGeo(dir, { wait: async () => {}, fetcher: async (u) => { asked.push(u); return { status: 200, body: Buffer.from(JSON.stringify(/bounded=1/.test(u) ? [list[1]] : list)) }; } });
+  const r = await g.find("the mall", { lat: 32.1, lon: 34.8 });
+  assert.equal(r.label, "Near mall");
+  assert.match(asked[0], /viewbox=34\.2,32\.7,35\.4,31\.5/);
+});

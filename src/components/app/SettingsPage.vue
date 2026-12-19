@@ -113,8 +113,11 @@ function navKey(e) {
               :aria-selected="tab === t.id" :aria-controls="`set-pane-${t.id}`" :tabindex="tab === t.id ? 0 : -1" @click="pick(t.id)">
               <Icon :name="t.icon" :size="17" /><span>{{ t.label }}</span>
             </button>
-            <div class="set-parts" role="presentation">
-              <button v-for="p in partsOf(t)" :key="p" type="button" class="set-part" :class="{ here: tab === t.id && part === p }" tabindex="-1" @click="goPart(t, p)">{{ p }}</button>
+            <!-- the open page's sections only, folding open under it, along a thin line; the one in sight marked -->
+            <div class="set-parts" :class="{ open: tab === t.id }" role="presentation" :aria-hidden="tab !== t.id">
+              <div class="set-parts-in">
+                <button v-for="p in partsOf(t)" :key="p" type="button" class="set-part" :class="{ here: tab === t.id && part === p }" tabindex="-1" @click="goPart(t, p)">{{ p }}</button>
+              </div>
             </div>
           </template>
         </nav>

@@ -7,7 +7,7 @@ import { call, api, serverBase } from "../../core/server.js";
 import Icon from "../Icon.vue";
 import { prioreKeys, forgetPrioreKeys, keyLabel, keyProblem } from "../../lib/prioreKeys.js";
 import ColorPop from "../fields/ColorPop.vue";
-import { PALETTE, PICKS, colorOf, KIND_LABEL as KIND, problemText, netReason } from "../../lib/calendar.js";
+import { PALETTE, PICKS, colorOf, KIND_LABEL as KIND, problemText, netReason, hourOpts } from "../../lib/calendar.js";
 import { ask } from "../../core/ask.js";
 import { incoming } from "../../core/incoming.js";
 
@@ -184,7 +184,7 @@ const onPhone = !!window.calendarPhone && serverBase() === window.calendarPhone.
 const TABS = [{ id: "server", label: "Calendar server" }, { id: "holidays", label: "Holidays" }, { id: "link", label: "Web link" }, { id: "focus", label: "Priore" },
   ...(onPhone ? [] : [{ id: "apps", label: "Other apps" }])];
 const devices = computed(() => (data.value?.devices ?? []).map((d) => ({ ...d, url: `http://${d.host ?? location.hostname}:${d.port}${d.path}` })));
-const sent = (t) => (t ? `last sent ${new Date(t).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}` : "nothing sent yet");
+const sent = (t) => (t ? `last sent ${new Date(t).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", ...hourOpts })}` : "nothing sent yet");
 onMounted(() => { load(); loadServers(); loadKeys(); });
 </script>
 

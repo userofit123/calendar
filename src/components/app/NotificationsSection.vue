@@ -3,7 +3,7 @@ import { computed, onMounted, ref } from "vue";
 import { call, noServer } from "../../core/server.js";
 import { remind, turnOn, turnOff, test, loadSettings, saveSettings } from "../../core/reminders.js";
 import { desktopApp, desk, setKeepRunning } from "../../core/desktopApp.js";
-import { TIMED_REMINDERS, DAY_REMINDERS, reminderText, colorOf } from "../../lib/calendar.js";
+import { TIMED_REMINDERS, DAY_REMINDERS, reminderText, colorOf, hourOpts } from "../../lib/calendar.js";
 import SelectBox from "../fields/SelectBox.vue";
 import Icon from "../Icon.vue";
 
@@ -43,7 +43,7 @@ function toggle(s, on) {
   if (on) off.delete(s.id); else off.add(s.id);
   saveSettings({ off: [...off] });
 }
-const when = (r) => new Date(r.at).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
+const when = (r) => new Date(r.at).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit", ...hourOpts });
 </script>
 
 <template>
