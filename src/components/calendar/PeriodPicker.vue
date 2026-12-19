@@ -75,7 +75,7 @@ function keys(e) {
         <div class="pdp-head pp-year">
           <button type="button" class="pdp-nav" aria-label="Previous year" @click="setYear(-1)"><Icon name="chevronl" :size="14" /></button>
           <!-- the year can be typed: Enter or leaving it goes there, Esc puts it back, ↑ ↓ step a year -->
-          <input class="pp-yin" :value="yearText" inputmode="numeric" pattern="[0-9]*" maxlength="4" aria-label="Year" @input="yearText = $event.target.value.replace(/\D/g, '')" @keydown.enter.prevent="typedYear($event)" @keydown.esc.stop.prevent="yearText = String(year); $event.target.blur()" @keydown.up.prevent="setYear(1)" @keydown.down.prevent="setYear(-1)" @blur="typedYear" @focus="$event.target.select()" />
+          <input class="pp-yin" :value="yearText" inputmode="numeric" pattern="[0-9]*" maxlength="4" aria-label="Year" @input="yearText = $event.target.value.replace(/\D/g, '')" @keydown.enter.prevent="typedYear($event)" @keydown.esc.stop.prevent="yearText = String(year); $event.target.blur()" @keydown.up.prevent="setYear(1)" @keydown.down.prevent="setYear(-1)" @blur="typedYear" />
           <button type="button" class="pdp-nav" aria-label="Next year" @click="setYear(1)"><Icon name="chevron" :size="14" /></button>
         </div>
         <div class="pp-months" role="group" :aria-label="`Months of ${year}`">
@@ -97,10 +97,9 @@ function keys(e) {
 /* (the look is the due date picker's, PrioreDue.vue: .pdp-*) */
 .pp-catch { position: fixed; inset: 0; z-index: calc(var(--z-ask) + 1); }
 .pp-catch.pp-leave-active { pointer-events: none; }
-/* the year: looks like the heading until it has the focus, then a field */
-.pp-yin { all: unset; box-sizing: border-box; width: 6ch; justify-self: center; padding: 2px 6px; border-radius: var(--r-sm); text-align: center; font: inherit; font-weight: var(--fw-bold); color: var(--tx); cursor: text; font-variant-numeric: tabular-nums; }
-@media (hover: hover) and (pointer: fine) { .pp-yin:hover { box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--tx) 30%, transparent); } }
-.pp-yin:focus { box-shadow: 0 0 0 1px var(--acc), 0 0 0 4px color-mix(in srgb, var(--acc) 22%, transparent); background: var(--fill); }
+/* the year: the heading as it was (no box, no line, in every state); pressed, it takes typing, with a caret */
+.pp-yin { all: unset; box-sizing: border-box; width: 5ch; justify-self: center; text-align: center; font: inherit; font-weight: var(--fw-bold); color: var(--tx); cursor: text; caret-color: var(--acc); }
+.pp-yin:focus, .pp-yin:focus-visible { outline: none; box-shadow: none; background: none; }
 .pp-months { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; padding-bottom: 10px; border-bottom: 1px solid var(--ol); }
 .pp-months .pdp-chip { text-align: center; }
 .pp-foot { display: flex; justify-content: center; padding-top: 2px; }
