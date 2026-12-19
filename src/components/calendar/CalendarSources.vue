@@ -6,6 +6,7 @@ import { prioreKeys, forgetPrioreKeys, keyLabel, keyProblem } from "../../lib/pr
 import ColorPop from "../fields/ColorPop.vue";
 import { PALETTE, PICKS, colorOf, KIND_LABEL as KIND, problemText, netReason } from "../../lib/calendar.js";
 import { ask } from "../../core/ask.js";
+import { incoming } from "../../core/incoming.js";
 
 // Your calendars, and where to add more: a CalDAV calendar server, holidays (switched on and off), any calendar link,
 // Priore's tasks, and other apps that send their events. Each is set up once and is the same on every device.
@@ -123,6 +124,8 @@ async function addDav(s, x) {
 
 // ---- Adding: a link, Priore, a feed ----
 const link = reactive({ name: "", url: "" });
+// a webcal:// link Calendar was opened with (core/incoming.js): the Web link tab, with it filled in
+onMounted(() => { if (incoming.link) { tab.value = "link"; link.url = incoming.link; incoming.link = ""; } });
 const feed = reactive({ name: "", key: "", copied: false });
 const busy = ref(false);
 const focus = reactive({ url: "https://app.priore.app", key: "" });

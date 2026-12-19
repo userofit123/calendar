@@ -83,6 +83,24 @@ On the first start, the desktop and Android apps ask where your calendar lives:
 
 Settings → Account can add the other one later and switch between them.
 
+### Open events and calendars with it
+
+The apps open `.ics` files (an "Add to calendar" download) and `webcal://` links: one event opens the New event form
+filled in, a file of several offers to add them all, and a link opens Settings › Calendars › Web link to subscribe.
+On Android, other apps' "Add to calendar" can pick Calendar too.
+
+To make Calendar the calendar app your computer uses:
+
+- **Linux (GNOME, KDE…)**, with the .rpm or .deb installed. This also makes the clock's "Open calendar" open it:
+
+  ```sh
+  xdg-mime default calendar.desktop text/calendar x-scheme-handler/webcal x-scheme-handler/webcals
+  ```
+
+- **Windows**: Settings › Apps › Default apps › Calendar, then choose it for `.ics` and `WEBCAL`.
+- **Mac**: an `.ics` file's Get Info › Open with › Calendar › Change All.
+- **Android**: the first time, pick Calendar and tap Always.
+
 ## Calendars you can add
 
 - **CalDAV** (Radicale, Baïkal, Nextcloud and others): read and write.

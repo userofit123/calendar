@@ -10,6 +10,8 @@ if (window === window.top && location.protocol === "file:") contextBridge.expose
   frameless: true,
   win: (a) => ipcRenderer.send("win", a),
   winState: () => ipcRenderer.sendSync("win-state"),
+  // What Calendar was opened with (an .ics file's text, a webcal:// link): what waited, then on("incoming").
+  takeIncoming: () => ipcRenderer.sendSync("incoming-take"),
   // The local account's server on this computer: { url, token }, or null (src/core/accounts.js).
   local: ipcRenderer.sendSync("local-server"),
   // A new key for the local account when its key stopped working: { url, token }, or null.
@@ -29,7 +31,7 @@ if (window === window.top && location.protocol === "file:") contextBridge.expose
     install: () => ipcRenderer.invoke("update-install"),
   } : null,
   on: (what, cb) => {
-    if (!["open-failed", "update-progress", "win-state"].includes(what)) return;
+    if (!["open-failed", "update-progress", "win-state", "incoming"].includes(what)) return;
     ipcRenderer.on(what, (_e, data) => cb(data));
   },
 });

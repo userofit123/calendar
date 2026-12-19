@@ -16,6 +16,37 @@ if (!app.requestSingleInstanceLock()) app.quit();
 let win = null;
 let localServer = null; // { url, token } while the local server runs
 const startHidden = process.argv.includes("--hidden");
+
+// Opened with an event or a calendar (the system's "open with", an "Add to calendar" download, a webcal:// link):
+// an .ics file is read here (a megabyte at most) and its text goes to the page; a webcal:// or calendar:// address
+// goes as it is (src/core/incoming.js). They wait until the page asks for them, then come as they arrive.
+const waiting = [];
+function incomingOf(args) {
+  const out = [];
+  for (const a of args) {
+    if (typeof a !== "string" || a.startsWith("--")) continue;
+    if (/^(webcals?|calendar):\/\//i.test(a)) out.push(a.slice(0, 4000));
+    else if (/\.ics$/i.test(a) || a.startsWith("file://")) {
+      try {
+        const f = a.startsWith("file://") ? require("url").fileURLToPath(a) : path.resolve(a);
+        if (fs.statSync(f).size <= 1_000_000) out.push({ ics: fs.readFileSync(f, "utf8") });
+      } catch { /* not a file we can read */ }
+    }
+  }
+  return out;
+}
+function deliver(items) {
+  if (!items.length) return;
+  if (!app.isReady()) return void waiting.push(...items); // (the page asks for them once it's there)
+  if (win && !win.isDestroyed() && pageReady) for (const x of items) win.webContents.send("incoming", x);
+  else waiting.push(...items);
+  showWindow();
+}
+let pageReady = false;
+// the system's own way on the Mac: a file or an address opened with the app (before it's ready too)
+app.on("open-file", (e, f) => { e.preventDefault(); deliver(incomingOf([f])); });
+app.on("open-url", (e, u) => { e.preventDefault(); deliver(incomingOf([u])); });
+waiting.push(...incomingOf(process.argv.slice(app.isPackaged ? 1 : 2)));
 const INDEX = app.isPackaged ? path.join(process.resourcesPath, "web", "index.html") : path.join(__dirname, "..", "dist", "index.html");
 const appIndex = require("url").pathToFileURL(INDEX).href;
 
@@ -142,6 +173,8 @@ ipcMain.on("win", (e, a) => {
   else if (a === "close") w.close();
 });
 ipcMain.on("win-state", (e) => { const w = fromApp(e) ? BrowserWindow.fromWebContents(e.sender) : null; e.returnValue = w ? { max: w.isMaximized() || w.isFullScreen(), focused: w.isFocused() } : null; });
+// the page is ready for what Calendar was opened with: what waited, then each as it comes
+ipcMain.on("incoming-take", (e) => { if (!fromApp(e)) return (e.returnValue = []); pageReady = true; e.returnValue = waiting.splice(0); });
 ipcMain.on("local-server", (e) => { e.returnValue = fromApp(e) ? localServer : null; });
 ipcMain.handle("local-signin", async (e) => { if (!fromApp(e)) return null; try { localServer = await local.signIn(); return localServer; } catch { return null; } });
 ipcMain.on("theme", (e, t) => { if (fromApp(e) && ["dark", "light", "system"].includes(t)) nativeTheme.themeSource = t; });
@@ -198,7 +231,8 @@ ipcMain.handle("update-download", async (e) => {
 });
 ipcMain.handle("update-install", (e) => { const u = fromApp(e) ? getUpdater() : null; if (!u) return; quitting = true; u.quitAndInstall(false, true); });
 
-app.on("second-instance", showWindow);
+// opened again while it runs (Linux, Windows): its arguments are what it was opened with
+app.on("second-instance", (_e, argv) => { const items = incomingOf(argv.slice(1)); if (items.length) deliver(items); else showWindow(); });
 app.on("activate", () => { if (!win) createWindow(); });
 app.on("window-all-closed", () => { if (process.platform !== "darwin" && !(settings().keepRunning && tray)) app.quit(); });
 app.on("before-quit", () => local.stop());

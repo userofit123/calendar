@@ -55,7 +55,12 @@
       "category": "Office",
       "icon": "icons",
       "executableName": "calendar",
-      "maintainer": "userofit123 <45289144+userofit123@users.noreply.github.com>"
+      "maintainer": "userofit123 <45289144+userofit123@users.noreply.github.com>",
+      "mimeTypes": [
+        "text/calendar",
+        "x-scheme-handler/webcal",
+        "x-scheme-handler/webcals"
+      ]
     },
     "win": {
       "target": [
@@ -87,6 +92,24 @@
       "owner": "userofit123",
       "repo": "calendar",
       "releaseType": "release"
-    }
+    },
+    "fileAssociations": [
+      {
+        "ext": "ics",
+        "name": "iCalendar file",
+        "description": "An event or a calendar",
+        "mimeType": "text/calendar",
+        "role": "Editor"
+      }
+    ],
+    "protocols": [
+      {
+        "name": "Calendar links",
+        "schemes": [
+          "webcal",
+          "webcals"
+        ]
+      }
+    ]
   }
 }
