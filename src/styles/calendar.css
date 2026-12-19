@@ -7,15 +7,14 @@
 /* every name of the view, unseen and no taller than nothing: the title is as wide as the longest, so the arrows either
    side of it stay where they are from page to page (CalendarApp.vue, viewNames) */
 .cal-name-view { grid-area: 1 / 1; height: 0; visibility: hidden; pointer-events: none; }
-/* wider than a phone: Back and Forward together right after the sidebar button, then the period's name, then Today,
-   so the arrows never move when the view or period changes (either side of the name they went from Month's short name
-   to Day's long one), and Today's kept place (hidden on today) leaves no gap before them (D-3, D-17) */
-@container cal (min-width: 561px) {
-  .cal-bar > .cal-sidebtn { order: -3; }
-  .cal-bar > :is(.cal-prev, .cal-next) { order: -2; }
-  .cal-bar > .cal-title { order: -1; text-align: start; }
-  .cal-bar > .cal-next { margin-inline-end: 4px; }
-}
+/* RULE (from the app's owner, keep it in every layout): Back and Forward ALWAYS sit either side of the period's name,
+   ‹ December 2026 ›, never together before or after it. Don't move them with `order` or a grid area that puts them side
+   by side; the bar's own order (CalendarApp.vue: prev, title, next) is the layout. They don't move from page to page
+   because the name's box is as wide as the view's longest name (.cal-name-view above). Checked by
+   test/bar.test.js and e2e/smoke.cjs; see CONTRIBUTING.md.
+   Wider than a phone, Today comes after Forward, so its kept place (hidden on today) leaves no gap before the arrows. */
+/* (while searching on a wide bar, the box takes the name's place and the arrows step out with it: they'd page nothing) */
+.cal-bar:has(.cal-q) > :is(.cal-prev, .cal-next) { display: none; }
 /* Today only where today isn't on show; its place is kept, so the bar's lines and the items after it never move */
 .cal-today.here { visibility: hidden; }
 /* right to left, Back is on the right and points right, Forward the other way */
@@ -648,6 +647,7 @@ html.phone .cal .cal-bar:where(.two) .cal-new { width: var(--ph-ib); height: var
   .cal-bar:has(.cal-q:not(.q-leave-active)) > :is(.cal-sidebtn, .cal-prev, .cal-next, .cal-title, .cal-today) { opacity: 0; pointer-events: none; }
   .cal-bar:has(.cal-q) .cal-title { display: grid; }
   .cal-bar:has(.cal-q) .cal-views { display: flex; }
+  .cal-bar:has(.cal-q) > :is(.cal-prev, .cal-next) { display: grid; } /* (they only fade under the box here) */
   /* Search at the end of the period's line, as far into the edge as the sidebar's button at its start; Today just
      before it (its place kept: the arrows stay put). No refresh button: a pull down on the view refreshes (CalendarApp.vue:
      pullMove), and the sidebar has its Refresh */

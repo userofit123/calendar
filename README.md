@@ -99,6 +99,8 @@ Settings → Account can add the other one later and switch between them.
 
 ## Develop
 
+Before changing anything, read [CONTRIBUTING.md](CONTRIBUTING.md): it lists the rules every change keeps.
+
 Needs Node 22.
 
 ```sh

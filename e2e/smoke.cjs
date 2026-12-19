@@ -7,6 +7,19 @@ const U = process.env.CALENDAR_URL ?? "http://localhost:8099/";
 let fails = 0;
 const res = (ok, m) => { if (!ok) fails++; console.log((ok ? "PASS " : "FAIL ") + m); };
 
+// RULE (from the app's owner): Back and Forward ALWAYS sit either side of the period's name (‹ December 2026 ›), in
+// every layout and with the sidebar open or shut. See test/bar.test.js and CONTRIBUTING.md.
+async function arrows(p, name) {
+  for (const [label] of [["Month"], ["Week"], ["Day"]]) {
+    await p.locator(".cal-views [role=tab]", { hasText: label === "Week" ? /Week|3 days/ : label }).first().click();
+    const [a, t, n] = await Promise.all([".cal-prev", ".cal-title", ".cal-next"].map((s) => p.locator(s).boundingBox()));
+    const rtl = await p.evaluate(() => document.documentElement.dir === "rtl");
+    const [l, r] = rtl ? [n, a] : [a, n];
+    res(l && t && r && l.x + l.width <= t.x + 1 && t.x + t.width <= r.x + 1, `${name}, ${label}: the arrows are either side of the period's name`);
+  }
+  await p.locator(".cal-views [role=tab]", { hasText: "Month" }).first().click();
+}
+
 async function views(p, name) {
   for (const [label, cls] of [["Week", "v-week"], ["Day", "v-day"], ["List", "v-agenda"], ["Month", "v-month"]]) {
     await p.locator(".cal-views [role=tab]", { hasText: label === "Week" ? /Week|3 days/ : label }).click();
@@ -77,6 +90,13 @@ async function phoneMonth(p) {
     await desk.goto(U);
     await desk.locator(".cal-views").waitFor({ timeout: 15000 });
     await views(desk, "desktop");
+    await arrows(desk, "desktop");
+    await desk.locator(".cal-sidebtn").click();
+    await arrows(desk, "desktop, sidebar shut");
+    await desk.locator(".cal-sidebtn").click();
+    await desk.setViewportSize({ width: 820, height: 800 });
+    await arrows(desk, "a narrower window");
+    await desk.setViewportSize({ width: 1280, height: 800 });
     await settings(desk, "desktop");
     await sidebar(desk);
     const ctx = await b.newContext({ ...devices["Pixel 7"] });
@@ -85,6 +105,7 @@ async function phoneMonth(p) {
     await phone.goto(U);
     await phone.locator(".cal-views").waitFor({ timeout: 15000 });
     await views(phone, "phone");
+    await arrows(phone, "phone");
     await phoneMonth(phone);
     res(errors.length === 0, `no errors in the page${errors.length ? ": " + errors.join(" | ") : ""}`);
   } catch (e) { fails++; console.log("FAIL " + e.message); }
