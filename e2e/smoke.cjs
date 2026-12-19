@@ -31,8 +31,9 @@ async function views(p, name) {
   res(await p.locator(".cal-view.v-week").isVisible(), `${name}: W turns to the week`);
   await p.keyboard.press("m");
   // on a computer the month is one page of weeks: scrolling it far names another month in the bar
-  // (with calendars to show: a new server's first screen has no month)
-  if (name.startsWith("desktop") && await p.locator(".cal-view .mg").count()) {
+  // (with calendars to show: a new server's first screen has no month; it says so once the calendars are read)
+  await p.locator(".cal-first, .cal-view .mg.scroll").first().waitFor({ timeout: 10000 }).catch(() => {});
+  if (name.startsWith("desktop") && !(await p.locator(".cal-first").count())) {
     const was = await p.locator(".cal-title").innerText();
     const body = p.locator(".cal-view .mg.scroll .mg-body");
     await body.waitFor({ timeout: 5000 }).catch(() => {});
