@@ -1,5 +1,5 @@
 import { reactive } from "vue";
-import { call, session, serverBase, token, noServer } from "./server.js";
+import { call, session, serverBase, token, noServer, deviceId } from "./server.js";
 import { toast } from "../stores/notes.js";
 
 // Reminders on this device. The server works out when each one goes off (server/reminders.js); how it reaches this
@@ -13,8 +13,8 @@ import { toast } from "../stores/notes.js";
 //   window is closed: Settings → Notifications).
 // - "android": the Android app sets the phone's own alarms for them, and looks for new ones every 15 minutes or so
 //   while closed (CalendarNotifyPlugin.java).
-// Whether this device shows them is its own choice (kept here); the usual reminders and which calendars are the
-// person's, the same on every device (kept on the server).
+// Whether this device shows them is its own choice (kept here); the usual reminders and which calendars remind are
+// this device's own too, kept on the server by the device's id (server/reminders.js) so Settings > Devices can show them.
 const ON = "calendar:reminders";
 const FIRED = "calendar:reminders-fired";
 const plugin = () => window.Capacitor?.Plugins?.CalendarNotify ?? null;
@@ -156,7 +156,7 @@ export async function sync() {
   if (remind.how === "android") {
     // its 15-minute look asks the server; the phone's own account has none to ask
     const server = own ? "" : serverBase() || location.origin;
-    await plugin().setup({ server, token: own ? "" : token() ?? "", on: true });
+    await plugin().setup({ server, token: own ? "" : token() ?? "", device: deviceId, on: true });
     await plugin().schedule({ reminders: list.filter((r) => r.at > now - 60_000).slice(0, 200) });
     return;
   }

@@ -1,13 +1,14 @@
 <script setup>
 import { onMounted, ref } from "vue";
-import { desktopApp, desk, setAutostart } from "../../core/desktopApp.js";
+import { desktopApp, desk } from "../../core/desktopApp.js";
 import { noServer } from "../../core/server.js";
 import { update, checkUpdate, appBehind, serverBehind, openRelease, setReleaseToken, self, getUpdate, installUpdate, lookForUpdate } from "../../core/update.js";
 import Icon from "../Icon.vue";
 
-// Settings > This device: what only this device keeps (starting with the computer), the versions, and whether a newer
-// Calendar is out.
+// Settings > About: what Calendar is, the versions of this app and the server, whether a newer Calendar is out, and
+// where it comes from (its repository, releases and license).
 const inApp = !!(window.calendarApp?.desktop || window.calendarApp?.android);
+const REPO = "https://github.com/userofit123/calendar";
 onMounted(() => (inApp ? lookForUpdate(true) : checkUpdate()));
 const check = () => (inApp ? lookForUpdate(true) : checkUpdate(true));
 const pct = () => (self.pct >= 0 ? ` ${Math.round(self.pct * 100)}%` : "");
@@ -21,16 +22,14 @@ const ERR = { private: "Calendar's releases can't be read without a GitHub token
 
 <template>
   <div class="set-tab">
-    <section v-if="desktopApp" class="set-sec" aria-labelledby="set-pc">
-      <h3 id="set-pc">This computer</h3>
-      <label class="set-row">Start Calendar when the computer starts
-        <input type="checkbox" class="switch" :checked="desk.autostart" @change="setAutostart($event.target.checked)" />
-      </label>
-    </section>
-    <section class="set-sec" aria-labelledby="set-ver">
-      <h3 id="set-ver">Version</h3>
+    <section class="set-sec" aria-labelledby="ab-cal">
+      <h3 id="ab-cal">Calendar</h3>
+      <p class="muted set-note">A calendar for your own server: your CalDAV calendars, holidays, web links and Priore, in one place on all your devices.</p>
       <p class="set-row">{{ inApp ? "This app" : "Calendar" }} <b>{{ update.app || desk.version }}</b></p>
       <p v-if="update.server && (inApp || update.server !== update.app)" class="set-row">The server <b>{{ update.server }}</b></p>
+    </section>
+    <section class="set-sec" aria-labelledby="set-ver">
+      <h3 id="set-ver">Updates</h3>
       <template v-if="!noServer()">
         <template v-if="self.can">
           <p v-if="self.state === 'ready'" class="set-warn"><Icon name="download" :size="16" /><span><b>Calendar {{ self.version }} is ready.</b> {{ desktopApp ? "The app restarts to finish; your calendars and settings stay." : "Android asks you to confirm; your calendars and settings stay." }}</span></p>
@@ -61,5 +60,22 @@ const ERR = { private: "Calendar's releases can't be read without a GitHub token
         </form>
       </template>
     </section>
+    <section class="set-sec" aria-labelledby="ab-src">
+      <h3 id="ab-src">Source and license</h3>
+      <ul class="ab-links">
+        <li><a :href="REPO" target="_blank" rel="noopener"><Icon name="external" :size="15" />The code on GitHub</a><small>userofit123/calendar</small></li>
+        <li><a :href="update.url || REPO + '/releases'" target="_blank" rel="noopener"><Icon name="external" :size="15" />What's new</a><small>Release notes for every version</small></li>
+        <li><a :href="REPO + '/blob/main/LICENSE'" target="_blank" rel="noopener"><Icon name="external" :size="15" />License</a><small>PolyForm Noncommercial 1.0.0: free to use, change and share, not to sell</small></li>
+      </ul>
+    </section>
   </div>
 </template>
+
+<style>
+.ab-links { list-style: none; margin: 0; padding: 0; display: grid; }
+.ab-links li { display: grid; gap: 1px; padding: 10px 0; }
+.ab-links li + li { border-top: 1px solid var(--ol); }
+.ab-links a { display: inline-flex; align-items: center; gap: 8px; width: max-content; color: var(--acc); font-weight: var(--fw-medium); text-decoration: none; }
+.ab-links a:hover { text-decoration: underline; }
+.ab-links small { color: var(--tx2); font-size: var(--fs-small); padding-inline-start: 23px; }
+</style>

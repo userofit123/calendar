@@ -7,7 +7,8 @@ import { TIMED_REMINDERS, DAY_REMINDERS, reminderText, colorOf } from "../../lib
 import SelectBox from "../fields/SelectBox.vue";
 import Icon from "../Icon.vue";
 
-// Settings > Notifications: reminders on this device, the usual reminders (every device), and which calendars remind.
+// Settings > Notifications: this device's reminders: whether it shows them, its usual reminders, and which calendars
+// remind here. Each device has its own (server/reminders.js); Settings > Devices shows the others'.
 const sources = ref([]);
 const testMsg = ref("");
 onMounted(async () => {
@@ -69,7 +70,7 @@ const when = (r) => new Date(r.at).toLocaleString(undefined, { weekday: "short",
 
       <section v-if="remind.settings" class="set-sec" aria-labelledby="nt-usual">
         <h3 id="nt-usual">Usual reminders</h3>
-        <p class="muted set-note">For events that don't have their own. The same on all your devices.</p>
+        <p class="muted set-note">For events that don't have their own, on this device.</p>
         <label class="set-row">Events at a time
           <SelectBox :model-value="first(remind.settings.timed)" :options="timedOpts" label="Events at a time" @update:model-value="pick('timed', $event)" />
         </label>
@@ -80,6 +81,7 @@ const when = (r) => new Date(r.at).toLocaleString(undefined, { weekday: "short",
 
       <section v-if="remind.settings && sources.length" class="set-sec" aria-labelledby="nt-cals">
         <h3 id="nt-cals">Remind me about</h3>
+        <p class="muted set-note">On this device. Your other devices keep their own choice.</p>
         <label v-for="s in sources" :key="s.id" class="set-row nt-cal">
           <span><i :style="{ background: colorOf(s.color) }"></i>{{ s.name }}</span>
           <input type="checkbox" class="switch" :checked="isOn(s)" @change="toggle(s, $event.target.checked)" />

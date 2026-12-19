@@ -5,7 +5,7 @@ import { toast } from "../stores/notes.js";
 import { guard } from "../phone/net.js";
 
 // Is there a newer Calendar? The server reads the newest release on GitHub (server/release.js); this compares it with
-// this app (the desktop or Android app's own version) and with the server itself. Settings → This device shows it,
+// this app (the desktop or Android app's own version) and with the server itself. Settings → About shows it,
 // and the desktop and Android apps say so once per new version.
 export const update = reactive({ app: import.meta.env.VITE_APP_VERSION ?? "", server: "", latest: "", url: "", error: null, token: false, canSetToken: false, busy: false });
 const isApp = () => !!(window.calendarApp?.desktop || window.calendarApp?.android);
@@ -84,7 +84,7 @@ export async function installUpdate() {
   try { await droid().install({ path: staged }); }
   catch (e) {
     if (/allow/.test(String(e?.message ?? e))) toast("Allow Calendar to install its updates", { message: "Turn on \"Allow from this source\", come back, then choose Install again.", life: 15000 });
-    else toast("The update couldn't be installed", { message: "Try again in Settings, under This device." });
+    else toast("The update couldn't be installed", { message: "Try again in Settings, under About." });
   }
 }
 // Look now (Settings' "Check now", and on start): downloads by itself when it can.

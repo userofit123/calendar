@@ -30,11 +30,11 @@ public class ReminderWorker extends JobService {
 
     static void check(Context c) {
         SharedPreferences p = CalendarNotifyPlugin.prefs(c);
-        String server = p.getString("server", null), token = p.getString("token", null);
+        String server = p.getString("server", null), token = p.getString("token", null), device = p.getString("device", "");
         if (server == null || token == null || !p.getBoolean("on", false)) return;
         long now = System.currentTimeMillis();
         try {
-            JSONObject r = new JSONObject(get(server + "/api/reminders?from=" + (now - 60_000) + "&to=" + (now + 36L * 3600_000), token));
+            JSONObject r = new JSONObject(get(server + "/api/reminders?from=" + (now - 60_000) + "&to=" + (now + 36L * 3600_000), token, device));
             CalendarNotifyPlugin.arm(c, r.optJSONArray("reminders") != null ? r.optJSONArray("reminders") : new org.json.JSONArray());
         } catch (SignedOut e) {
             p.edit().remove("token").apply();
@@ -46,11 +46,13 @@ public class ReminderWorker extends JobService {
 
     private static class SignedOut extends Exception {}
 
-    private static String get(String url, String token) throws Exception {
+    private static String get(String url, String token, String device) throws Exception {
         HttpURLConnection h = (HttpURLConnection) new URL(url).openConnection();
         h.setConnectTimeout(15000);
         h.setReadTimeout(30000);
         if (!token.isEmpty()) h.setRequestProperty("Authorization", "Bearer " + token);
+        // this phone's own reminder settings (each device has its own: server/reminders.js)
+        if (!device.isEmpty()) h.setRequestProperty("X-Calendar-Device", device);
         try {
             int code = h.getResponseCode();
             if (code == 401) throw new SignedOut();

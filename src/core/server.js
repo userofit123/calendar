@@ -37,7 +37,8 @@ export const setup = reactive({ code: "", needed: false, wrong: false });
 export async function call(p, opts = {}) {
   if (noServer()) throw Object.assign(new Error("no server"), { status: 0 });
   if (p === "auth/setup" && opts.body) { opts = { ...opts, body: { ...opts.body, code: setup.code } }; setup.wrong = false; }
-  const headers = { ...(opts.body !== undefined && !(opts.body instanceof Blob) ? { "content-type": "application/json" } : {}), ...(token() ? { authorization: "Bearer " + token() } : {}) };
+  // (the device's own id: Settings > Devices, and this device's own reminder settings)
+  const headers = { ...(opts.body !== undefined && !(opts.body instanceof Blob) ? { "content-type": "application/json" } : {}), ...(token() ? { authorization: "Bearer " + token() } : {}), "x-calendar-device": deviceId };
   const res = await fetch(api(p), {
     ...opts,
     headers,
