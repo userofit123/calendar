@@ -53,7 +53,7 @@ const ERR = { private: "Calendar's releases can't be read without a GitHub token
         </template>
         <p v-else-if="appBehind()" class="set-warn"><Icon name="download" :size="16" /><span><b>Calendar {{ update.latest }} is out.</b> Download it from the release page and install it over this one; your settings stay.</span></p>
         <p v-if="serverBehind()" class="muted set-note">The server can be updated to {{ update.latest }}: in its folder, run <code>git pull</code> and <code>docker compose up -d --build</code>.</p>
-        <p v-else-if="(self.current || (update.latest && !appBehind())) && !['ready', 'downloading', 'checking'].includes(self.state)" class="muted set-note">You're up to date ({{ update.app || update.latest }}).</p>
+        <p v-else-if="(self.current || (update.latest && !appBehind())) && !['ready', 'downloading', 'checking', 'installing'].includes(self.state)" class="muted set-note">You're up to date ({{ update.app || update.latest }}).</p>
         <p v-if="update.error" class="muted set-note">{{ ERR[update.error] }}</p>
         <div class="set-acts">
           <button v-if="self.state === 'ready'" class="btn filled sm" @click="installUpdate"><Icon name="download" :size="15" />{{ desktopApp ? "Restart to update" : "Install" }}</button>

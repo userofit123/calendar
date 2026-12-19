@@ -19,7 +19,7 @@ import { theme, isDark } from "../../core/theme.js";
 import { useSheetSwipe } from "../../lib/sheetSwipe.js";
 import { canShift, shiftEvent, shiftedDays } from "../../lib/calendarMove.js";
 import { useDayDrag } from "../../lib/dayDrag.js";
-import { lookForUpdate } from "../../core/update.js";
+import { refreshUpdate } from "../../core/update.js";
 import { touchHold, dragging } from "../../lib/touchHold.js";
 import { useListDrag } from "../../lib/listDrag.js";
 import { notes, toast, dismissToast } from "../../stores/notes.js";
@@ -263,6 +263,12 @@ const pending = ref([]);
 // the server makes that one wait for the new copies too, so the button turns until it is done. A calendar that
 // couldn't be read is named in a message.
 const refreshing = ref(false);
+// Refresh as a person asks for it (the top bar's button, R, and a phone's pull): every calendar read again, and a look
+// for a new version of the app too, which is taken when there is one (core/update.js: refreshUpdate).
+function refreshAsked() {
+  refreshUpdate().catch(() => {});
+  return refresh();
+}
 async function refresh() {
   if (refreshing.value) return;
   refreshing.value = true;
@@ -924,7 +930,7 @@ function onKey(e) {
   else if (k === "arrowright" || k === "j") step(1);
   else if (k === "t") goToday();
   else if (k === "n") newEvent();
-  else if (k === "r") refresh();
+  else if (k === "r") refreshAsked();
   else if (VIEWS.some((v) => v.key === k)) { win.cview = VIEWS.find((v) => v.key === k).id; if (searching.value) closeSearch(); }
   else return;
   e.preventDefault();
@@ -1074,10 +1080,8 @@ async function holdPull() {
   pull.held = true;
   const t0 = Date.now();
   try {
-    // (a pull also looks for a new version of the app: the update bar shows only when there is one)
-    lookForUpdate(true).catch(() => {});
-    if (refreshing.value) await new Promise((res) => { const stop = watch(refreshing, (v) => { if (!v) { stop(); res(); } }); });
-    else await refresh();
+    if (refreshing.value) { refreshUpdate().catch(() => {}); await new Promise((res) => { const stop = watch(refreshing, (v) => { if (!v) { stop(); res(); } }); }); }
+    else await refreshAsked();
   } finally {
     setTimeout(() => (pull.held = false), Math.max(0, 700 - (Date.now() - t0)));
   }
@@ -1191,7 +1195,7 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
           </template>
         </template>
         <button class="btn ghost sm" @click="manage"><Icon name="plus" :size="15" />Add or change calendars</button>
-        <button v-if="sources?.length" class="btn ghost sm cal-side-refresh" :class="{ spin: refreshing }" :aria-busy="refreshing" @click="refresh"><Icon name="refresh" :size="15" />{{ refreshing ? "Refreshing all calendars…" : "Refresh all calendars" }}</button>
+        <button v-if="sources?.length" class="btn ghost sm cal-side-refresh" :class="{ spin: refreshing }" :aria-busy="refreshing" @click="refreshAsked"><Icon name="refresh" :size="15" />{{ refreshing ? "Refreshing all calendars…" : "Refresh all calendars" }}</button>
       </section>
       <UpdateNotice @settings="narrow && (sideOpen = false); emit('settings', 'about')" />
       <div class="cal-side-foot">
@@ -1227,7 +1231,7 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
         <button class="ib sm" type="button" aria-label="Close search" data-tip="Shortcut: Esc" @click="closeSearch"><Icon name="close" :size="15" /></button>
       </label>
       </Transition>
-      <button v-if="sources?.length" class="ib sm cal-refresh" :class="{ spin: refreshing }" :aria-busy="refreshing" aria-label="Refresh all calendars" :data-tip="refreshing ? 'Refreshing all calendars…' : 'Refresh all calendars (R)'" @click="refresh"><Icon name="refresh" :size="17" /></button>
+      <button v-if="sources?.length" class="ib sm cal-refresh" :class="{ spin: refreshing }" :aria-busy="refreshing" aria-label="Refresh all calendars" :data-tip="refreshing ? 'Refreshing all calendars…' : 'Refresh all calendars and look for updates (R)'" @click="refreshAsked"><Icon name="refresh" :size="17" /></button>
       <button class="ib sm cal-cals" aria-label="Your calendars: add and manage them" data-tip="Calendars" @click="manage"><Icon name="calendarplus" :size="17" /></button>
       <button class="ib sm cal-set" aria-label="Settings" data-tip="Settings (Ctrl+,)" @click="emit('settings')"><Icon name="settings" :size="17" /></button>
       <i class="cal-break" aria-hidden="true"></i><!-- the second line starts here (two lines only: calendar.css) -->

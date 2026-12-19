@@ -7,6 +7,7 @@ const fs = require("fs");
 const os = require("os");
 const { spawn } = require("child_process");
 const local = require("./local-server.js");
+const linuxInstall = require("./linux-install.js");
 
 const NAME = "Calendar";
 app.setName(NAME);
@@ -284,6 +285,27 @@ ipcMain.handle("update-download", async (e) => {
 ipcMain.handle("update-install", async (e) => {
   const u = fromApp(e) ? getUpdater() : null;
   if (!u) return { ok: false, error: "This copy of Calendar can't update itself." };
+  // Linux .rpm or .deb: installed here, like the person's other apps (R): the system's password prompt, the package
+  // manager, then the new version starts. A closed prompt changes nothing (the update stays ready); only a real failure
+  // hands the file to the system's software installer, saying why.
+  const pkg = process.platform === "linux" ? u.downloadedUpdateHelper?.file : null;
+  if (pkg && /\.(rpm|deb)$/i.test(pkg)) {
+    const r = await linuxInstall.install(pkg, { log: updateLog });
+    if (r.ok) {
+      updateLog("installed, starting the new version");
+      quitting = true;
+      app.releaseSingleInstanceLock();
+      setTray(false);
+      app.relaunch();
+      setTimeout(() => { for (const w of BrowserWindow.getAllWindows()) w.destroy(); app.exit(0); }, 100);
+      return { ok: true };
+    }
+    if (r.cancelled) { updateLog("install cancelled at the password prompt"); return { ok: false, cancelled: true }; }
+    updateLog(`install failed: ${r.error}`);
+    const opened = fs.existsSync(pkg) ? await shell.openPath(pkg).catch((err) => String(err?.message ?? err)) : "gone";
+    if (!opened) { updateLog(`handed to the software installer: ${pkg}`); return { ok: false, handed: true, error: r.error }; }
+    return { ok: false, error: r.error };
+  }
   let failed = null;
   const onError = (err) => { failed = err; };
   u.on("error", onError);
@@ -298,15 +320,6 @@ ipcMain.handle("update-install", async (e) => {
     app.requestSingleInstanceLock();
     if (hadTray) setTray(true);
     updateLog(`install failed: ${String(failed?.message ?? failed ?? "not started")}`);
-    // Linux .rpm or .deb: the system's password prompt may not come (Fedora's pkexec can turn the app away, code 127).
-    // Then the downloaded package goes to the system's own software installer (GNOME Software, Discover), which
-    // asks for the password itself: Install there, then Calendar opens as the new version.
-    const file = process.platform === "linux" ? u.downloadedUpdateHelper?.file : null;
-    if (file && /\.(rpm|deb)$/i.test(file) && fs.existsSync(file)) {
-      const opened = await shell.openPath(file).catch((err) => String(err?.message ?? err));
-      updateLog(opened ? `handing to the software installer failed: ${opened}` : `handed to the software installer: ${file}`);
-      if (!opened) return { ok: false, handed: true };
-    }
     return { ok: false, error: String(failed?.message ?? "The installer didn't start.").replace(/^Error: /, "").slice(0, 200) };
   }
   updateLog("installing, restarting");

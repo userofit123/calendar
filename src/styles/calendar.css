@@ -886,9 +886,10 @@ html.cal-dragging .wk-ev:active, html.cal-dragging .mg-ev:active { transform: no
 /* days out of sight aren't laid out or drawn (the page holds many weeks; a phone's day opening or closing resizes them
    all each frame, and that stays smooth) */
 .mg.scroll .mg-day { content-visibility: auto; contain-intrinsic-size: auto 44px auto 44px; }
-/* the weeks snap into place: a scroll always comes to rest with a whole week at the top (R) */
-.mg.scroll .mg-body { scroll-snap-type: y mandatory; }
-.mg.scroll .mg-day { scroll-snap-align: start; }
+/* the weeks snap into place: a scroll always comes to rest with a whole week at the top (R). A phone's finger: the
+   page's own snap, which ends the fling on a week; a computer's wheel and touchpad glide there themselves (MonthGrid.vue) */
+html.phone .mg.scroll .mg-body { scroll-snap-type: y mandatory; }
+html.phone .mg.scroll .mg-day { scroll-snap-align: start; }
 /* another month's days darken and lighten softly as the month in view changes (R) */
 .mg.scroll .mg-day { transition: background-color 380ms ease; }
 @media (hover: hover) and (pointer: fine) { .mg.scroll .mg-day:hover { transition-duration: 80ms; } }

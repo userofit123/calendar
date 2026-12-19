@@ -92,10 +92,15 @@ export async function getUpdate() {
 export async function installUpdate() {
   if (self.state !== "ready") return;
   if (desktopUp()) {
-    // (it restarts by itself; an answer back means it couldn't, and why)
+    // (it restarts by itself; an answer back means it couldn't, and why). Linux asks for the password meanwhile.
+    self.state = "installing";
     const r = await desktopUp().install().catch((e) => ({ ok: false, error: String(e?.message ?? e) }));
-    // Linux: the system's software installer opened with the update (the app's own install couldn't ask for the password)
-    if (r?.handed) { toast("Install the update in your software installer", { message: `It opened with Calendar ${update.latest || "the new version"}. Choose Install there, then close and open Calendar again.`, life: 20000 }); return; }
+    if (r?.ok) return;
+    self.state = "ready";
+    // the password prompt closed: nothing happened, the update is still ready
+    if (r?.cancelled) { toast("The update wasn't installed", { message: "The password prompt was closed. Choose Restart to try again." }); return; }
+    // Linux, after a real failure only: the system's software installer opened with the update, and why
+    if (r?.handed) { toast("Install the update in your software installer", { message: `Calendar couldn't install it itself (${r.error || "the system refused"}), so it opened in your software installer. Choose Install there, then open Calendar again.`, life: 20000 }); return; }
     if (r && r.ok === false) toast("The update couldn't be installed", { message: `${r.error} You can also install it from the release page.`, action: update.url ? { label: "Release page", run: openRelease } : null, level: "warn", life: 15000 });
     return;
   }
@@ -122,6 +127,22 @@ export async function lookForUpdate(again = false) {
   // by itself, not on mobile data unless that's allowed (Check now, or Download, always works)
   if (!again && !auto.data && (await onMobileData())) return;
   if (auto.download || (again && step === "unknown")) await getUpdate(); // (else Download, in Settings or the notice)
+}
+
+// Refresh, as the person asks for it (the top bar's button, R, a phone's pull): a newer version that is there is
+// taken (R: "I pressed refresh but it didn't run the new version"). The apps: one already downloaded is installed
+// (the desktop app restarts into it; Android's installer asks), one not yet downloaded is downloaded and then
+// installed. In a browser: a page older than its server (the server was updated) loads again, as the new version.
+export async function refreshUpdate() {
+  if (self.state === "ready") return installUpdate();
+  await lookForUpdate(true);
+  if (!isApp()) {
+    if (update.server && update.app && newer(update.server, update.app)) location.reload();
+    return;
+  }
+  if (!self.can || !appBehind()) return;
+  if (self.state !== "ready") await getUpdate();
+  if (self.state === "ready") await installUpdate();
 }
 
 // The apps: on start, then twice a day (a desktop app can stay open for days). Where it can't update itself, a word

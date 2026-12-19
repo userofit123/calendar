@@ -10,10 +10,11 @@ import Icon from "../Icon.vue";
 // Only in the apps (a browser has the newest the server has). bar: shown as the bottom bar.
 defineProps({ bar: Boolean });
 const emit = defineEmits(["settings"]);
-const show = computed(() => appBehind() || ["downloading", "ready", "failed"].includes(self.state));
+const show = computed(() => appBehind() || ["downloading", "ready", "installing", "failed"].includes(self.state));
 const v = computed(() => self.version || update.latest);
 const text = computed(() => {
   if (self.state === "ready") return `Calendar ${v.value} is ready`;
+  if (self.state === "installing") return `Installing Calendar ${v.value}…`;
   if (self.state === "downloading") return `Downloading Calendar ${v.value}${self.pct >= 0 ? ` · ${Math.round(self.pct * 100)}%` : "…"}`;
   if (self.state === "failed") return "The update didn't download";
   return `Calendar ${v.value} is out`;
@@ -25,7 +26,7 @@ const text = computed(() => {
     <Icon name="download" :size="16" class="upd-i" />
     <span class="upd-t">{{ text }}<i v-if="self.state === 'downloading'" class="upd-p"><i :style="{ width: Math.max(4, Math.round((self.pct >= 0 ? self.pct : 0.1) * 100)) + '%' }"></i></i></span>
     <button v-if="self.state === 'ready'" class="btn filled sm" @click="installUpdate">{{ desktopApp ? "Restart" : "Install" }}</button>
-    <button v-else-if="self.can && self.state !== 'downloading'" class="btn tonal sm" @click="getUpdate">{{ self.state === "failed" ? "Try again" : "Download" }}</button>
+    <button v-else-if="self.can && self.state !== 'downloading' && self.state !== 'installing'" class="btn tonal sm" @click="getUpdate">{{ self.state === "failed" ? "Try again" : "Download" }}</button>
     <button v-else-if="!self.can" class="btn tonal sm" @click="openRelease">Get it</button>
     <button class="ib sm" aria-label="Update settings" data-tip="Update settings" @click="emit('settings')"><Icon name="settings" :size="15" /></button>
   </div>

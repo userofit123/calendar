@@ -33,6 +33,7 @@
       "main.js",
       "preload.js",
       "local-server.js",
+      "linux-install.js",
       "icon.png",
       "package.json"
     ],

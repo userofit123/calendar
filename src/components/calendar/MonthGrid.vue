@@ -130,6 +130,55 @@ function grow(side) {
   nextTick(() => { b.scrollTop = top * rowH.value; }); // (once they are drawn: the weeks in sight stay put)
 }
 function onScroll() { if (!frame) frame = requestAnimationFrame(looked); }
+// ---- The wheel and the touchpad (a computer) ----
+// The page comes to rest on a whole week in one smooth glide, never past it and back (R). A mouse wheel's notch glides
+// a week on (more notches, more weeks, from where the glide is headed); a touchpad's two fingers move the page as they
+// go, and when they stop it glides on to the nearest week (the next one if they were moving fast). Positions are in
+// weeks from a fixed day, so more weeks drawn on one side meanwhile (grow) doesn't throw the glide off. A phone's
+// finger uses the page's own snap instead (calendar.css).
+const EPOCH = startOfWeek(Date.UTC(2000, 0, 2));
+const posOf = (b) => wks(EPOCH, first.value) + b.scrollTop / rowH.value; // where the page is, in weeks
+const putAt = (b, w) => { b.scrollTop = (w - wks(EPOCH, first.value)) * rowH.value; };
+let glideTo = null, glideAnim = 0, padT = 0, padV = 0, padAt = 0;
+function glide(to, ms = 220) {
+  const b = body.value;
+  cancelAnimationFrame(glideAnim);
+  const from = posOf(b), t0 = performance.now();
+  glideTo = to;
+  if (Math.abs(to - from) < 0.002 || matchMedia("(prefers-reduced-motion: reduce)").matches) { putAt(b, to); glideTo = null; return; }
+  const step = (now) => {
+    const k = Math.min(1, Math.max(0, (now - t0) / ms)), e = 1 - (1 - k) ** 3; // eases out: quick, then settles (a frame stamped before the glide began counts as its start)
+    putAt(b, from + (to - from) * e);
+    if (k < 1) glideAnim = requestAnimationFrame(step); else glideTo = null;
+  };
+  glideAnim = requestAnimationFrame(step);
+}
+function onWheel(e) {
+  const b = body.value;
+  if (!props.scroll || document.documentElement.classList.contains("phone") || !b || !rowH.value || held != null || e.ctrlKey) return;
+  if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return; // (sideways: another month, CalendarApp.vue)
+  e.preventDefault();
+  const px = e.deltaY * (e.deltaMode === 1 ? 19 : e.deltaMode === 2 ? b.clientHeight : 1);
+  if (!px) return;
+  const notch = e.deltaMode !== 0 || Math.abs(px) >= 50;
+  if (notch) {
+    // a wheel: a week a notch (a big flick of a fast wheel, a few), on from where it's headed
+    const base = glideTo ?? Math.round(posOf(b));
+    glide(base + Math.sign(px) * Math.max(1, Math.round(Math.abs(px) / 120)), 240);
+    return;
+  }
+  // a touchpad: the page follows the fingers, then settles
+  cancelAnimationFrame(glideAnim); glideTo = null;
+  const now = e.timeStamp, dt = Math.max(1, now - padAt);
+  padV = 0.6 * padV + 0.4 * (px / dt); padAt = now;
+  b.scrollTop += px;
+  clearTimeout(padT);
+  padT = setTimeout(() => {
+    const at = posOf(b), fast = Math.abs(padV) * 1000 / rowH.value > 1.2; // over about a week a second
+    glide(fast ? (padV > 0 ? Math.ceil(at) : Math.floor(at)) : Math.round(at), 260);
+    padV = 0;
+  }, 90);
+}
 // Go to a month (or a day's month): its first week at the top. smooth: glide there (when it's near). If (ifAway) the
 // day is in sight already, nothing moves.
 function goTo(t, { smooth = true, ifAway = false } = {}) {
@@ -164,7 +213,7 @@ onMounted(() => {
   body.value.scrollTop = wks(first.value, weekOf(firstOf(props.month))) * rowH.value;
   looked();
 });
-onBeforeUnmount(() => { rowRo?.disconnect(); cancelAnimationFrame(frame); clearTimeout(steering); });
+onBeforeUnmount(() => { rowRo?.disconnect(); cancelAnimationFrame(frame); clearTimeout(steering); cancelAnimationFrame(glideAnim); clearTimeout(padT); });
 const names = computed(() => Array.from({ length: 7 }, (_, i) => {
   const d = new Date(2024, 0, 7 + ((weekStart + i) % 7)); // 2024-01-07 was a Sunday
   return { short: d.toLocaleDateString(undefined, { weekday: props.compact || props.dots ? "narrow" : "short" }), long: d.toLocaleDateString(undefined, { weekday: "long" }) };
@@ -234,7 +283,7 @@ function onKey(e, x) {
 <template>
   <div ref="root" class="mg" :class="{ compact, dotted: dots, scroll }" role="grid" :aria-label="new Date(month).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })">
     <div class="mg-head" role="row"><span v-for="n in names" :key="n.long" role="columnheader" :aria-label="n.long">{{ n.short }}</span></div>
-    <div ref="body" class="mg-body" role="rowgroup" @scroll.passive="onScroll">
+    <div ref="body" class="mg-body" role="rowgroup" @scroll.passive="onScroll" @wheel="onWheel">
       <div v-for="(w, wi) in weeks" :key="wi" class="mg-week" role="row">
       <div v-for="x in w" :key="x.d" class="mg-day" role="gridcell" :data-day="x.d" :tabindex="x.d === tabDay ? 0 : -1" :class="{ out: !inMonth(x.d), today: x.d === today, sel: selected != null && sameDay(x.d, selected), drop: dropOn?.has(x.d), off: min != null && x.d < min }"
         :aria-label="label(x)" :aria-selected="selected != null && sameDay(x.d, selected)" :aria-disabled="min != null && x.d < min ? 'true' : null" @click="cellClick($event, x)" @keydown="onKey($event, x)"

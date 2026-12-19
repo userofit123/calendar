@@ -112,7 +112,11 @@ async function wheelWeeks(p) {
   await p.mouse.move(bb.x + bb.width / 2, bb.y + bb.height / 2);
   const at = () => body.evaluate((b) => [b.scrollTop, parseFloat(b.style.getPropertyValue("--mg-row"))]);
   const [a] = await at();
+  await body.evaluate((b) => { window.__wf = []; const t0 = performance.now(); const tick = () => { window.__wf.push(b.scrollTop); if (performance.now() - t0 < 800) requestAnimationFrame(tick); }; requestAnimationFrame(tick); });
   await p.mouse.wheel(0, 100); await p.waitForTimeout(1000);
+  const frames = await p.evaluate(() => window.__wf);
+  const back = frames.slice(1).filter((x, i) => x < frames[i] - 0.5).length;
+  res(back === 0, `desktop: a wheel notch glides straight to the next week, never past it and back (${back} frames back)`);
   const [t, rh] = await at();
   res(t > a, "desktop: the mouse wheel scrolls the month's weeks");
   res(Math.abs(t / rh - Math.round(t / rh)) < 0.02, `desktop: the weeks snap into place (${(t / rh).toFixed(2)} weeks)`);
