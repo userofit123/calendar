@@ -68,8 +68,8 @@ export function createReminders(dir, { calendar, subject = process.env.PUSH_SUBJ
   }
 
   // What a reminder says, the same on every device: its name, and when and where.
-  const message = (r, tz) => {
-    const when = r.allDay ? "All day" : new Date(r.start).toLocaleTimeString("en", { hour: "numeric", minute: "2-digit", ...(tz ? { timeZone: tz } : {}) });
+  const message = (r, tz, clock = "") => {
+    const when = r.allDay ? "All day" : new Date(r.start).toLocaleTimeString("en", { hour: "numeric", minute: "2-digit", ...(clock ? { hour12: clock === "12" } : {}), ...(tz ? { timeZone: tz } : {}) });
     return { kind: "reminder", id: r.id, title: r.title, body: [when, r.where].filter(Boolean).join(" · "), at: r.at, start: r.start };
   };
 
@@ -102,7 +102,7 @@ export function createReminders(dir, { calendar, subject = process.env.PUSH_SUBJ
         for (const [dev, subs] of byDev) {
           let list;
           try { list = await due(u, last, now, dev || null); } catch { ok = false; continue; }
-          for (const r of list) await pushTo(u, message(r, settingsOf(u, dev || null).tz), subs);
+          for (const r of list) await pushTo(u, message(r, settingsOf(u, dev || null).tz, state.users[u]?.clock ?? ""), subs);
         }
         if (ok) me.last = now;
       }
@@ -114,7 +114,7 @@ export function createReminders(dir, { calendar, subject = process.env.PUSH_SUBJ
 
   const routes = {
     // { timed, allDay, off, tz, pushKey }: pushKey is what a browser subscribes with.
-    "GET /api/reminders/settings": (req, res, url, json) => json(res, 200, { ...settingsOf(req.user.id, devOf(req)), pushKey: keys.pub.toString("base64url") }),
+    "GET /api/reminders/settings": (req, res, url, json) => json(res, 200, { ...settingsOf(req.user.id, devOf(req)), clock: state.users[req.user.id]?.clock ?? "", pushKey: keys.pub.toString("base64url") }),
     // (this device's own, when it says which it is)
     "PUT /api/reminders/settings": async (req, res, url, json) => {
       const dev = devOf(req), b = await bodyJson(req, 10_000), me = userOf(req.user.id), s = { ...settingsOf(req.user.id, dev) };
@@ -122,6 +122,8 @@ export function createReminders(dir, { calendar, subject = process.env.PUSH_SUBJ
       if (b.allDay !== undefined) { const v = minutesList(b.allDay); if (!v) return json(res, 400, { error: "bad-request" }); s.allDay = v; }
       if (b.off !== undefined) { if (!Array.isArray(b.off) || b.off.length > 100 || !b.off.every((x) => typeof x === "string" && x.length <= 40)) return json(res, 400, { error: "bad-request" }); s.off = b.off; }
       if (b.tz !== undefined) { if (b.tz && !zoneOk(b.tz)) return json(res, 400, { error: "bad-request" }); s.tz = b.tz || ""; }
+      // the time's form, for the whole account (every device, and what reminders say): "24", "12", or "" as the device has it
+      if (b.clock !== undefined) { if (!["", "12", "24"].includes(b.clock)) return json(res, 400, { error: "bad-request" }); me.clock = b.clock; if (Object.keys(b).length === 1) { save(); return json(res, 200, { ...s, clock: me.clock }); } }
       if (dev) { const { timed, allDay, off, tz } = s; (me.devs ??= {})[dev] = { timed, allDay, off, tz }; }
       else me.settings = s;
       save();
@@ -132,7 +134,7 @@ export function createReminders(dir, { calendar, subject = process.env.PUSH_SUBJ
       const now = Date.now(), from = Number(url.searchParams.get("from") ?? now), to = Number(url.searchParams.get("to") ?? now + DAY);
       if (!Number.isFinite(from) || !Number.isFinite(to) || to < from || to - from > 3 * DAY) return json(res, 400, { error: "bad-request" });
       const dev = devOf(req), tz = settingsOf(req.user.id, dev).tz;
-      json(res, 200, { reminders: (await due(req.user.id, from, to, dev)).map((r) => ({ ...r, ...message(r, tz) })) });
+      json(res, 200, { reminders: (await due(req.user.id, from, to, dev)).map((r) => ({ ...r, ...message(r, tz, state.users[req.user.id]?.clock ?? "") })) });
     },
     // This browser's push subscription: { endpoint, keys: { p256dh, auth } }, as the browser gives it.
     "POST /api/reminders/push": async (req, res, url, json) => {

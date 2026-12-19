@@ -1,4 +1,5 @@
 <script setup>
+import { hourOpts } from "../../lib/calendar.js";
 import { computed, nextTick, ref, useId, watch } from "vue";
 import Icon from "../Icon.vue";
 import FieldPop from "./FieldPop.vue";
@@ -13,7 +14,7 @@ const props = defineProps({ modelValue: String, label: String });
 const emit = defineEmits(["update:modelValue"]);
 const pad = (n) => String(n).padStart(2, "0");
 const SLOTS = Array.from({ length: 96 }, (_, i) => `${pad(Math.floor(i / 4))}:${pad((i % 4) * 15)}`);
-const show = (v) => { const [h, m] = (v ?? "").split(":").map(Number); return Number.isFinite(m) ? new Date(2000, 0, 1, h, m).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : ""; };
+const show = (v) => { const [h, m] = (v ?? "").split(":").map(Number); return Number.isFinite(m) ? new Date(2000, 0, 1, h, m).toLocaleTimeString([], { ...hourOpts, hour: "numeric", minute: "2-digit" }) : ""; };
 const id = useId();
 const field = ref(null), pop = ref(null), open = ref(false), at = ref(-1);
 const text = ref(show(props.modelValue));

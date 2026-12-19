@@ -1,3 +1,4 @@
+import { hourOpts } from "../lib/calendar.js";
 import { ref } from "vue";
 
 // A second time zone beside the hours of the week and day views (Settings > Appearance), on this device: an IANA name
@@ -13,7 +14,7 @@ export function zoneShort(zone, at = Date.now()) {
 // The time in that zone at a moment, as the hours are written there ("3 PM", "15:30")
 export function timeIn(zone, at) {
   try {
-    const d = new Date(at), o = { timeZone: zone, hour: "numeric" };
+    const d = new Date(at), o = { timeZone: zone, hour: "numeric", ...hourOpts };
     const min = Number(new Intl.DateTimeFormat("en", { timeZone: zone, minute: "numeric" }).format(d));
     return new Intl.DateTimeFormat([], min ? { ...o, minute: "2-digit" } : o).format(d);
   } catch { return ""; }

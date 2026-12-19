@@ -14,6 +14,17 @@ To keep the arrows from moving between pages, the name's box is as wide as the v
 Checked by `test/bar.test.js` (markup order, no `order` on the arrows or the name) and `e2e/smoke.cjs` (their places in
 a browser at a desktop, a narrower and a phone width).
 
+## The period is in the middle of the bar
+
+The period's name with its arrows is **always** in the middle of the whole top bar, however many buttons are on its
+left or right, in every view, on a computer and a phone. Adding, removing or hiding a button must not move it.
+
+- A computer: `fitBar` in `CalendarApp.vue` gives the shorter side the difference (`--bal-l`, `--bal-r`; on two lines
+  `--bal-two`), counting the desktop app's window buttons too.
+- A phone: the bar is a grid whose two outer columns are as wide as the wider of the two groups (`--cal-sw`).
+
+Checked by `e2e/smoke.cjs` ("the period is in the middle of the bar").
+
 ## No personal details
 
 Nothing in the repository names or identifies a person, other than the GitHub account `userofit123`: no names, email

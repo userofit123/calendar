@@ -1,9 +1,11 @@
+import { reactive } from "vue";
 // Places already put on the map (EventMap.vue), kept on this device so a place seen before shows its map at once,
 // without asking the Calendar server again. Only the place's words and its point are kept: nothing about the event.
 // A point is kept 30 days, "not on the map" one day (the map's data grows); older ones still show at once while the
 // server is asked again.
 const KEY = "calendar:places", KEEP = 200, DAY = 86400_000;
-const placeKey = (q) => String(q ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+// (a place's words, and the area it was looked for in: "the mall" is another mall elsewhere)
+const placeKey = (q) => { const a = myArea(); return String(q ?? "").trim().replace(/\s+/g, " ").toLowerCase() + (a ? `|${a.lat},${a.lon}` : ""); };
 let kept = null;
 function all() {
   if (kept) return kept;
@@ -37,4 +39,28 @@ export function tilesFor() {
     url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
     opts: { maxZoom: 19, attribution: "© OpenStreetMap contributors" },
   };
+}
+
+// Your area: places are looked for there first ("at the mall": the mall near you, not one in London). Kept on this
+// device only, to about a kilometre; the map service is told only the area around it (about 10 km: server/geo.js).
+// { lat, lon, name } or null. From the device's location (when allowed), or a town typed in Settings > Appearance.
+const AREA = "calendar:area", ASKED = "calendar:area-asked";
+const area = reactive({ v: (() => { try { return JSON.parse(localStorage.getItem(AREA) ?? "null"); } catch { return null; } })() });
+export const myArea = () => area.v;
+export const areaState = area;
+export function setArea(v) {
+  area.v = v ? { lat: Math.round(v.lat * 100) / 100, lon: Math.round(v.lon * 100) / 100, name: String(v.name ?? "").slice(0, 80) } : null;
+  try { area.v ? localStorage.setItem(AREA, JSON.stringify(area.v)) : localStorage.removeItem(AREA); } catch {}
+}
+export const nearParam = () => (area.v ? `&near=${area.v.lat},${area.v.lon}` : "");
+// asked once (the note under a map): set, or "not now"
+export const areaAsked = () => !!localStorage.getItem(ASKED) || !!area.v;
+export const areaNotNow = () => { try { localStorage.setItem(ASKED, "1"); } catch {} };
+// the device's own location, when it gives one (the person is asked by the device): { lat, lon } or an error's words
+export function deviceArea() {
+  return new Promise((res, rej) => {
+    if (!navigator.geolocation) return rej(new Error("This device can't tell its location."));
+    navigator.geolocation.getCurrentPosition((p) => res({ lat: p.coords.latitude, lon: p.coords.longitude }),
+      (e) => rej(new Error(e.code === 1 ? "Location wasn't allowed." : "This device didn't give a location.")), { timeout: 12000, maximumAge: 3600_000 });
+  });
 }

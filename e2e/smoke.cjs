@@ -16,6 +16,9 @@ async function arrows(p, name) {
     const rtl = await p.evaluate(() => document.documentElement.dir === "rtl");
     const [l, r] = rtl ? [n, a] : [a, n];
     res(l && t && r && l.x + l.width <= t.x + 1 && t.x + t.width <= r.x + 1, `${name}, ${label}: the arrows are either side of the period's name`);
+    // RULE (R): the period with its arrows is in the middle of the whole bar, whatever is on either side of it
+    const bar = await p.locator(".cal-bar").boundingBox(), mid = l && r ? (l.x + r.x + r.width) / 2 : 0;
+    res(l && r && Math.abs(mid - (bar.x + bar.width / 2)) <= 2, `${name}, ${label}: the period is in the middle of the bar (${Math.round(mid - (bar.x + bar.width / 2))}px off)`);
   }
   await p.locator(".cal-views [role=tab]", { hasText: "Month" }).first().click();
 }

@@ -6,7 +6,7 @@ import { isPrioreEvent } from "../../lib/priore.js";
 import { call } from "../../core/server.js";
 import { useBack } from "../../core/back.js";
 import { weekReview, weekKey, FREE_FROM, FREE_TO } from "../../lib/weekReview.js";
-import { weekReviewOn } from "../../core/viewPrefs.js";
+import { weekReviewOn, dimmed } from "../../core/viewPrefs.js";
 import { addDays, startOfDay, startOfWeek, eventsOn, span, timeOf, colorOf, sameDay } from "../../lib/calendar.js";
 
 // A week at a glance, in a popup in the middle of the screen (a full-screen sheet on a phone): how many events, the
@@ -112,13 +112,16 @@ function pick(e) { emit("open", e); close(); }
     <Transition name="wr-pop">
       <div v-if="open" class="wr-scrim" @pointerdown.self="close">
         <section ref="box" class="wr" role="dialog" aria-modal="true" tabindex="-1" aria-labelledby="wr-title" @keydown.esc.stop.prevent="close">
+          <!-- the week's dates in the middle, its arrows right beside them (‹ Dec 13 – 19 ›), the close at the end -->
           <header class="wr-top">
-            <button type="button" class="ib sm" aria-label="The week before" data-tip="Week before" @click="step(-1)"><Icon name="chevronl" :size="18" /></button>
-            <div class="wr-title">
-              <h2 id="wr-title">{{ range }}</h2>
-              <span>{{ thisWeek ? "This week" : "Week review" }}</span>
+            <div class="wr-nav">
+              <button type="button" class="ib sm" aria-label="The week before" data-tip="Week before" @click="step(-1)"><Icon name="chevronl" :size="18" /></button>
+              <div class="wr-title">
+                <h2 id="wr-title">{{ range }}</h2>
+                <span>{{ thisWeek ? "This week" : "Week review" }}</span>
+              </div>
+              <button type="button" class="ib sm" aria-label="The week after" data-tip="Week after" @click="step(1)"><Icon name="chevron" :size="18" /></button>
             </div>
-            <button type="button" class="ib sm" aria-label="The week after" data-tip="Week after" @click="step(1)"><Icon name="chevron" :size="18" /></button>
             <button type="button" class="ib sm wr-x" aria-label="Close the week review" data-tip="Close (Esc)" @click="close"><Icon name="close" :size="18" /></button>
           </header>
 
@@ -134,7 +137,7 @@ function pick(e) { emit("open", e); close(); }
               <div v-for="d in days" :key="d.day" class="wr-day" :class="{ today: d.today, past: d.past }">
                 <h3><span>{{ dayName(d.day) }}</span> {{ new Date(d.day).toLocaleDateString(undefined, { month: "short", day: "numeric" }) }}<em v-if="d.today">Today</em></h3>
                 <p v-if="!d.list.length" class="wr-free">Nothing planned</p>
-                <button v-for="(e, i) in d.list" :key="i" type="button" class="wr-ev" :class="{ clash: clashOf.has(e), task: e.task }" :style="{ '--c': colorOf(e.color) }" @click="pick(e)">
+                <button v-for="(e, i) in d.list" :key="i" type="button" class="wr-ev" :class="{ clash: clashOf.has(e), task: e.task, past: dimmed(span(e).e) }" :style="{ '--c': colorOf(e.color) }" @click="pick(e)">
                   <span class="wr-when">{{ e.task ? "Due" : when(e, d.day) }}</span>
                   <span class="wr-what"><b dir="auto"><PrioreMark v-if="isPrioreEvent(e)" :size="13" />{{ e.title || "(No title)" }}</b><small v-if="clashOf.has(e)" dir="auto">Overlaps {{ others(e) }}</small></span>
                 </button>
@@ -163,15 +166,16 @@ html.phone .wr-note { inset-inline: 10px; bottom: calc(var(--sb, 0px) + 10px); }
 .wr-note-enter-from, .wr-note-leave-to { opacity: 0; transform: translateY(12px); }
 
 /* the review: in the middle, over a dimmed app */
-.wr-scrim { position: fixed; inset: 0; z-index: calc(var(--z-ask) + 1); display: grid; place-items: center; padding: 24px; background: color-mix(in srgb, #000 40%, transparent); }
+.wr-scrim { position: fixed; inset: 0; z-index: calc(var(--z-ask) + 1); display: grid; place-items: center; padding: 24px; background: color-mix(in srgb, #000 40%, transparent); -webkit-app-region: no-drag; }
 html.frameless .wr-scrim { padding-top: 56px; }
 .wr { display: grid; grid-template-rows: auto 1fr auto; width: min(620px, 100%); max-height: min(820px, 100%); min-height: 0; overflow: hidden;
   border-radius: var(--r-lg); background: var(--bg); box-shadow: 0 18px 60px #0006; outline: none; }
-.wr-top { display: flex; align-items: center; gap: 4px; padding: 10px 10px 8px; }
-.wr-title { flex: 1; min-width: 0; display: grid; justify-items: center; text-align: center; }
+.wr-top { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 10px 10px 8px; }
+.wr-nav { grid-column: 2; display: flex; align-items: center; gap: 6px; min-width: 0; }
+.wr-title { min-width: 0; display: grid; justify-items: center; text-align: center; }
 .wr-title h2 { margin: 0; font-size: 18px; font-weight: var(--fw-medium); color: var(--tx); }
 .wr-title span { color: var(--tx2); font-size: var(--fs-small); }
-.wr-x { margin-inline-start: 6px; }
+.wr-x { grid-column: 3; justify-self: end; }
 .wr-body { min-height: 0; overflow: auto; padding: 4px 16px 12px; display: grid; gap: 14px; align-content: start; transition: opacity var(--dur-1) var(--ease-out); }
 .wr-body.loading > :not(.wr-wait) { opacity: .55; }
 .wr-empty { margin: 12px 0; color: var(--tx2); text-align: center; }

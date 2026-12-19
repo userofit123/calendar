@@ -1,4 +1,5 @@
 <script setup>
+import { syncClock } from "./core/clock.js";
 import { ref, reactive, watch, onMounted, onUnmounted } from "vue";
 import { session } from "./core/server.js";
 import { checkSession } from "./core/session.js";
@@ -49,6 +50,8 @@ function down(e) {
 watch(() => session.status, (s) => (s === "in" ? startLive() : stopLive()), { immediate: true });
 // Reminders on this device (core/reminders.js), while signed in.
 watch(() => session.status, (s) => (s === "in" ? startReminders() : stopReminders()), { immediate: true });
+// every device shows times in the account's form (Settings > Appearance)
+watch(() => session.status, (s) => { if (s === "in") syncClock(); }, { immediate: true });
 watch(() => session.status, (s) => { if (s === "in") startUpdateCheck(); }, { immediate: true });
 
 onMounted(() => { startSegGlide(); checkSession(); startDesktopApp(); startDeviceReport(); startWebIncoming();

@@ -63,23 +63,31 @@ html.phone .set-head::before { content: ""; position: absolute; top: 8px; left: 
 .set-note, .set-ver { font-size: var(--fs-small); }
 /* one Settings page: the tabs down the side on a wide window, a row of tabs across the top on a narrow one */
 .set-wide { width: min(940px, 100%); height: min(760px, 100%); }
-.set-split { min-height: 0; display: grid; grid-template-columns: 200px minmax(0, 1fr); }
-.set-nav { display: grid; gap: 2px; align-content: start; padding: 4px 8px 16px 14px; overflow-y: auto; }
-.set-navb { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 0 12px; border: 0; border-radius: var(--r-md);
-  background: none; color: var(--tx2); font: inherit; text-align: start; cursor: pointer; }
-.set-navb:hover { background: var(--s1); color: var(--tx); }
-.set-navb.on { background: var(--accc); color: var(--onc); font-weight: var(--fw-bold); }
+.set-split { min-height: 0; display: grid; grid-template-columns: 224px minmax(0, 1fr); }
+.set-nav { display: grid; gap: 2px; align-content: start; padding: 6px 10px 16px 14px; overflow-y: auto; }
+.set-navb { position: relative; display: flex; align-items: center; gap: 11px; min-height: 38px; padding: 0 12px; border: 0; border-radius: var(--r-md);
+  background: none; color: var(--tx2); font: inherit; font-weight: var(--fw-medium); text-align: start; cursor: pointer; transition: background-color var(--dur-1) ease, color var(--dur-1) ease; }
+.set-navb svg { flex: none; opacity: .85; }
+.set-navb:hover { background: color-mix(in srgb, var(--tx) 6%, transparent); color: var(--tx); }
+.set-navb.on { background: var(--accc); color: var(--onc); }
+.set-navb.on svg { opacity: 1; }
 /* the chosen tab's highlight glides between tabs (segGlide); on a phone's strip the chosen one is scrolled into view
    and the strip fades where it goes on */
 .set-nav { --glide-bg: var(--accc); --glide-sh: none; }
 .set-navb:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
-/* each page's sections, under it: one press goes to that page and that section (SettingsPage.vue, goPart) */
-.set-parts { display: grid; margin: 0 0 6px; padding-inline-start: 39px; }
-.set-part { all: unset; box-sizing: border-box; display: block; padding: 4px 10px; border-radius: var(--r-sm); font-size: var(--fs-small); color: var(--tx2); cursor: pointer;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: background-color var(--dur-1) ease, color var(--dur-1) ease; }
-.set-part:hover { background: var(--s1); color: var(--tx); }
-.set-part.here { color: var(--acc); font-weight: var(--fw-medium); }
+/* the open page's sections, folding open under it along a thin line; one press goes to that section (SettingsPage.vue,
+   goPart), and the one in sight is marked on the line. A long name wraps, never cut short. */
+.set-parts { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows var(--dur-3) var(--ease-drawer), opacity var(--dur-2) ease; }
+.set-parts.open { grid-template-rows: 1fr; opacity: 1; }
+.set-parts-in { min-height: 0; overflow: hidden; display: grid; gap: 1px; margin-inline-start: 20px; padding-inline-start: 12px; border-inline-start: 1px solid var(--ol); }
+.set-parts.open .set-parts-in { margin-block: 4px 8px; }
+.set-part { all: unset; box-sizing: border-box; position: relative; display: block; padding: 5px 10px; border-radius: var(--r-sm); font-size: var(--fs-small); line-height: 1.35;
+  color: var(--tx2); cursor: pointer; overflow-wrap: anywhere; transition: background-color var(--dur-1) ease, color var(--dur-1) ease; }
+.set-part:hover { background: color-mix(in srgb, var(--tx) 5%, transparent); color: var(--tx); }
+.set-part.here { color: var(--tx); font-weight: var(--fw-medium); }
+.set-part.here::before { content: ""; position: absolute; inset-block: 5px; inset-inline-start: -13px; width: 2px; border-radius: 2px; background: var(--acc); }
 .set-part:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
+@media (prefers-reduced-motion: reduce) { .set-parts { transition: none; } }
 .set-wide .set-body { container: set / inline-size; padding-inline: 24px; } /* room for the cards' shadows (Raised surfaces) either side: the scroll box clips what goes past it */
 .set-pane-t { font-size: var(--fs-title); font-weight: var(--fw-bold); }
 .set-tab { display: grid; gap: 26px; align-content: start; }

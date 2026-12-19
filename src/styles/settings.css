@@ -102,3 +102,8 @@ input[type=checkbox].switch:focus-visible, .set .set-body input[type=checkbox]:f
   .set .bgs { grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); }
   .set .look-parts { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); }
 }
+/* Appearance > Your area, for places: the town's box and its buttons on one line under the words where there's room */
+.area-row { flex-wrap: wrap; }
+.area-set { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.area-set input { width: 12em; max-width: 100%; }
+.area-err { flex: 1 1 100%; color: var(--tx2); font-size: var(--fs-small); }
