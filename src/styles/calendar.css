@@ -98,6 +98,9 @@
 .cal-minihead b { flex: 1; min-width: 0; text-align: center; font-size: var(--fs-small); font-weight: var(--fw-medium); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cal-minihead .ib { width: 30px; height: 30px; flex: none; color: var(--tx2); }
 .cal-list { display: grid; gap: 2px; }
+/* the calendars' groups (CalendarApp.vue, GROUPS): a quiet name over each */
+.cal-group { margin: 10px 0 2px; padding-inline: 4px; font-size: var(--fs-label); font-weight: var(--fw-medium); color: var(--tx3); }
+.cal-list h3 + .cal-group { margin-top: 0; }
 .cal-list h3 { margin: 0 0 6px; font-size: var(--fs-label); font-weight: var(--fw-bold); letter-spacing: .06em; text-transform: uppercase; color: var(--tx2); }
 .cal-list .btn { justify-self: start; margin-top: 8px; margin-inline-start: -8px; padding-inline-start: 8px; }
 .cal-list .btn + .btn { margin-top: 0; }
