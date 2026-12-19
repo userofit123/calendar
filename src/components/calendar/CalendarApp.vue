@@ -169,8 +169,45 @@ let asked = 0, loading = null; // loading: the latest load, which a Refresh wait
 // before shows at once); while some are still coming (`pending`), it asks again, and that ask waits for them.
 // Resolves to false when a newer load took its place before it finished (what is shown is then that one's).
 function load(fresh = false) { return (loading = loadNow(fresh)); }
+// What was read lately, by the days it covers, so a month or week gone to again (or read ahead, prefetch below)
+// shows at once and is then read again quietly. Kept around what's on screen only; a refresh or a change empties it.
+const cache = [];
+const CACHE_AROUND = 150 * 86_400_000;
+function fromCache(from, to) {
+  const parts = cache.filter((c) => c.from < to && c.to > from).sort((a, b) => a.from - b.from);
+  let pos = from;
+  for (const c of parts) if (c.from <= pos) pos = Math.max(pos, c.to);
+  if (pos < to) return null;
+  return joinPieces(parts.map((c) => c.events)).filter((e) => { const x = span(e); return x.s < to && x.e > from; });
+}
+function keep(from, to, evs) {
+  for (let i = cache.length - 1; i >= 0; i--) if (cache[i].from >= from && cache[i].to <= to) cache.splice(i, 1); // (what this one covers)
+  cache.push({ from, to, events: evs });
+  const [a, b] = wanted.value;
+  for (let i = cache.length - 1; i >= 0; i--) if (cache[i].to < a - CACHE_AROUND || cache[i].from > b + CACHE_AROUND) cache.splice(i, 1);
+  while (cache.length > 16) cache.shift();
+}
+// Once what's on screen is in, the stretch before it and the one after are read too, when the page is idle, so the
+// next or last month (week, day) shows its events at once.
+let ahead = 0;
+function prefetch(from, to) {
+  const n = ++ahead, len = Math.min(to - from, 62 * 86_400_000);
+  const idle = window.requestIdleCallback ?? ((f) => setTimeout(f, 200));
+  idle(async () => {
+    const tz = encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone ?? "");
+    for (const [a, b] of [[to, to + len], [from - len, from]]) {
+      if (n !== ahead || fromCache(a, b)) continue;
+      try {
+        const rs = await Promise.all(rangePieces(a, b).map(([x, y]) => call(`calendar/events?from=${x}&to=${y}&tz=${tz}&wait=700`)));
+        if (n === ahead && !rs.some((r) => r.pending?.length)) keep(a, b, joinPieces(rs.map((r) => r.events)));
+      } catch { return; }
+    }
+  }, { timeout: 2000 });
+}
 async function loadNow(fresh) {
   const [from, to] = wanted.value, n = ++asked;
+  if (fresh) cache.length = 0;
+  else { const hit = fromCache(from, to); if (hit) { events.value = hit; if (state.value !== "off") state.value = "ok"; } }
   if (!events.value.length) state.value = "wait";
   const tz = encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone ?? "");
   for (let round = 0; round < 4; round++) {
@@ -182,7 +219,7 @@ async function loadNow(fresh) {
       events.value = rs.length > 1 ? joinPieces(rs.map((x) => x.events)) : r.events;
       failed.value = rs.length > 1 ? [...new Map(rs.flatMap((x) => x.failed ?? []).map((f) => [f.id, f])).values()] : r.failed;
       sources.value = r.sources; pending.value = [...new Set(rs.flatMap((x) => x.pending ?? []))]; state.value = "ok";
-      if (!pending.value.length) break;
+      if (!pending.value.length) { keep(from, to, events.value); prefetch(from, to); break; }
     } catch { if (n === asked) state.value = "off"; return n === asked; }
   }
   return true;
