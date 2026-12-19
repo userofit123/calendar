@@ -1,6 +1,6 @@
 <script setup>
 import PrioreMark from "./PrioreMark.vue";
-import { hebrewDays, dimmed } from "../../core/viewPrefs.js";
+import { hebrewDays, dimmed, dimPast, nowMin } from "../../core/viewPrefs.js";
 import { hebrewDate } from "../../lib/hebrewDate.js";
 import { isPrioreEvent } from "../../lib/priore.js";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
@@ -26,17 +26,43 @@ const today = computed(() => startOfDay(Date.now()));
 const body = ref(null);
 const room = ref(null);
 const PIP = 5, PIP_GAP = 3; // calendar.css .mg-pips
+// A phone's page of weeks keeps both of its looks drawn, the event rows (day closed) and the dots (a day open under it),
+// and a day opening or closing switches between them by style alone (calendar.css: .mg.both): nothing is rebuilt
+// while the weeks glide, so the glide keeps every frame (R: it was choppy). Each look's room is kept apart (rooms).
+const both = computed(() => props.scroll && narrow);
+const rooms = ref({ closed: null, open: null });
+const metrics = { closed: null, open: null }; // a look's day: its padding, gap, number's height, an event row's height
+// (whole pixels: a fraction of a pixel's difference fits no more or fewer rows, and isn't worth drawing the page again)
+// cellH: a day's full height (its edge too, which takes room from its inside)
+const roomFrom = (m, cellH) => {
+  const free = Math.floor(cellH - m.edge - m.pad - m.n);
+  const pips = Math.max(0, Math.floor((free - m.gap + PIP_GAP) / (PIP + PIP_GAP))) * Math.max(1, Math.floor((m.w - 4 + PIP_GAP) / (PIP + PIP_GAP)));
+  return { free, step: m.evH + m.gap, more: 16 + m.gap, pips };
+};
+const same = (a, b) => !!a && !!b && a.free === b.free && a.step === b.step && a.more === b.more && a.pips === b.pips;
 // cellH: the height the days will have (see sized), instead of the height they have now
 function measure(cellH) {
   if (held != null && cellH == null) return; // (not while a phone's day opens or closes: see sized)
-  const cell = body.value?.querySelector(".mg-day"), n = cell?.querySelector(".mg-n");
-  if (!cell || !n) return;
+  // a day in sight (on the page of weeks the ones out of sight aren't laid out, so their sizes can't be read)
+  const b = body.value, cells = b?.children?.length ? b.querySelectorAll(".mg-day") : [];
+  const at = props.scroll && rowH.value ? Math.min(cells.length - 1, Math.max(0, Math.round(b.scrollTop / rowH.value) * 7)) : 0;
+  const cell = cells[at], n = cell?.querySelector(".mg-n");
+  if (!cell || !n || !n.offsetHeight) return;
   const cs = getComputedStyle(cell), gap = parseFloat(cs.rowGap) || 0;
   const evH = parseFloat(getComputedStyle(body.value).getPropertyValue("--ev-h")) || 24;
-  const free = (cellH ?? cell.clientHeight) - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) - n.offsetHeight;
-  // noMore: a dot per event instead (PIP px, PIP_GAP between), as many whole rows of them as the cell holds
-  const pips = Math.max(0, Math.floor((free - gap + PIP_GAP) / (PIP + PIP_GAP))) * Math.max(1, Math.floor((cell.clientWidth - 4 + PIP_GAP) / (PIP + PIP_GAP)));
-  room.value = { free, step: evH + gap, more: 16 + gap, pips };
+  const m = { pad: parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom), n: n.offsetHeight, gap, evH, w: cell.clientWidth, edge: cell.offsetHeight - cell.clientHeight };
+  // (on the page of weeks, a day is a week's height: read while the weeks are still changing size, its own height
+  // would be on its way and draw the page again for nothing)
+  const r = roomFrom(m, cellH ?? (props.scroll && rowH.value ? rowH.value : cell.offsetHeight));
+  if (both.value) {
+    const look = props.noMore ? "open" : "closed";
+    metrics[look] = m;
+    // (where the dots begin: under the day's number, calendar.css .mg.both .mg-pips)
+    body.value.style.setProperty("--pips-top", `${parseFloat(cs.paddingTop) + m.n + gap}px`);
+    if (!same(rooms.value[look], r)) rooms.value = { ...rooms.value, [look]: r };
+    return;
+  }
+  if (!same(room.value, r)) room.value = r;
 }
 const fits = (count) => {
   const r = room.value;
@@ -57,8 +83,19 @@ const weekOf = (t) => startOfWeek(t);
 const wks = (a, b) => Math.round((b - a) / (7 * 86_400_000));
 if (props.scroll) first.value = addDays(weekOf(firstOf(props.month)), -MORE * 7);
 const dayList = computed(() => (props.scroll ? Array.from({ length: WIN * 7 }, (_, i) => addDays(first.value, i)) : monthDays(props.month)));
+const fitsIn = (r, count) => {
+  if (!r) return Math.min(count, props.rows);
+  if (count * r.step <= r.free) return count;
+  return Math.max(0, Math.floor((r.free - r.more) / r.step));
+};
 const days = computed(() => dayList.value.map((d) => {
   const list = eventsOn(props.events ?? [], d);
+  if (both.value) {
+    // both looks: the rows for a closed day's room, the dots for an open one's
+    const rc = rooms.value.closed, ro = rooms.value.open, shown = fitsIn(rc, list.length);
+    const roomForMore = !rc || rc.free >= rc.more;
+    return { d, list, shown, more: !roomForMore ? 0 : list.length - shown, colors: [], pips: list.slice(0, ro ? ro.pips : 4).map((e) => colorOf(e.color)) };
+  }
   const shown = props.compact || props.dots || props.noMore ? 0 : fits(list.length);
   const pips = props.noMore ? list.slice(0, room.value ? room.value.pips : 4).map((e) => colorOf(e.color)) : [];
   const colors = props.dots ? [...new Set(list.map((e) => colorOf(e.color)))].slice(0, 3) : [];
@@ -81,16 +118,18 @@ const dayNum = (d) => { const t = new Date(d); return props.scroll && t.getDate(
 
 const roomOf = (b) => b.clientHeight; // the room the weeks have
 let lastView = 0, lastRange = "", frame = 0, steering = 0;
-function sizeRows() {
+function sizeRows(keepTop) {
   const b = body.value;
   if (!props.scroll || !b) return;
   // (a phone's day open under it, noMore: six short weeks share the room, as the month's weeks did)
   // (a phone: no least height, so the weeks grow and shrink smoothly with the room as a day's list closes or opens)
   const h = props.noMore ? roomOf(b) / 6 : narrow ? roomOf(b) / 5 : Math.max(96, Math.round(roomOf(b) / 5));
-  if (Math.abs(h - rowH.value) < 0.5) return;
-  const top = held ?? b.scrollTop / (rowH.value || h); // (the same week stays at the top)
+  if (Math.abs(h - rowH.value) < 0.01) return;
+  const top = keepTop ?? held ?? b.scrollTop / (rowH.value || h); // (the same week stays at the top)
   rowH.value = h;
-  b.style.setProperty("--mg-row", `${h}px`);
+  // (straight onto the grid, not as a CSS variable: a variable is passed down to every day, and changing it each frame
+  // of a phone's glide restyled them all, R: choppy). data-row: the same, for the screen checks.
+  b.style.gridAutoRows = `${h}px`; b.dataset.row = String(h);
   b.scrollTop = top * h;
 }
 // what's in sight: the month (the one the middle of the page is in) and the days to read, in 4-week blocks
@@ -119,11 +158,21 @@ watch(() => props.noMore, () => {
   const b = body.value;
   if (!props.scroll || !b || !rowH.value) return;
   held ??= b.scrollTop / rowH.value;
-  clearTimeout(heldT); heldT = setTimeout(() => { held = null; looked(); measure(); }, 330); // (the glide takes 320ms, CalendarApp.vue)
-  // each frame meanwhile, the held week back at the top (the browser may have clamped the page while it changed size)
-  const keep = () => { const x = body.value; if (held == null || !x) return; const want = held * rowH.value; if (Math.abs(x.scrollTop - want) > 0.5) x.scrollTop = want; requestAnimationFrame(keep); };
-  nextTick(keep);
+  // let go when the glide is over (settle, from CalendarApp.vue), not on a clock: on a slow phone the drawing at its start
+  // can take most of the glide's time, and measuring the days while they still grow drew the page again on the way (R:
+  // choppy). The clock is only in case no glide comes.
+  clearTimeout(heldT); heldT = setTimeout(settle, 1500);
+  // (each frame meanwhile, sizeRows puts the held week back at the top, once the weeks have their new height: reading the
+  // page's place earlier in the frame as well made the browser lay the page out twice a frame, R: choppy)
 }, { flush: "pre" });
+function settle() {
+  clearTimeout(heldT);
+  if (held == null) return;
+  const top = held;
+  held = null;
+  // (the weeks' last size first: the glide can end before the page has been told its last height)
+  sizeRows(top); looked(); measure();
+}
 function grow(side) {
   const b = body.value, top = b.scrollTop / rowH.value - side * MORE; // (in weeks: the rows may be changing height)
   first.value = addDays(first.value, side * MORE * 7);
@@ -199,10 +248,22 @@ function goTo(t, { smooth = true, ifAway = false } = {}) {
 // rows are ready to fade in as soon as the days have room (R).
 function sized(bodyPx) {
   if (!props.scroll) return;
+  // (the room inside the page, as sizeRows reads it later: the page's outer height counts its edges too, and a room a
+  // little off drew the page again once the glide was over)
+  const b = body.value;
+  if (b?.clientHeight) bodyPx = b.clientHeight; // (it has its new size at this moment, CalendarApp.vue)
   const rh = props.noMore ? bodyPx / 6 : narrow ? bodyPx / 5 : Math.max(96, Math.round(bodyPx / 5));
+  if (both.value) {
+    // that look's room, from its day's measures (kept from when it was last shown): no drawing unless it differs
+    const look = props.noMore ? "open" : "closed", m = metrics[look];
+    if (!m) return;
+    const r = roomFrom(m, rh);
+    if (!same(rooms.value[look], r)) rooms.value = { ...rooms.value, [look]: r };
+    return;
+  }
   measure(rh);
 }
-defineExpose({ goTo, sized });
+defineExpose({ goTo, sized, settle });
 let rowRo;
 onMounted(() => {
   if (!props.scroll) return;
@@ -281,22 +342,22 @@ function onKey(e, x) {
 </script>
 
 <template>
-  <div ref="root" class="mg" :class="{ compact, dotted: dots, scroll }" role="grid" :aria-label="new Date(month).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })">
+  <div ref="root" class="mg" :class="{ compact, dotted: dots, scroll, both }" role="grid" :aria-label="new Date(month).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })">
     <div class="mg-head" role="row"><span v-for="n in names" :key="n.long" role="columnheader" :aria-label="n.long">{{ n.short }}</span></div>
     <div ref="body" class="mg-body" role="rowgroup" @scroll.passive="onScroll" @wheel="onWheel">
       <div v-for="(w, wi) in weeks" :key="wi" class="mg-week" role="row">
-      <div v-for="x in w" :key="x.d" class="mg-day" role="gridcell" :data-day="x.d" :tabindex="x.d === tabDay ? 0 : -1" :class="{ out: !inMonth(x.d), today: x.d === today, sel: selected != null && sameDay(x.d, selected), drop: dropOn?.has(x.d), off: min != null && x.d < min }"
+      <div v-for="x in w" :key="x.d" v-memo="[x, inMonth(x.d), x.d === today, selected != null && sameDay(x.d, selected), dropOn?.has(x.d), min != null && x.d < min, x.d === tabDay, !both && noMore, both, compact, dots, hebrewDays, dimPast, nowMin, dd.drag.value, canMove]" class="mg-day" role="gridcell" :data-day="x.d" :tabindex="x.d === tabDay ? 0 : -1" :class="{ out: !inMonth(x.d), today: x.d === today, sel: selected != null && sameDay(x.d, selected), drop: dropOn?.has(x.d), off: min != null && x.d < min }"
         :aria-label="label(x)" :aria-selected="selected != null && sameDay(x.d, selected)" :aria-disabled="min != null && x.d < min ? 'true' : null" @click="cellClick($event, x)" @keydown="onKey($event, x)"
         @pointerdown="holdDay($event, x)" @pointermove="dd.move" @pointerup="dd.up" @pointercancel="dd.cancel">
         <span class="mg-n" :class="{ first: scroll && new Date(x.d).getDate() === 1 }">{{ dayNum(x.d) }}</span>
         <small v-if="hebrewDays && !compact" class="mg-heb" :lang="hebrewDays" aria-hidden="true"><span class="mg-heb-l">{{ hebrewDate(x.d, hebrewDays) }}</span><span class="mg-heb-s">{{ hebrewDate(x.d, hebrewDays, true) }}</span></small>
         <span v-if="dots" class="mg-dots" aria-hidden="true"><i v-for="c in x.colors" :key="c" :style="{ background: c }"></i></span>
         <!-- how many events the day has, at the end of its number's line (none: nothing) -->
-        <span v-else-if="!compact && !noMore && x.list.length" class="mg-cnt" aria-hidden="true">{{ x.list.length }}</span>
+        <span v-else-if="!compact && (both || !noMore) && x.list.length" class="mg-cnt" aria-hidden="true">{{ x.list.length }}</span>
         <!-- pointed at (or the day focused), a + in the count's place: a new event on this day -->
-        <button v-if="!compact && !dots && !noMore" type="button" class="mg-add" tabindex="-1" :aria-label="`New event on ${new Date(x.d).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}`" data-tip="New event (+)" @click.stop="emit('add', x.d)"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none" /></svg></button>
-        <span v-if="noMore && x.pips.length" class="mg-pips" aria-hidden="true"><i v-for="(c, i) in x.pips" :key="i" :style="{ background: c }"></i></span>
-        <template v-if="!compact && !dots && !noMore">
+        <button v-if="!compact && !dots && (both || !noMore)" type="button" class="mg-add" tabindex="-1" :aria-label="`New event on ${new Date(x.d).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}`" data-tip="New event (+)" @click.stop="emit('add', x.d)"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none" /></svg></button>
+        <span v-if="(both || noMore) && x.pips.length" class="mg-pips" aria-hidden="true"><i v-for="(c, i) in x.pips" :key="i" :style="{ background: c }"></i></span>
+        <template v-if="!compact && !dots && (both || !noMore)">
           <button v-for="(e, i) in x.list.slice(0, x.shown)" :key="i" type="button" class="mg-ev" :class="{ long: isLong(e), cont: cont(e, x.d), goes: goes(e, x.d), task: e.task, past: dimmed(span(e).e), lifted: dd.drag.value?.ev === e, movable: !compact && canMove?.(e) }"
             :style="{ '--c': colorOf(e.color) }" @click.stop="openEv(e)" @pointerdown.stop="dd.down(e, x.d, $event)" @pointermove.stop="dd.move" @pointerup.stop="dd.up" @pointercancel.stop="dd.cancel" :data-i="i">
             <i v-if="!isLong(e)" class="mg-dot"></i><span v-if="!isLong(e)" class="mg-t">{{ timeOf(span(e).s) }}</span><b dir="auto"><PrioreMark v-if="isPrioreEvent(e)" :size="12" />{{ e.title || "(No title)" }}</b>

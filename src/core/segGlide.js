@@ -145,9 +145,15 @@ export function startSegGlide(root = document.body) {
   started = true;
   const add = (n) => { if (n.nodeType !== 1) return; if (n.matches(".seg")) glide(n); n.querySelectorAll?.(".seg").forEach((s) => glide(s)); };
   add(root);
+  // (the classes set here, on a row or its bar: a change of only those is this file's own doing, not news. Taking it
+  // as news measured the row again, which set them again, every frame for as long as the page was open: on a phone,
+  // whose Light or dark row is tight, that weighed on every glide, R: choppy)
+  const OURS = /(^|\s)(seg-tight|seg-icons|glide|glide-ready|glide-line|fade-l|fade-r)(?=\s|$)/g;
+  const strip = (c) => (c || "").replace(OURS, " ").split(/\s+/).filter(Boolean).sort().join(" ");
   new MutationObserver((list) => {
     for (const m of list) {
       if (m.type === "attributes") {
+        if (m.attributeName === "class" && strip(m.oldValue) === strip(m.target.getAttribute("class"))) continue;
         const host = m.target.closest?.(".glide");
         if (host) soon(host);
         else if (m.target.matches?.(".seg")) glide(m.target);
@@ -158,5 +164,5 @@ export function startSegGlide(root = document.body) {
       if (host) { glide(host, { active: opts.get(host)?.active, line: host.classList.contains("glide-line") }); }
       m.removedNodes.forEach((n) => { if (n.nodeType === 1) { if (tracked.has(n)) forget(n); n.querySelectorAll?.(".glide").forEach(forget); } });
     }
-  }).observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ["class", "aria-selected"] });
+  }).observe(root, { subtree: true, childList: true, attributes: true, attributeOldValue: true, attributeFilter: ["class", "aria-selected"] });
 }

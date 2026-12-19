@@ -168,9 +168,9 @@
 .cal-view > .mg { flex: 1; padding: 0 0 2px; }
 .cal-view > .mg.w-loading .mg-body { opacity: .6; }
 /* a narrow month: the grid on top, the picked day's events listed under it */
-.cal-view.small.v-month > .mg:not(.named) { flex: none; }
+.cal-view.small.v-month > .mg.day-open { flex: none; }
 /* with a day picked, the same grid shorter: six even rows, each day its number and a thin bar per event */
-.cal-view.small.v-month > .mg:not(.named) .mg-body { height: calc(6 * 44px); }
+.cal-view.small.v-month > .mg.day-open .mg-body { height: calc(6 * 44px); }
 /* ...a dot per event in its calendar's colour, as many as the day has room for (MonthGrid.vue: PIP, PIP_GAP) */
 .mg-pips { display: flex; flex-wrap: wrap; justify-content: center; align-content: flex-start; gap: 3px; padding-inline: 2px; min-height: 0; overflow: hidden; }
 .mg-pips i { flex: none; width: 5px; height: 5px; border-radius: 50%; }
@@ -183,7 +183,7 @@
 @keyframes mg-swap { from { opacity: 0; } }
 /* the phone's whole-screen month: the six weeks share all the height down to the screen's bottom edge (above the
    gesture bar), and taller rows show more events before "N more" */
-.cal-view.small.v-month > .mg.named { flex: 1 1 0; min-height: 0; padding-block-end: 2px; } /* the frame (.app) already keeps out of the phone's bottom bar */
+.cal-view.small.v-month > .mg:not(.day-open) { flex: 1 1 0; min-height: 0; padding-block-end: 2px; } /* the frame (.app) already keeps out of the phone's bottom bar */
 /* the picked day under a phone's month: a quiet caption, then a card per event (its calendar's colour as a bar at
    its start, the name, then when and where) */
 .cal-daylist { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; gap: 10px; padding: 14px 16px 0; }
@@ -886,6 +886,13 @@ html.cal-dragging .wk-ev:active, html.cal-dragging .mg-ev:active { transform: no
 /* days out of sight aren't laid out or drawn (the page holds many weeks; a phone's day opening or closing resizes them
    all each frame, and that stays smooth) */
 .mg.scroll .mg-day { content-visibility: auto; contain-intrinsic-size: auto 44px auto 44px; }
+/* a phone's page of weeks has both looks drawn (MonthGrid.vue: both): the event rows while no day is open, the dots
+   while one is; switched here, by style alone */
+/* (both stay laid out, the dots over the rows' place, and only their visibility changes: switching by display, the
+   browser had to lay out every day in sight again before the glide could start, R: a delay, then choppy) */
+.mg.both .mg-pips { position: absolute; inset: var(--pips-top, 29px) 0 0; }
+.mg.both.day-open :is(.mg-ev, .mg-more, .mg-cnt, .mg-add) { visibility: hidden; }
+.mg.both:not(.day-open) .mg-pips { visibility: hidden; }
 /* the weeks snap into place: a scroll always comes to rest with a whole week at the top (R). A phone's finger: the
    page's own snap, which ends the fling on a week; a computer's wheel and touchpad glide there themselves (MonthGrid.vue) */
 html.phone .mg.scroll .mg-body { scroll-snap-type: y mandatory; }

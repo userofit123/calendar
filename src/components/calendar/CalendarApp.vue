@@ -424,29 +424,39 @@ const dayListSwipe = useSheetSwipe(() => dayListEl.value, () => (dayShown.value 
 // calendar.css), and grows back when the list closes: its height glides from the old size to the new one.
 const monthRef = ref(null);
 let monthFrom = 0, grownFrom = 0;
-const swapIn = ref(false); // the days' bars (or dots) fade in as the month changes size, see .mg.swap-in in calendar.css
+// the days' bars (or dots) fade in as the month changes size (.mg.swap-in, .mg.swap-grow in calendar.css): set on the
+// grid itself, not through Vue, so nothing is redrawn while it glides
+const swapOn = (cls) => { const g = monthRef.value?.$el; if (!g) return; g.classList.remove("swap-in", "swap-grow"); g.classList.add(...cls); clearTimeout(swapT); swapT = setTimeout(() => g.classList.remove("swap-in", "swap-grow"), 600); };
 let swapT = 0;
 const monthBody = () => monthRef.value?.$el?.querySelector?.(".mg-body");
 watch(dayShown, () => { monthFrom = grownFrom || (monthBody()?.getBoundingClientRect().height ?? 0); grownFrom = 0; }, { flush: "pre" });
 watch(dayShown, async () => {
-  if (!monthFrom || !small.value || !moves()) return;
+  // (the month holds its top week while it changes size, and lets go when told: at once if nothing glides)
+  const settle = () => monthRef.value?.settle?.();
+  if (!monthFrom || !small.value || !moves()) return nextTick(settle);
   await nextTick();
   // (after the change: closing a day's list brings back the page of weeks, a new grid, and that is the one that grows)
   const el = monthBody();
-  if (!el) return;
+  if (!el) return settle();
   const to = el.getBoundingClientRect().height;
-  if (Math.abs(to - monthFrom) < 2) return;
+  if (Math.abs(to - monthFrom) < 2) return settle();
   // (growing back: the bars come in only once the days are nearly their full height, not while they still grow, R)
-  swapIn.value = to > monthFrom ? "grow" : "shrink"; clearTimeout(swapT); swapT = setTimeout(() => (swapIn.value = false), 600);
+  swapOn(to > monthFrom ? ["swap-in", "swap-grow"] : ["swap-in"]);
   monthRef.value?.sized?.(to);
   el.style.height = `${monthFrom}px`; // (held at its old size while the days are filled for the new one, then the glide)
   await nextTick(); el.style.height = "";
   // the same grid, its weeks sharing the height as it changes (calendar.css: .mg.dotted rows are 1fr)
-  animate(el, [{ height: `${monthFrom}px` }, { height: `${to}px` }], { duration: 320, easing: EASE.drawer });
+  const glide = animate(el, [{ height: `${monthFrom}px` }, { height: `${to}px` }], { duration: 320, easing: EASE.drawer });
+  if (glide) glide.finished.then(settle, settle); else settle();
 });
 // The small month in the side follows the view, and can also be paged on its own to find a day further off.
-const mini = ref(at.value);
-watch(at, (v) => (mini.value = v));
+// (on a phone the small month is in the side, out of sight until it opens: it catches up then, so a day picked in the
+// view doesn't draw it again too, under the day as it opens, R: choppy)
+const mini = ref(at.value), miniSel = ref(win.cview === "month" ? null : at.value);
+const miniAway = () => narrow.value && !sideOpen.value;
+const miniPicked = () => (win.cview === "month" ? null : at.value);
+watch(at, (v) => { if (!miniAway()) mini.value = v; });
+watch([at, () => win.cview], () => { if (!miniAway()) miniSel.value = miniPicked(); });
 const miniEl = ref(null);
 // What is read from the server: the view's days and the small month's, so the small month shows its dots for the
 // whole month whatever the view (a week, a day), and for a month paged to on its own.
@@ -936,6 +946,7 @@ function onKey(e) {
   e.preventDefault();
 }
 const sideOpen = ref(false); // on a narrow window the calendars list opens over the view
+watch(sideOpen, (o) => { if (o) { mini.value = at.value; miniSel.value = miniPicked(); } }); // (the small month catches up)
 
 // Back (the phone's button or gesture, the browser's, the mouse's back button) works like an app's: it first closes
 // what is open (an event, the calendars list over the view, the search), then goes back through the views and the
@@ -1168,7 +1179,7 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
           <b aria-live="polite">{{ miniTitle }}</b>
           <button class="ib sm" aria-label="Month after" @click="mini = addMonths(mini, 1)"><Icon name="chevron" :size="16" /></button>
         </div>
-        <MonthGrid ref="miniEl" class="cal-mini" :month="mini" :events="events" :selected="win.cview === 'month' ? null : at" compact @pick="pickMini" @move="pickDay" />
+        <MonthGrid ref="miniEl" class="cal-mini" :month="mini" :events="events" :selected="miniSel" compact @pick="pickMini" @move="pickDay" />
       </div>
       <section ref="listEl" class="cal-list" aria-labelledby="cal-yours">
         <h3 id="cal-yours">Calendars</h3>
@@ -1279,7 +1290,7 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
           </template>
         </div>
 
-        <MonthGrid v-else-if="win.cview === 'month'" ref="monthRef" :key="contMonth ? 'page' : 'months'" :scroll="contMonth" @view="monthInView" @range="(r) => (monthNear = r)" :month="at" :events="events" :selected="monthPicked" :rows="4" :no-more="small && dayShown" :class="{ 'w-loading': state === 'wait', named: small && !dayShown, 'day-open': small && dayShown, 'swap-in': swapIn, 'swap-grow': swapIn === 'grow' }" :can-move="movable" @add="(d) => newEvent(d)" @pick="(d) => (small ? pickSmall(d) : openDay(d))" @move="pickDay" @open="openEvent" @shift="shift" />
+        <MonthGrid v-else-if="win.cview === 'month'" ref="monthRef" :key="contMonth ? 'page' : 'months'" :scroll="contMonth" @view="monthInView" @range="(r) => (monthNear = r)" :month="at" :events="events" :selected="monthPicked" :rows="4" :no-more="small && dayShown" :class="{ 'w-loading': state === 'wait', named: small && (!dayShown || contMonth), 'day-open': small && dayShown }" :can-move="movable" @add="(d) => newEvent(d)" @pick="(d) => (small ? pickSmall(d) : openDay(d))" @move="pickDay" @open="openEvent" @shift="shift" />
 
         <div v-else-if="win.cview === 'week' || win.cview === 'day'" class="cal-week" :class="{ z2: zone2 }" :style="{ '--cols': cols.length, '--hour': HOUR + 'px' }">
           <div class="wk-heads">

@@ -89,7 +89,7 @@ async function phoneWeeks(p) {
   await t("touchStart", 200, 650); for (let y = 630; y >= 300; y -= 20) { await t("touchMove", 200, y); await p.waitForTimeout(16); } await t("touchEnd");
   await p.waitForTimeout(900);
   res((await top()) > was + 50, "phone: a finger scrolls the month's weeks up and down");
-  const snapped = await body.evaluate((b) => { const r = b.scrollTop / parseFloat(b.style.getPropertyValue("--mg-row")); return Math.abs(r - Math.round(r)); });
+  const snapped = await body.evaluate((b) => { const r = b.scrollTop / parseFloat(b.dataset.row); return Math.abs(r - Math.round(r)); });
   res(snapped < 0.02, `phone: the weeks snap into place (${snapped.toFixed(2)} off)`);
   const title = await p.locator(".cal-title").innerText();
   await t("touchStart", 330, 400); for (let x = 310; x >= 60; x -= 25) { await t("touchMove", x, 405); await p.waitForTimeout(16); } await t("touchEnd");
@@ -110,7 +110,7 @@ async function wheelWeeks(p) {
   if (!(await body.count()) || (await p.locator(".cal-first").count())) return;
   const bb = await body.boundingBox();
   await p.mouse.move(bb.x + bb.width / 2, bb.y + bb.height / 2);
-  const at = () => body.evaluate((b) => [b.scrollTop, parseFloat(b.style.getPropertyValue("--mg-row"))]);
+  const at = () => body.evaluate((b) => [b.scrollTop, parseFloat(b.dataset.row)]);
   const [a] = await at();
   await body.evaluate((b) => { window.__wf = []; const t0 = performance.now(); const tick = () => { window.__wf.push(b.scrollTop); if (performance.now() - t0 < 800) requestAnimationFrame(tick); }; requestAnimationFrame(tick); });
   await p.mouse.wheel(0, 100); await p.waitForTimeout(1000);
@@ -200,7 +200,11 @@ async function sidebar(p) {
 // the whole screen, closed by a tap beside it.
 async function phoneMonth(p) {
   await p.locator(".cal-views button", { hasText: "Month" }).click();
-  res(await p.locator(".mg.named").isVisible() && (await p.locator(".cal-daylist").count()) === 0, "phone: the month fills the screen");
+  res(await p.locator(".cal-view > .mg:not(.day-open)").isVisible() && (await p.locator(".cal-daylist").count()) === 0, "phone: the month fills the screen");
+  // nothing changes by itself while the page sits still: a row of choices once measured itself again every frame,
+  // forever (the Light or dark row on a phone), which weighed on every glide (R: choppy)
+  const idle = await p.evaluate(() => new Promise((ok) => { let n = 0; const mo = new MutationObserver((l) => (n += l.length)); mo.observe(document.body, { subtree: true, attributes: true }); setTimeout(() => { mo.disconnect(); ok(n); }, 1500); }));
+  res(idle === 0, `phone: nothing on the page changes while it sits still (${idle} changes in 1.5s)`);
   // opening search lies over the top line: nothing below it moves (R: it nudged the calendar down)
   const y0 = (await p.locator(".cal-view").boundingBox()).y;
   await p.locator(".cal-find").click(); await p.waitForTimeout(500);
@@ -219,7 +223,7 @@ async function phoneMonth(p) {
   res(await p.locator(".cal-daylist").isVisible(), "phone: a tapped day shows its list");
   await p.goBack();
   await p.waitForTimeout(300);
-  res(await p.locator(".mg.named").isVisible(), "phone: Back goes to the whole month");
+  res(await p.locator(".cal-view > .mg:not(.day-open)").isVisible(), "phone: Back goes to the whole month");
   await p.locator(".cal-sidebtn").click();
   await p.waitForTimeout(500);
   const box = await p.locator(".cal-side").boundingBox(), page = await p.locator(".cal").boundingBox();
