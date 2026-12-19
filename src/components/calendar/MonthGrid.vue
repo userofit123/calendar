@@ -6,18 +6,20 @@ import { isPrioreEvent } from "../../lib/priore.js";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { useDayDrag } from "../../lib/dayDrag.js";
 import { shiftedDays } from "../../lib/calendarMove.js";
-import { monthDays, eventsOn, isLong, span, timeOf, colorOf, sameDay, startOfDay, weekStart, addDays, addMonths } from "../../lib/calendar.js";
+import { monthDays, eventsOn, isLong, span, timeOf, colorOf, sameDay, startOfDay, startOfWeek, weekStart, addDays, addMonths } from "../../lib/calendar.js";
 
 // A month as six weeks of days, each with as many of its events as fit. Used by the Calendar app and by a calendar
 // widget made big. Days outside the month are quieter; today's number sits in the accent.
 // canMove(ev): an event that can be dragged to another day (then shift(ev, days) says where it was dropped).
 // dots: a phone's month: each day a number and up to three dots in its calendars' colours (its events are listed under
 // the month), roomy rows, no lines, and no sixth week that is all next month.
-const props = defineProps({ month: Number, events: Array, selected: Number, rows: { type: Number, default: 3 }, compact: Boolean, dots: Boolean, noMore: Boolean, canMove: Function, min: Number });
+const props = defineProps({ month: Number, events: Array, selected: Number, rows: { type: Number, default: 3 }, compact: Boolean, dots: Boolean, noMore: Boolean, canMove: Function, min: Number, scroll: Boolean });
+// scroll: the weeks as one page that scrolls (a computer's month view), not a month at a time. view: the month mostly
+// in sight changed (its first day); range: the days near what's in sight, to read their events ([from, to)).
 // min: days before it are shown dimmed and can't be picked (a form's end day).
 // pick: a day clicked (or Enter); move: the arrow keys went to a day (the view follows it to another month); open: an event.
 // add: a new event on that day (the + a day shows while pointed at, or the + key on a day)
-const emit = defineEmits(["pick", "move", "open", "shift", "add"]);
+const emit = defineEmits(["pick", "move", "open", "shift", "add", "view", "range"]);
 const today = computed(() => startOfDay(Date.now()));
 // How many events a day shows: as many as its cell has room for (measured), so the "N more" line is never cut off.
 // Until the grid has been measured, `rows`.
@@ -40,7 +42,18 @@ const fits = (count) => {
   if (count * r.step <= r.free) return count;
   return Math.max(0, Math.floor((r.free - (props.noMore ? 0 : r.more)) / r.step));
 };
-const days = computed(() => monthDays(props.month).map((d) => {
+// ---- One page of weeks (scroll) ----
+// A stretch of weeks is drawn (WIN of them), the month in view about in its middle; scrolled near either end, more weeks
+// come on that side (and as many go from the other, so the page stays light), the view staying where it was.
+const WIN = 60, MORE = 26, NEAR = 8;
+const first = ref(0); // the first week drawn (its first day)
+const rowH = ref(0); // a week's height: a fifth of what's in sight
+const firstOf = (t) => { const d = new Date(t); d.setDate(1); return startOfDay(d.getTime()); };
+const weekOf = (t) => startOfWeek(t);
+const wks = (a, b) => Math.round((b - a) / (7 * 86_400_000));
+if (props.scroll) first.value = addDays(weekOf(firstOf(props.month)), -MORE * 7);
+const dayList = computed(() => (props.scroll ? Array.from({ length: WIN * 7 }, (_, i) => addDays(first.value, i)) : monthDays(props.month)));
+const days = computed(() => dayList.value.map((d) => {
   const list = eventsOn(props.events ?? [], d);
   const shown = props.compact || props.dots || props.noMore ? 0 : fits(list.length);
   const pips = props.noMore ? list.slice(0, room.value ? room.value.pips : 4).map((e) => colorOf(e.color)) : [];
@@ -56,8 +69,75 @@ onMounted(() => {
   ro.observe(body.value);
 });
 onBeforeUnmount(() => ro?.disconnect());
-const weeks = computed(() => Array.from({ length: 6 }, (_, i) => days.value.slice(i * 7, i * 7 + 7)).filter((w, i) => !props.dots || i < 5 || w.some((x) => inMonth(x.d))));
-const inMonth = (d) => new Date(d).getMonth() === new Date(props.month).getMonth();
+const weeks = computed(() => Array.from({ length: days.value.length / 7 }, (_, i) => days.value.slice(i * 7, i * 7 + 7)).filter((w, i) => !props.dots || i < 5 || w.some((x) => inMonth(x.d))));
+const inMonth = (d) => { const a = new Date(d), b = new Date(props.month); return a.getMonth() === b.getMonth() && a.getFullYear() === b.getFullYear(); };
+// the 1st of each month says its month too ("Jan 1"), on the page of weeks
+const monthShort = new Intl.DateTimeFormat(undefined, { month: "short" });
+const dayNum = (d) => { const t = new Date(d); return props.scroll && t.getDate() === 1 ? `${monthShort.format(t)} 1` : t.getDate(); };
+
+let lastView = 0, lastRange = "", frame = 0, steering = 0;
+function sizeRows() {
+  const b = body.value;
+  if (!props.scroll || !b) return;
+  const h = Math.max(96, Math.round(b.clientHeight / 5));
+  if (h === rowH.value) return;
+  const top = b.scrollTop / (rowH.value || h); // (the same week stays at the top)
+  rowH.value = h;
+  b.style.setProperty("--mg-row", `${h}px`);
+  b.scrollTop = top * h;
+}
+// what's in sight: the month (the one the middle of the page is in) and the days to read, in 4-week blocks
+function looked() {
+  frame = 0;
+  const b = body.value;
+  if (!props.scroll || !b || !rowH.value) return;
+  const top = b.scrollTop / rowH.value, rows = b.clientHeight / rowH.value;
+  const mid = addDays(first.value, Math.floor(top + rows / 2) * 7 + 3);
+  const m = firstOf(mid);
+  if (m !== lastView && !steering) { lastView = m; emit("view", m); }
+  const BLOCK = 4 * 7;
+  const from = addDays(first.value, Math.floor((Math.floor(top) - 2) * 7 / BLOCK) * BLOCK);
+  const to = addDays(first.value, Math.ceil((Math.ceil(top + rows) + 2) * 7 / BLOCK) * BLOCK);
+  const key = `${from}-${to}`;
+  if (key !== lastRange) { lastRange = key; emit("range", [from, to]); }
+  // near an end: more weeks on that side
+  if (top < NEAR) grow(-1);
+  else if (top + rows > WIN - NEAR) grow(1);
+}
+function grow(side) {
+  const b = body.value;
+  first.value = addDays(first.value, side * MORE * 7);
+  const by = side * MORE * rowH.value;
+  nextTick(() => { b.scrollTop -= by; }); // (once they are drawn: the weeks in sight stay put)
+}
+function onScroll() { if (!frame) frame = requestAnimationFrame(looked); }
+// Go to a month (or a day's month): its first week at the top. smooth: glide there (when it's near). If (ifAway) the
+// day is in sight already, nothing moves.
+function goTo(t, { smooth = true, ifAway = false } = {}) {
+  const b = body.value;
+  if (!props.scroll || !b || !rowH.value) return;
+  if (ifAway) {
+    const row = wks(first.value, weekOf(t)), top = b.scrollTop / rowH.value;
+    if (row >= top - 0.01 && row + 1 <= top + b.clientHeight / rowH.value + 0.01) return;
+  }
+  let row = wks(first.value, weekOf(firstOf(t)));
+  if (row < NEAR || row > WIN - NEAR - 6) { first.value = addDays(weekOf(firstOf(t)), -MORE * 7); row = MORE; smooth = false; }
+  lastView = firstOf(t);
+  clearTimeout(steering); steering = setTimeout(() => (steering = 0), smooth ? 600 : 50);
+  nextTick(() => b.scrollTo({ top: row * rowH.value, behavior: smooth && Math.abs(row * rowH.value - b.scrollTop) < 12 * rowH.value ? "smooth" : "auto" }));
+}
+defineExpose({ goTo });
+let rowRo;
+onMounted(() => {
+  if (!props.scroll) return;
+  rowRo = new ResizeObserver(() => { sizeRows(); onScroll(); });
+  rowRo.observe(body.value);
+  sizeRows();
+  lastView = firstOf(props.month);
+  body.value.scrollTop = wks(first.value, weekOf(firstOf(props.month))) * rowH.value;
+  looked();
+});
+onBeforeUnmount(() => { rowRo?.disconnect(); cancelAnimationFrame(frame); clearTimeout(steering); });
 const names = computed(() => Array.from({ length: 7 }, (_, i) => {
   const d = new Date(2024, 0, 7 + ((weekStart + i) % 7)); // 2024-01-07 was a Sunday
   return { short: d.toLocaleDateString(undefined, { weekday: props.compact || props.dots ? "narrow" : "short" }), long: d.toLocaleDateString(undefined, { weekday: "long" }) };
@@ -125,14 +205,14 @@ function onKey(e, x) {
 </script>
 
 <template>
-  <div ref="root" class="mg" :class="{ compact, dotted: dots }" role="grid" :aria-label="new Date(month).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })">
+  <div ref="root" class="mg" :class="{ compact, dotted: dots, scroll }" role="grid" :aria-label="new Date(month).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })">
     <div class="mg-head" role="row"><span v-for="n in names" :key="n.long" role="columnheader" :aria-label="n.long">{{ n.short }}</span></div>
-    <div ref="body" class="mg-body" role="rowgroup">
+    <div ref="body" class="mg-body" role="rowgroup" @scroll.passive="onScroll">
       <div v-for="(w, wi) in weeks" :key="wi" class="mg-week" role="row">
       <div v-for="x in w" :key="x.d" class="mg-day" role="gridcell" :data-day="x.d" :tabindex="x.d === tabDay ? 0 : -1" :class="{ out: !inMonth(x.d), today: x.d === today, sel: selected != null && sameDay(x.d, selected), drop: dropOn?.has(x.d), off: min != null && x.d < min }"
         :aria-label="label(x)" :aria-selected="selected != null && sameDay(x.d, selected)" :aria-disabled="min != null && x.d < min ? 'true' : null" @click="cellClick($event, x)" @keydown="onKey($event, x)"
         @pointerdown="holdDay($event, x)" @pointermove="dd.move" @pointerup="dd.up" @pointercancel="dd.cancel">
-        <span class="mg-n">{{ new Date(x.d).getDate() }}</span>
+        <span class="mg-n" :class="{ first: scroll && new Date(x.d).getDate() === 1 }">{{ dayNum(x.d) }}</span>
         <small v-if="hebrewDays && !compact" class="mg-heb" :lang="hebrewDays" aria-hidden="true"><span class="mg-heb-l">{{ hebrewDate(x.d, hebrewDays) }}</span><span class="mg-heb-s">{{ hebrewDate(x.d, hebrewDays, true) }}</span></small>
         <span v-if="dots" class="mg-dots" aria-hidden="true"><i v-for="c in x.colors" :key="c" :style="{ background: c }"></i></span>
         <!-- how many events the day has, at the end of its number's line (none: nothing) -->

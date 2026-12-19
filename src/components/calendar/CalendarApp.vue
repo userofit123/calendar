@@ -60,7 +60,12 @@ const list = reactive({ from: 0, to: 0, top: 0 });
 const LIST_STEP = 60, LIST_MAX = 730;
 function listAround(d) { d = startOfDay(d); list.from = addDays(d, -21); list.to = addDays(d, LIST_STEP); list.top = d; }
 listAround(Date.now());
+// The month on a computer is one page of weeks that scrolls (MonthGrid.vue: scroll): what's read is what's near what's
+// in sight (monthNear), and the bar names the month mostly in sight.
+const contMonth = computed(() => win.cview === "month" && !small.value);
+const monthNear = ref(null);
 const range = computed(() => {
+  if (win.cview === "month" && contMonth.value && monthNear.value) return monthNear.value;
   if (win.cview === "month") { const d = monthDays(at.value); return [d[0], addDays(d[41], 1)]; }
   if (win.cview === "week") { const s = weekStart(at.value); return [s, addDays(s, WEEK_DAYS())]; }
   if (win.cview === "day") return [at.value, addDays(at.value, 1)];
@@ -305,10 +310,16 @@ async function toggleSource(s) {
 function step(n) {
   if (searching.value) closeSearch();
   if (win.cview === "agenda") { const m = new Date(list.top); m.setDate(1); listGo(addMonths(m.getTime(), n)); return; }
+  if (contMonth.value) { const m = new Date(at.value); m.setDate(1); at.value = addMonths(startOfDay(m.getTime()), n); monthRef.value?.goTo(at.value); return; }
   if (win.cview === "month") at.value = addMonths(at.value, n);
   else at.value = addDays(at.value, n * (win.cview === "week" ? WEEK_DAYS() : win.cview === "day" ? 1 : 30));
   slideView(Math.sign(n));
 }
+// the page of weeks scrolled to another month: the bar names it (and nothing scrolls back)
+let fromScroll = false;
+function monthInView(m) { fromScroll = true; at.value = m; nextTick(() => (fromScroll = false)); }
+// a day gone to otherwise (Today, the picker, the keys, a new event): the page scrolls there if it's out of sight
+watch(at, (v) => { if (contMonth.value && !fromScroll) monthRef.value?.goTo(v, { ifAway: true }); }, { flush: "post" });
 // Is today in what is on screen (for the month view: is this the current month)? Today only shows when not.
 const atToday = computed(() => {
   if (win.cview === "agenda") return listTodayInSight.value;
@@ -331,6 +342,7 @@ const viewEl = ref(null);
 const shown = () => viewEl.value?.querySelector(":scope > .mg, :scope > .cal-week, :scope > .cal-agenda");
 // (A fade only: sliding it in from the side read as the calendar shifting over.)
 function slideView() {
+  if (contMonth.value) return; // (the page of weeks scrolls instead)
   nextTick(() => animate(shown(), [{ opacity: 0.4 }, { opacity: 1 }], { duration: 180 }));
 }
 watch(() => win.cview, () => nextTick(() => animate(shown(), [{ opacity: 0, transform: `translateY(${movePx(8)}px)` }, { opacity: 1, transform: "none" }], { duration: 220 })));
@@ -1228,7 +1240,7 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
           </template>
         </div>
 
-        <MonthGrid v-else-if="win.cview === 'month'" ref="monthRef" :month="at" :events="events" :selected="at" :rows="4" :no-more="small && dayShown" :class="{ 'w-loading': state === 'wait', named: small && !dayShown, 'swap-in': swapIn }" :can-move="movable" @add="(d) => newEvent(d)" @pick="(d) => (small ? pickSmall(d) : openDay(d))" @move="pickDay" @open="openEvent" @shift="shift" />
+        <MonthGrid v-else-if="win.cview === 'month'" ref="monthRef" :key="contMonth ? 'page' : 'months'" :scroll="contMonth" @view="monthInView" @range="(r) => (monthNear = r)" :month="at" :events="events" :selected="contMonth ? null : at" :rows="4" :no-more="small && dayShown" :class="{ 'w-loading': state === 'wait', named: small && !dayShown, 'swap-in': swapIn }" :can-move="movable" @add="(d) => newEvent(d)" @pick="(d) => (small ? pickSmall(d) : openDay(d))" @move="pickDay" @open="openEvent" @shift="shift" />
 
         <div v-else-if="win.cview === 'week' || win.cview === 'day'" class="cal-week" :class="{ z2: zone2 }" :style="{ '--cols': cols.length, '--hour': HOUR + 'px' }">
           <div class="wk-heads">
