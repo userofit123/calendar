@@ -112,6 +112,7 @@ async function monthStates(p, name, phone) {
   const pick = (label) => views.filter({ hasText: new RegExp(`^\\s*${label}\\s*$`) }).first().click();
   await pick("Month"); await p.waitForTimeout(800);
   const body = p.locator(".cal-view .mg.scroll .mg-body");
+  if (await p.locator(".cal-first").count()) { console.log(`SKIP ${name}: the month in every state (no calendars yet: the welcome shows instead)`); return; }
   if (!(await body.count())) { res(false, `${name}: the month is a page of weeks`); return; }
   const look = () => body.evaluate((b) => { const r = parseFloat(b.dataset.row); return { weeks: Math.round((b.clientHeight / r) * 100) / 100, off: Math.abs(b.scrollTop / r - Math.round(b.scrollTop / r)) }; });
   const want = phone ? 6 : (await look()).weeks;
