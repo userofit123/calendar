@@ -7,13 +7,11 @@ import { guard } from "../phone/net.js";
 // Is there a newer Calendar? The server reads the newest release on GitHub (server/release.js); this compares it with
 // this app (the desktop or Android app's own version) and with the server itself. Settings → About shows it,
 // and the desktop and Android apps say so once per new version.
+import { newerVersion, updateStep } from "../lib/updateStep.js";
+
 export const update = reactive({ app: import.meta.env.VITE_APP_VERSION ?? "", server: "", latest: "", url: "", error: null, token: false, canSetToken: false, busy: false });
 const isApp = () => !!(window.calendarApp?.desktop || window.calendarApp?.android);
-export function newer(a, b) {
-  const x = String(a).split(".").map(Number), y = String(b).split(".").map(Number);
-  for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
-  return false;
-}
+export const newer = newerVersion;
 export const appBehind = () => isApp() && !!update.latest && newer(update.latest, update.app);
 export const serverBehind = () => !!update.latest && !!update.server && newer(update.latest, update.server);
 // The release page opens in the browser (the apps send links there).
@@ -30,8 +28,8 @@ export async function checkUpdate(again = false) {
   update.busy = true;
   try {
     update.app = await appVersion();
-    Object.assign(update, await call(`app/release${again ? "?again=1" : ""}`));
-  } catch {} finally { update.busy = false; }
+    Object.assign(update, { error: null }, await call(`app/release${again ? "?again=1" : ""}`));
+  } catch { update.error = "unreachable"; } finally { update.busy = false; }
 }
 export async function setReleaseToken(token) {
   const r = await call("app/release-token", { method: "PUT", body: { token } });
@@ -44,8 +42,9 @@ export async function setReleaseToken(token) {
 // restarts; Android's installer asks once more). The Android app downloads only on Wi-Fi, and only a release signed
 // with the project's own key (android-latest.json says "signed"): Android won't install one signed with another key
 // over it, which is why a test build (the debug APK) gets the release page instead.
-// state: "" | "downloading" | "ready" | "failed"
-export const self = reactive({ can: false, state: "", pct: -1, version: "", error: "" });
+// state: "" | "checking" (the app's own updater looks first) | "downloading" | "ready" | "failed". current: the last
+// check found nothing newer than this version.
+export const self = reactive({ can: false, state: "", pct: -1, version: "", error: "", current: false });
 // The apps' own choices (Settings > About): look for a newer version by themselves, and download it by themselves.
 const AUTO = "calendar:update-auto";
 export const auto = reactive({ check: true, download: true, ...(() => { try { return JSON.parse(localStorage.getItem(AUTO)) ?? {}; } catch { return {}; } })() });
@@ -62,7 +61,7 @@ async function canSelf() {
 async function androidDownload() {
   const m = JSON.parse(await guard().get(MANIFEST));
   if (!m?.signed || !m.url || !m.sha256 || !newer(m.version, update.app)) return null;
-  self.version = m.version;
+  Object.assign(self, { state: "downloading", version: m.version });
   const h = await droid().addListener?.("progress", ({ loaded, total }) => { self.pct = total > 0 ? loaded / total : -1; });
   try { staged = (await droid().download({ url: m.url, sha256: m.sha256, version: m.version })).path; return m.version; }
   finally { h?.remove?.(); }
@@ -72,10 +71,12 @@ const restartWord = () => (desktopUp() ? "Restart to update" : "Install");
 // Downloads the newer version, if there's one. Resolves when it's ready (or there was none).
 export async function getUpdate() {
   if (!self.can || self.state === "downloading" || self.state === "ready") return;
-  Object.assign(self, { state: "downloading", pct: -1, error: "" });
+  // "Downloading" only once a newer version is found: first the updater checks (desktop: update-found; Android: the
+  // release's manifest)
+  Object.assign(self, { state: "checking", pct: -1, error: "" });
   try {
     const v = desktopUp() ? await desktopUp().download() : await androidDownload();
-    if (!v) { self.state = ""; return; }
+    if (!v) { Object.assign(self, { state: "", current: true }); return; }
     Object.assign(self, { state: "ready", version: v });
     toast(`Calendar ${v} is ready`, { message: `You have ${update.app}.`, action: { label: restartWord(), run: installUpdate }, life: 20000 });
   } catch (e) {
@@ -101,7 +102,12 @@ export async function lookForUpdate(again = false) {
     if (r?.path && newer(r.version, update.app)) { staged = r.path; Object.assign(self, { state: "ready", version: r.version }); return; }
     if (!again && (await droid().metered().catch(() => null))?.metered) return; // on mobile data: Settings has Download
   }
-  if (self.state !== "ready" && auto.download) await getUpdate(); // (else Download, in Settings or the notice)
+  // Download only what is newer than this version. Nothing newer: up to date, and no notice. When the release couldn't
+  // be read, the app's own updater checks before it downloads anything.
+  const step = updateStep(update.latest, update.app);
+  self.current = step === "current";
+  if (step === "current" || self.state === "ready") return;
+  if (auto.download || (again && step === "unknown")) await getUpdate(); // (else Download, in Settings or the notice)
 }
 
 // The apps: on start, then twice a day (a desktop app can stay open for days). Where it can't update itself, a word
@@ -111,7 +117,10 @@ let started = false;
 export function startUpdateCheck() {
   if (!isApp() || started) return;
   started = true;
-  if (desktopUp()) window.calendarApp.on?.("update-progress", (p) => { self.pct = p; });
+  if (desktopUp()) {
+    window.calendarApp.on?.("update-progress", (p) => { self.pct = p; });
+    window.calendarApp.on?.("update-found", (v) => { if (self.state === "checking") Object.assign(self, { state: "downloading", version: v }); });
+  }
   const look = async () => {
     update.app = await appVersion();
     await lookForUpdate();

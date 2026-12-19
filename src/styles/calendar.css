@@ -36,7 +36,33 @@
   .cal-bar:not(.two) > .cal-sidebtn { order: -2; }
   .cal-bar:not(.two) > .cal-views { order: -1; margin-inline-start: 0; }
   .cal-bar:not(.two) > .cal-break { display: none; }
+  /* Searching on one line: the box lies over the middle (CalendarApp.vue, placeSearch: from after the views to the
+     search button's end) and opens out of the search button in one movement, closing back into it; the period, its
+     arrows, Today and the button fade under it. Nothing in the bar moves, opening or closing (R). */
+  .cal-bar:not(.two) { position: relative; }
+  .cal-bar:not(.two) > .cal-q { position: absolute; inset-block: 0; inset-inline-start: var(--q-s, 30%); inset-inline-end: var(--q-e, 30%);
+    margin: auto 0; z-index: 2; clip-path: inset(0 round 999px); will-change: clip-path;
+    transition: clip-path var(--dur-3) var(--ease-drawer), opacity var(--dur-2) ease, box-shadow var(--dur-1) ease; }
+  @starting-style { .cal-bar:not(.two) > .cal-q { clip-path: inset(0 0 0 calc(100% - 36px) round 999px); opacity: .3; } }
+  @starting-style { .cal-bar:not(.two) > .cal-q:dir(rtl) { clip-path: inset(0 calc(100% - 36px) 0 0 round 999px); } }
+  .cal-bar:not(.two) > .cal-q.q-leave-active { transition: clip-path var(--dur-2) var(--ease-out), opacity var(--dur-2) ease; }
+  .cal-bar:not(.two) > .cal-q.q-leave-to { clip-path: inset(0 0 0 calc(100% - 36px) round 999px); opacity: 0; }
+  .cal-bar:not(.two) > .cal-q.q-leave-to:dir(rtl) { clip-path: inset(0 calc(100% - 36px) 0 0 round 999px); }
+  .cal-bar:not(.two):has(.cal-q) .cal-title { display: grid; }
+  .cal-bar:not(.two):has(.cal-q) > :is(.cal-prev, .cal-next) { display: grid; }
+  .cal-bar:not(.two) > :is(.cal-prev, .cal-next, .cal-title, .cal-today, .cal-find) { transition: opacity var(--dur-1) ease; }
+  .cal-bar:not(.two):has(.cal-q:not(.q-leave-active)) > :is(.cal-prev, .cal-next, .cal-title, .cal-today, .cal-find) { opacity: 0; pointer-events: none; }
 }
+/* the search button stays in its place under the box (so nothing moves); where the box takes its place on the second
+   line, it steps out */
+.cal-bar.two > .cal-find.under { display: none; }
+/* on two lines the box takes the search button's place and opens out of it the same way, in one movement */
+.cal-bar.two > .cal-q { clip-path: inset(0 round 999px); transition: clip-path var(--dur-3) var(--ease-drawer), opacity var(--dur-2) ease, box-shadow var(--dur-1) ease; }
+@starting-style { .cal-bar.two > .cal-q { clip-path: inset(0 0 0 calc(100% - 40px) round 999px); opacity: .3; } }
+@starting-style { .cal-bar.two > .cal-q:dir(rtl) { clip-path: inset(0 calc(100% - 40px) 0 0 round 999px); } }
+.cal-bar.two > .cal-q.q-leave-active { transition: clip-path var(--dur-2) var(--ease-out), opacity var(--dur-2) ease; }
+.cal-bar.two > .cal-q.q-leave-to { clip-path: inset(0 0 0 calc(100% - 40px) round 999px); opacity: 0; }
+.cal-bar.two > .cal-q.q-leave-to:dir(rtl) { clip-path: inset(0 calc(100% - 40px) 0 0 round 999px); }
 /* (while searching on a wide bar, the box takes the name's place and the arrows step out with it: they'd page nothing) */
 .cal-bar:has(.cal-q) > :is(.cal-prev, .cal-next) { display: none; }
 /* Today only where today isn't on show; its place is kept, so the bar's lines and the items after it never move */

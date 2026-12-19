@@ -702,7 +702,17 @@ async function loadPool() {
   } catch { if (n === poolAsk) poolState.value = "off"; }
 }
 function forgetPool() { pool.value = null; if (searching.value) loadPool(); }
+// On a one-line wide bar the box lies over the middle, from after the views to the end of the search button, and
+// opens out of that button (calendar.css): nothing in the bar moves. (Start and end as the reader reads.)
+function placeSearch() {
+  const bar = barEl.value, v = bar?.querySelector(":scope > .cal-views"), f = bar?.querySelector(":scope > .cal-find");
+  if (!bar || !v || !f) return;
+  const b = bar.getBoundingClientRect(), vr = v.getBoundingClientRect(), fr = f.getBoundingClientRect(), rtl = getComputedStyle(bar).direction === "rtl";
+  bar.style.setProperty("--q-s", `${Math.round((rtl ? b.right - vr.left : vr.right - b.left) + 10)}px`);
+  bar.style.setProperty("--q-e", `${Math.round(rtl ? fr.left - b.left : b.right - fr.right)}px`);
+}
 function openSearch() {
+  placeSearch();
   searching.value = true;
   nextTick(() => { sqEl.value?.focus(); sqEl.value?.select(); });
   if (!pool.value && poolState.value !== "wait") loadPool();
@@ -937,7 +947,7 @@ onBeforeUnmount(() => sideRo?.disconnect());
 let barRo, barMo;
 onMounted(() => {
   const bar = barEl.value, items = () => bar.querySelectorAll(":scope > :is(.cal-sidebtn, .cal-today, .cal-prev, .cal-next, .cal-find, .cal-refresh, .cal-cals, .cal-set)").forEach((e) => barRo.observe(e));
-  barRo = new ResizeObserver(fitBar);
+  barRo = new ResizeObserver(() => { fitBar(); if (searching.value) placeSearch(); });
   [root.value, bar, nowEl.value, allEl.value].forEach((e) => barRo.observe(e)); // (the bar: it narrows when the side opens)
   items();
   barMo = new MutationObserver(() => { items(); fitBar(); });
@@ -1022,6 +1032,7 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
         <!-- hidden copies, measured by fitBar: the whole name on show at two lines' size, and every name at one line's -->
         <span class="cal-names" aria-hidden="true"><span ref="nowEl" class="cal-name-two">{{ title }}</span><span ref="allEl" class="cal-name-one"><template v-for="t in allNames" :key="t">{{ t }}<br /></template></span></span></h2>
       <button class="ib sm cal-next" aria-label="Forward" data-tip="→" @click="step(1)"><Icon name="chevron" :size="18" /></button>
+      <button class="ib sm cal-find" :class="{ under: searching }" :tabindex="searching ? -1 : 0" aria-label="Search your events" data-tip="Search (/)" @click="openSearch"><Icon name="search" :size="17" /></button>
       <Transition name="q">
       <label v-if="searching" class="cal-q">
         <Icon name="search" :size="16" />
@@ -1030,7 +1041,6 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
         <button class="ib sm" type="button" aria-label="Close search" data-tip="Shortcut: Esc" @click="closeSearch"><Icon name="close" :size="15" /></button>
       </label>
       </Transition>
-      <button v-if="!searching" class="ib sm cal-find" aria-label="Search your events" data-tip="Search (/)" @click="openSearch"><Icon name="search" :size="17" /></button>
       <button v-if="sources?.length" class="ib sm cal-refresh" :class="{ spin: refreshing }" :aria-busy="refreshing" aria-label="Refresh all calendars" :data-tip="refreshing ? 'Refreshing all calendars…' : 'Refresh all calendars (R)'" @click="refresh"><Icon name="refresh" :size="17" /></button>
       <button class="ib sm cal-cals" aria-label="Your calendars: add and manage them" data-tip="Calendars" @click="manage"><Icon name="calendar" :size="17" /></button>
       <button class="ib sm cal-set" aria-label="Settings" data-tip="Settings (Ctrl+,)" @click="emit('settings')"><Icon name="settings" :size="17" /></button>

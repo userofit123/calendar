@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted, nextTick, watch } from "vue";
+import { ref, computed, onMounted, onBeforeUnmount, nextTick, watch } from "vue";
 import { useBack, useBackTrail } from "../../core/back.js";
 import Icon from "../Icon.vue";
 import { useSheetSwipe } from "../../lib/sheetSwipe.js";
@@ -62,6 +62,14 @@ function onScroll() {
   part.value = at;
 }
 watch(tab, () => (part.value = ""));
+// The open page lists only the sections it shows now (a section can wait on something, like a server): the side
+// never offers a link to nothing. Other pages list theirs as written.
+const shown = ref(null);
+let headWatch = null;
+function readHeads() { shown.value = body.value ? [...body.value.querySelectorAll("h3:not(.set-pane-t)")].map((h) => h.textContent.trim()) : null; }
+const partsOf = (t) => (t.id === tab.value && shown.value ? t.parts.filter((p) => shown.value.includes(p)) : t.parts);
+onMounted(() => { headWatch = new MutationObserver(readHeads); if (body.value) headWatch.observe(body.value, { childList: true, subtree: true }); readHeads(); });
+onBeforeUnmount(() => headWatch?.disconnect());
 
 useBack(() => true, () => emit("close"));
 // Back goes to the tab you were on before, then closes Settings.
@@ -106,7 +114,7 @@ function navKey(e) {
               <Icon :name="t.icon" :size="17" /><span>{{ t.label }}</span>
             </button>
             <div class="set-parts" role="presentation">
-              <button v-for="p in t.parts" :key="p" type="button" class="set-part" :class="{ here: tab === t.id && part === p }" tabindex="-1" @click="goPart(t, p)">{{ p }}</button>
+              <button v-for="p in partsOf(t)" :key="p" type="button" class="set-part" :class="{ here: tab === t.id && part === p }" tabindex="-1" @click="goPart(t, p)">{{ p }}</button>
             </div>
           </template>
         </nav>

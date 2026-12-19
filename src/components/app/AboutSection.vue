@@ -42,19 +42,20 @@ const ERR = { private: "Calendar's releases can't be read without a GitHub token
       <template v-if="!noServer()">
         <template v-if="self.can">
           <p v-if="self.state === 'ready'" class="set-warn"><Icon name="download" :size="16" /><span><b>Calendar {{ self.version }} is ready.</b> {{ desktopApp ? "The app restarts to finish; your calendars and settings stay." : "Android asks you to confirm; your calendars and settings stay." }}</span></p>
-          <p v-else-if="self.state === 'downloading'" class="muted set-note">Downloading the new version…{{ pct() }}</p>
+          <p v-else-if="self.state === 'downloading'" class="muted set-note">Downloading Calendar {{ self.version }}…{{ pct() }}</p>
+          <p v-else-if="self.state === 'checking'" class="muted set-note">Checking for a newer version…</p>
           <p v-else-if="self.state === 'failed'" class="muted set-note">The update didn't download: {{ self.error }}</p>
           <p v-else-if="appBehind()" class="set-warn"><Icon name="download" :size="16" /><span><b>Calendar {{ update.latest }} is out.</b> It downloads by itself on Wi-Fi, or now with Download.</span></p>
         </template>
         <p v-else-if="appBehind()" class="set-warn"><Icon name="download" :size="16" /><span><b>Calendar {{ update.latest }} is out.</b> Download it from the release page and install it over this one; your settings stay.</span></p>
         <p v-if="serverBehind()" class="muted set-note">The server can be updated to {{ update.latest }}: in its folder, run <code>git pull</code> and <code>docker compose up -d --build</code>.</p>
-        <p v-else-if="update.latest && !appBehind() && self.state !== 'ready'" class="muted set-note">Up to date: {{ update.latest }} is the newest.</p>
+        <p v-else-if="(self.current || (update.latest && !appBehind())) && !['ready', 'downloading', 'checking'].includes(self.state)" class="muted set-note">You're up to date ({{ update.app || update.latest }}).</p>
         <p v-if="update.error" class="muted set-note">{{ ERR[update.error] }}</p>
         <div class="set-acts">
           <button v-if="self.state === 'ready'" class="btn filled sm" @click="installUpdate"><Icon name="download" :size="15" />{{ desktopApp ? "Restart to update" : "Install" }}</button>
           <button v-else-if="self.can && appBehind() && (self.state === '' || self.state === 'failed')" class="btn tonal sm" @click="getUpdate"><Icon name="download" :size="15" />{{ self.state === "failed" ? "Try again" : "Download" }}</button>
           <button v-if="update.url && ((appBehind() && !self.can) || serverBehind())" class="btn tonal sm" @click="openRelease"><Icon name="external" :size="15" />Release page</button>
-          <button class="btn ghost sm" :disabled="update.busy || self.state === 'downloading'" @click="check"><Icon name="refresh" :size="15" />{{ update.busy ? "Checking…" : "Check now" }}</button>
+          <button class="btn ghost sm" :disabled="update.busy || ['checking', 'downloading'].includes(self.state)" @click="check"><Icon name="refresh" :size="15" />{{ update.busy || self.state === "checking" ? "Checking…" : "Check now" }}</button>
         </div>
         <form v-if="update.canSetToken && (update.error === 'private' || update.error === 'token' || update.token)" class="set-form" @submit.prevent="saveToken">
           <label class="fld">GitHub token (admins)
