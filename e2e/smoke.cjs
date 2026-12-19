@@ -12,6 +12,7 @@ const res = (ok, m) => { if (!ok) fails++; console.log((ok ? "PASS " : "FAIL ") 
 async function arrows(p, name) {
   for (const [label] of [["Month"], ["Week"], ["Day"]]) {
     await p.locator(".cal-views [role=tab]", { hasText: label === "Week" ? /Week|3 days/ : new RegExp(`^${label}$`) }).first().click();
+    await p.waitForTimeout(250); // (the bar settles a frame after the view changes)
     const [a, t, n] = await Promise.all([".cal-prev", ".cal-title", ".cal-next"].map((s) => p.locator(s).boundingBox()));
     const rtl = await p.evaluate(() => document.documentElement.dir === "rtl");
     const [l, r] = rtl ? [n, a] : [a, n];
