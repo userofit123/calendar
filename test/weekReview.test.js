@@ -1,0 +1,23 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { weekReview } from "../src/lib/weekReview.js";
+
+const from = new Date(2026, 11, 20).getTime(); // a Sunday
+const at = (d, h, m = 0) => new Date(2026, 11, 20 + d, h, m).getTime();
+const ev = (title, d, h1, h2) => ({ title, at: at(d, h1), end: at(d, h2) });
+
+test("the week's events, its busiest day and its clashes", () => {
+  const list = [ev("Gym", 2, 18, 19), { title: "Planning", at: at(2, 18), end: at(2, 18, 30) }, ev("Dinner", 2, 20, 21), ev("Dentist", 4, 9, 10),
+    { title: "Trip", allDay: true, at: at(5, 0), end: at(7, 0) }, { title: "Task", task: true, at: at(1, 0), end: at(1, 0) }, ev("Last week", -3, 9, 10)];
+  const r = weekReview(list, from);
+  assert.equal(r.count, 5);
+  assert.equal(r.tasks, 1);
+  assert.equal(r.busiest.n, 3);
+  assert.equal(r.busiest.day, new Date(2026, 11, 22).getTime());
+  assert.deepEqual(r.clashes.map(([a, b]) => [a.title, b.title]), [["Planning", "Gym"]]);
+});
+test("events that only touch don't clash; a quiet week has no busiest day", () => {
+  const r = weekReview([ev("A", 1, 9, 10), ev("B", 1, 10, 11)], from);
+  assert.equal(r.clashes.length, 0);
+  assert.equal(weekReview([ev("A", 1, 9, 10)], from).busiest, null);
+});

@@ -7,7 +7,9 @@ import { motionMs, EASE } from "../core/motion.js";
 // the event moves there; Esc, or letting go where it was, glides it back. Mouse and pen only (a finger scrolls).
 // can(ev): may it move; dayAt(x, y): the day under the pointer, or null; drop(ev, days);
 // slotAt(day): where on screen the event lands on that day ({ left, top }), for the glide.
-export function useDayDrag({ can, dayAt, drop, slotAt }) {
+// Planning (the day planner): timeAt(x, y, ev): the minute of the day under the pointer when it can be planned there
+// (a Priore task over the hours), else null; place(ev, day, minute): letting go there.
+export function useDayDrag({ can, dayAt, drop, slotAt, timeAt, place }) {
   const drag = ref(null); // { ev, from, to } while dragging
   let start = null, ghost = null, gliding = null, quietUntil = 0;
   const esc = (e) => { if (e.key === "Escape" && drag.value) { e.stopPropagation(); land(false); } };
@@ -47,7 +49,7 @@ export function useDayDrag({ can, dayAt, drop, slotAt }) {
     }
     ghost.style.left = `${e.clientX - s.ox}px`;
     ghost.style.top = `${e.clientY - s.oy}px`;
-    drag.value = { ev: s.ev, from: s.day, to: dayAt(e.clientX, e.clientY) ?? drag.value?.to ?? s.day };
+    drag.value = { ev: s.ev, from: s.day, to: dayAt(e.clientX, e.clientY) ?? drag.value?.to ?? s.day, at: timeAt?.(e.clientX, e.clientY, s.ev) ?? null };
   }
   // The copy glides to where it lands (or back), then the move is made and the event shows there.
   function land(ok) {
@@ -56,6 +58,7 @@ export function useDayDrag({ can, dayAt, drop, slotAt }) {
     start = null;
     if (!x || !el) { reset(); return; }
     quietUntil = Date.now() + 400; // the click that ends a drag doesn't open the event
+    if (ok && x.at != null && place) { reset(); place(x.ev, x.to, x.at); return; }
     const days = ok ? Math.round((x.to - x.from) / 86400_000) : 0;
     const to = (days && slotAt?.(x.to, s)) || (days ? null : { left: s.rect.left, top: s.rect.top });
     const ms = to ? motionMs(180) : 0;
