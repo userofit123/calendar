@@ -2,13 +2,14 @@
 import { onMounted, ref } from "vue";
 import { desktopApp, desk } from "../../core/desktopApp.js";
 import { noServer } from "../../core/server.js";
-import { update, checkUpdate, appBehind, serverBehind, openRelease, setReleaseToken, self, getUpdate, installUpdate, lookForUpdate } from "../../core/update.js";
+import { update, checkUpdate, appBehind, serverBehind, openRelease, setReleaseToken, self, getUpdate, installUpdate, lookForUpdate, auto, setAuto } from "../../core/update.js";
 import Icon from "../Icon.vue";
 
 // Settings > About: what Calendar is, the versions of this app and the server, whether a newer Calendar is out, and
 // where it comes from (its repository, releases and license).
 const inApp = !!(window.calendarApp?.desktop || window.calendarApp?.android);
 const REPO = "https://github.com/userofit123/calendar";
+const isAndroid = !!window.calendarApp?.android;
 onMounted(() => (inApp ? lookForUpdate(true) : checkUpdate()));
 const check = () => (inApp ? lookForUpdate(true) : checkUpdate(true));
 const pct = () => (self.pct >= 0 ? ` ${Math.round(self.pct * 100)}%` : "");
@@ -30,6 +31,14 @@ const ERR = { private: "Calendar's releases can't be read without a GitHub token
     </section>
     <section class="set-sec" aria-labelledby="set-ver">
       <h3 id="set-ver">Updates</h3>
+      <template v-if="inApp">
+        <label class="set-row">Look for updates by itself
+          <input type="checkbox" class="switch" :checked="auto.check" @change="setAuto('check', $event.target.checked)" />
+        </label>
+        <label v-if="self.can" class="set-row">Download updates by itself{{ isAndroid ? " (on Wi-Fi)" : "" }}
+          <input type="checkbox" class="switch" :checked="auto.download" @change="setAuto('download', $event.target.checked)" />
+        </label>
+      </template>
       <template v-if="!noServer()">
         <template v-if="self.can">
           <p v-if="self.state === 'ready'" class="set-warn"><Icon name="download" :size="16" /><span><b>Calendar {{ self.version }} is ready.</b> {{ desktopApp ? "The app restarts to finish; your calendars and settings stay." : "Android asks you to confirm; your calendars and settings stay." }}</span></p>

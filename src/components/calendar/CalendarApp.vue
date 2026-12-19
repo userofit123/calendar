@@ -4,6 +4,7 @@ import { call } from "../../core/server.js";
 import Icon from "../Icon.vue";
 import MonthGrid from "./MonthGrid.vue";
 import PeriodPicker from "./PeriodPicker.vue";
+import UpdateNotice from "../app/UpdateNotice.vue";
 import EventPanel from "./EventPanel.vue";
 import { phone } from "../../core/device.js";
 import { theme, isDark } from "../../core/theme.js";
@@ -250,6 +251,7 @@ onMounted(() => { every = setInterval(again, 2 * 60_000); document.addEventListe
 onBeforeUnmount(() => { clearInterval(every); document.removeEventListener("visibilitychange", again); });
 // The calendars in groups by where they come from, in the order of the tabs that add them (Settings > Calendars:
 // a calendar server, holidays, a web link, Priore, other apps), each group in the order its calendars were put in.
+const MODES = [["light", "Light", "sun"], ["dark", "Dark", "moon"], ["auto", "Auto: like the device", "auto"], ["schedule", "By the clock", "clock"]];
 const GROUPS = [["dav", "Calendar server"], ["holiday", "Holidays"], ["ics", "Web links"], ["focus", "Priore"], ["feed", "Other apps"]];
 const groupOf = (s) => { const i = GROUPS.findIndex(([k]) => k === s.kind); return i < 0 ? GROUPS.length : i; };
 const shownSources = computed(() => (sources.value ?? []).map((s, i) => [s, i]).sort((a, b) => groupOf(a[0]) - groupOf(b[0]) || a[1] - b[1]).map(([s]) => s));
@@ -969,12 +971,12 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
         <button class="btn ghost sm" @click="manage"><Icon name="plus" :size="15" />Add or change calendars</button>
         <button v-if="sources?.length" class="btn ghost sm cal-side-refresh" :class="{ spin: refreshing }" :aria-busy="refreshing" @click="refresh"><Icon name="refresh" :size="15" />{{ refreshing ? "Refreshing all calendars…" : "Refresh all calendars" }}</button>
       </section>
+      <UpdateNotice @settings="narrow && (sideOpen = false); emit('settings', 'about')" />
       <div class="cal-side-foot">
-        <button class="btn ghost sm cal-appset" data-tip="Ctrl+," @click="narrow && (sideOpen = false); emit('settings')"><Icon name="settings" :size="15" />Settings</button>
-        <!-- light or dark at a press; Settings › Look still has Auto and By the clock -->
+        <button class="ib sm cal-appset" aria-label="Settings" data-tip="Settings (Ctrl+,)" @click="narrow && (sideOpen = false); emit('settings')"><Icon name="settings" :size="17" /></button>
+        <!-- light, dark, like the device, or by the clock (its hours set in Settings › Appearance) -->
         <div class="seg cal-mode" role="group" aria-label="Light or dark">
-          <button :class="{ on: !isDark() }" :aria-pressed="!isDark()" aria-label="Light" data-tip="Light" @click="theme.mode = 'light'"><Icon name="sun" :size="16" /></button>
-          <button :class="{ on: isDark() }" :aria-pressed="isDark()" aria-label="Dark" data-tip="Dark" @click="theme.mode = 'dark'"><Icon name="moon" :size="16" /></button>
+          <button v-for="m in MODES" :key="m[0]" :class="{ on: theme.mode === m[0] }" :aria-pressed="theme.mode === m[0]" :aria-label="m[1]" :data-tip="m[1]" @click="theme.mode = m[0]"><Icon :name="m[2]" :size="16" /></button>
         </div>
       </div>
     </aside>
@@ -1010,6 +1012,8 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
       </nav>
       <button class="btn filled sm cal-new" data-tip="Shortcut: N" @click="newEvent()"><Icon name="plus" :size="16" /><span>New event</span></button>
     </header>
+    <!-- a newer Calendar, the sidebar shut: a bar along the bottom (in the sidebar, above Settings, when it's open) -->
+    <UpdateNotice v-if="narrow ? !sideOpen : !sideShown" bar @settings="emit('settings', 'about')" />
     <PeriodPicker v-if="picking" :at="at" :anchor="titleEl" @go="pickDay" @close="closePicker" />
 
     <div class="cal-main" :style="appShift">

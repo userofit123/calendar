@@ -754,3 +754,6 @@ html.phone .cs-embed .cs-swatches { padding-inline-start: 54px; }
 .cal-side-foot { margin-top: auto; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .cal-mode button { width: 34px; padding: 0; }
 html.phone .cal-mode button { width: 40px; height: 36px; }
+/* a newer Calendar (UpdateNotice.vue): at the foot of the side, right above Settings */
+.cal-side > .upd { margin-top: auto; }
+.cal-side > .upd + .cal-side-foot { margin-top: -8px; }
