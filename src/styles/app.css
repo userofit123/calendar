@@ -73,7 +73,7 @@ html.phone .set-head::before { content: ""; position: absolute; top: 8px; left: 
    and the strip fades where it goes on */
 .set-nav { --glide-bg: var(--accc); --glide-sh: none; }
 .set-navb:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
-.set-wide .set-body { container: set / inline-size; padding-inline: 14px 22px; }
+.set-wide .set-body { container: set / inline-size; padding-inline: 24px; } /* room for the cards' shadows (Raised surfaces) either side: the scroll box clips what goes past it */
 .set-pane-t { font-size: var(--fs-title); font-weight: var(--fw-bold); }
 .set-tab { display: grid; gap: 26px; align-content: start; }
 @media (max-width: 700px) {

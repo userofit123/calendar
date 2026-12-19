@@ -99,13 +99,14 @@ const barTwo = ref(false); // the bar in two lines (calendar.css, .cal-bar.two)
 // (Wed, Sep 30) shows only when the whole name of the date on show doesn't fit.
 // Run when the window, an item's size, the names (a font loading) or the bar's items change, and at once: so nothing is
 // painted in a layout it then leaves.
-let oneNeeds = 0;
+let oneNeeds = 0, nowNeeds = 0, sides = [0, 0];
 function fitBar() {
   const bar = barEl.value, h = titleEl.value;
   if (!bar || !h || !allEl.value) return;
   const grid = getComputedStyle(bar).display === "grid";
   if (!grid && !searching.value) {
     bar.classList.remove("two");
+    bar.style.setProperty("--bal-l", "0px"); bar.style.setProperty("--bal-r", "0px");
     bar.style.width = "max-content"; // (its own width: no free room shared out to the items' auto margins, nothing squeezed)
     let lo = Infinity, hi = -Infinity;
     for (const e of bar.children) {
@@ -114,11 +115,30 @@ function fitBar() {
       lo = Math.min(lo, r.left - parseFloat(cs.marginLeft)); hi = Math.max(hi, r.right + parseFloat(cs.marginRight));
     }
     oneNeeds = hi - lo - h.getBoundingClientRect().width + allEl.value.getBoundingClientRect().width;
+    // what stands before Back and after Forward (left and right on the screen), to put the period in the bar's middle
+    const a = bar.querySelector(":scope > .cal-prev")?.getBoundingClientRect(), z = bar.querySelector(":scope > .cal-next")?.getBoundingClientRect();
+    sides = a && z ? [a.left - lo, hi - z.right] : [0, 0];
+    nowNeeds = hi - lo; // with this view's name (its box is as wide as the view's longest: it doesn't change from page to page)
     bar.style.width = "";
   }
   const bs = getComputedStyle(bar), two = grid || oneNeeds > bar.clientWidth - parseFloat(bs.paddingLeft) - parseFloat(bs.paddingRight) + 0.5;
   bar.classList.toggle("two", two);
   barTwo.value = two;
+  // The period in the bar's middle (calendar.css: the arrows' auto margins share out the free room either side of it):
+  // the shorter side gets the difference as a margin, as far as the room allows. (Left and right on the screen: in
+  // right-to-left the start is on the right.)
+  if (!grid && !two) {
+    const room = bar.clientWidth - parseFloat(bs.paddingLeft) - parseFloat(bs.paddingRight) - nowNeeds;
+    const rtl = bs.direction === "rtl", [l, r] = rtl ? [sides[1], sides[0]] : sides, d = Math.min(Math.abs(r - l), Math.max(0, room));
+    bar.style.setProperty("--bal-l", `${r > l ? d : 0}px`); bar.style.setProperty("--bal-r", `${l > r ? d : 0}px`);
+  } else if (!searching.value) { bar.style.setProperty("--bal-l", "0px"); bar.style.setProperty("--bal-r", "0px"); }
+  // in two lines, the first line's middle: as much room after Forward (calendar.css, .cal-bar.two::after) as the
+  // sidebar's button and Today take before Back
+  if (!grid && two) {
+    const t = bar.querySelector(":scope > :has(+ .cal-prev)")?.getBoundingClientRect(), b = bar.getBoundingClientRect();
+    const rtl = bs.direction === "rtl", w = !t ? 0 : rtl ? b.right - parseFloat(bs.paddingRight) - t.left : t.right - b.left - parseFloat(bs.paddingLeft);
+    bar.style.setProperty("--bal-two", `${Math.max(0, w)}px`);
+  }
   const hs = getComputedStyle(h);
   titleCut.value = two && nowEl.value.getBoundingClientRect().width > h.clientWidth - parseFloat(hs.paddingLeft) - parseFloat(hs.paddingRight) + 0.5;
   showView();
@@ -724,7 +744,7 @@ function pullEnd() {
   const go = pull.y >= PULL_AT * 0.75, from = pull.y;
   pull.on = false; pullFrom = null; pull.y = 0;
   // the app springs back up from where the finger left it
-  if (moves()) for (const el of [barEl.value, root.value?.querySelector(":scope > .cal-main")]) animate(el, [{ transform: `translateY(${from}px)` }, { transform: "none" }], { duration: 320, easing: EASE.drawer });
+  if (moves()) for (const el of [barEl.value, root.value?.querySelector(".cal-body > .cal-main")]) animate(el, [{ transform: `translateY(${from}px)` }, { transform: "none" }], { duration: 320, easing: EASE.drawer });
   if (go) holdPull();
 }
 // the icon spins until the refresh is done (one already under way counts), and long enough to be seen turning
@@ -782,9 +802,9 @@ onBeforeUnmount(() => sideRo?.disconnect());
 // would only ask again.
 let barRo, barMo;
 onMounted(() => {
-  const bar = barEl.value, items = () => bar.querySelectorAll(":scope > :is(.cal-sidebtn, .cal-today, .cal-prev, .cal-next, .cal-find, .cal-refresh, .cal-set)").forEach((e) => barRo.observe(e));
+  const bar = barEl.value, items = () => bar.querySelectorAll(":scope > :is(.cal-sidebtn, .cal-today, .cal-prev, .cal-next, .cal-find, .cal-refresh, .cal-cals, .cal-set)").forEach((e) => barRo.observe(e));
   barRo = new ResizeObserver(fitBar);
-  [root.value, nowEl.value, allEl.value].forEach((e) => barRo.observe(e));
+  [root.value, bar, nowEl.value, allEl.value].forEach((e) => barRo.observe(e)); // (the bar: it narrows when the side opens)
   items();
   barMo = new MutationObserver(() => { items(); fitBar(); });
   barMo.observe(bar, { childList: true });
@@ -803,8 +823,61 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
   <div ref="root" class="cal" :class="{ 'has-panel': panel, 'side-shut': !sideShown }" tabindex="-1">
     <!-- pull to refresh: the icon in the room above the app as it comes down, then over the calendar's top (pullStyle) -->
     <div ref="pullEl" class="cal-pull" :class="{ spin: pull.held }" :style="pullStyle" aria-hidden="true"><Icon name="refresh" :size="18" /></div>
+    <!-- the side runs the window's whole height beside the top bar and the view (a drawer over them on narrow
+         windows); the bar and the view are its neighbour -->
+    <aside ref="sideEl" class="cal-side" :class="{ open: sideOpen }" @touchstart.passive="sideSwipe.start" @touchmove.passive="sideSwipe.move" @touchend="sideSwipe.end" @touchcancel="sideSwipe.end">
+      <div v-if="narrow" class="cal-side-top">
+        <b>Calendar</b>
+        <button class="ib sm" aria-label="Close the sidebar" @click="sideOpen = false"><Icon name="close" :size="18" /></button>
+      </div>
+      <div class="cal-minibox">
+        <div class="cal-minihead">
+          <button class="ib sm" aria-label="Month before" @click="mini = addMonths(mini, -1)"><Icon name="chevronl" :size="16" /></button>
+          <b aria-live="polite">{{ miniTitle }}</b>
+          <button class="ib sm" aria-label="Month after" @click="mini = addMonths(mini, 1)"><Icon name="chevron" :size="16" /></button>
+        </div>
+        <MonthGrid ref="miniEl" class="cal-mini" :month="mini" :events="events" :selected="at" compact @pick="pickMini" @move="pickDay" />
+      </div>
+      <section ref="listEl" class="cal-list" aria-labelledby="cal-yours">
+        <h3 id="cal-yours">Calendars</h3>
+        <p v-if="!sources" class="w-loading"><i class="sk" /><i class="sk" /></p>
+        <template v-for="{ s, slot, lifted } in srcRows" :key="slot ? 'slot' : s.id">
+          <div v-if="slot" class="cal-slot" data-list-slot aria-hidden="true"></div>
+          <template v-else>
+          <div class="cal-src" :data-id="s.id" :class="{ off: s.hidden, lifted }" title="Drag to change the order" @pointerdown="srcDrag.down(s.id, $event)" @click.capture="noToggle">
+            <label>
+              <input type="checkbox" :checked="!s.hidden" @change="toggleSource(s)" :style="{ '--c': colorOf(s.color) }" />
+              <span dir="auto">{{ s.name }}</span>
+            </label>
+            <i v-if="!s.hidden && pending.includes(s.id)" class="cal-spin" role="img" :aria-label="`${s.name} is loading`"></i>
+            <button v-else-if="failedOf(s)" class="ib cal-warn" :aria-expanded="why === s.id" :aria-controls="`cal-why-${s.id}`"
+              :aria-label="`${s.name}: ${problemText(failedOf(s), s).title}. Show why`" :data-tip="problemText(failedOf(s), s).title"
+              @click="why = why === s.id ? null : s.id"><Icon name="info" :size="15" /></button>
+          </div>
+          <div v-if="why === s.id && failedOf(s)" :id="`cal-why-${s.id}`" class="cal-why" role="note">
+            <b>{{ problemText(failedOf(s), s).title }}</b>
+            <p>{{ problemText(failedOf(s), s).fix }}</p>
+            <button class="btn ghost sm" @click="manage">Change calendars</button>
+          </div>
+          </template>
+        </template>
+        <button class="btn ghost sm" @click="manage"><Icon name="plus" :size="15" />Add or change calendars</button>
+        <button v-if="sources?.length" class="btn ghost sm cal-side-refresh" :class="{ spin: refreshing }" :aria-busy="refreshing" @click="refresh"><Icon name="refresh" :size="15" />{{ refreshing ? "Refreshing all calendars…" : "Refresh all calendars" }}</button>
+      </section>
+      <div class="cal-side-foot">
+        <button class="btn ghost sm cal-appset" data-tip="Ctrl+," @click="narrow && (sideOpen = false); emit('settings')"><Icon name="settings" :size="15" />Settings</button>
+        <!-- light or dark at a press; Settings › Look still has Auto and By the clock -->
+        <div class="seg cal-mode" role="group" aria-label="Light or dark">
+          <button :class="{ on: !isDark() }" :aria-pressed="!isDark()" aria-label="Light" data-tip="Light" @click="theme.mode = 'light'"><Icon name="sun" :size="16" /></button>
+          <button :class="{ on: isDark() }" :aria-pressed="isDark()" aria-label="Dark" data-tip="Dark" @click="theme.mode = 'dark'"><Icon name="moon" :size="16" /></button>
+        </div>
+      </div>
+    </aside>
+    <Transition name="fade"><div v-if="sideOpen" class="cal-scrim side-scrim" @click="sideOpen = false" @touchmove.prevent></div></Transition>
+    <div class="cal-body">
     <header ref="barEl" class="cal-bar" :class="{ two: barTwo }" :style="appShift" @touchstart.passive="pullStart" @touchmove="pullMove" @touchend="pullEnd" @touchcancel="pullEnd">
       <button class="ib sm cal-sidebtn" :class="{ on: sideOn }" :aria-label="sideOn ? 'Hide the sidebar' : 'Show the sidebar'" :data-tip="sideOn ? 'Hide the sidebar' : 'Show the sidebar'" :aria-expanded="sideOn" @click="toggleSide"><Icon name="sidebar" :size="18" /></button>
+      <button class="btn plain sm cal-today" :class="{ here: atToday }" data-tip="Shortcut: T" @click="goToday">Today</button>
       <button class="ib sm cal-prev" aria-label="Back" data-tip="←" @click="step(-1)"><Icon name="chevronl" :size="18" /></button>
       <!-- the period stays while searching: a wide bar puts the search box in its place (CSS), a narrow one in the
            search button's place on the second line -->
@@ -814,7 +887,6 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
         <!-- hidden copies, measured by fitBar: the whole name on show at two lines' size, and every name at one line's -->
         <span class="cal-names" aria-hidden="true"><span ref="nowEl" class="cal-name-two">{{ title }}</span><span ref="allEl" class="cal-name-one"><template v-for="t in allNames" :key="t">{{ t }}<br /></template></span></span></h2>
       <button class="ib sm cal-next" aria-label="Forward" data-tip="→" @click="step(1)"><Icon name="chevron" :size="18" /></button>
-      <button class="btn plain sm cal-today" :class="{ here: atToday }" data-tip="Shortcut: T" @click="goToday">Today</button>
       <Transition name="q">
       <label v-if="searching" class="cal-q">
         <Icon name="search" :size="16" />
@@ -825,7 +897,8 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
       </Transition>
       <button v-if="!searching" class="ib sm cal-find" aria-label="Search your events" data-tip="Search (/)" @click="openSearch"><Icon name="search" :size="17" /></button>
       <button v-if="sources?.length" class="ib sm cal-refresh" :class="{ spin: refreshing }" :aria-busy="refreshing" aria-label="Refresh all calendars" :data-tip="refreshing ? 'Refreshing all calendars…' : 'Refresh all calendars (R)'" @click="refresh"><Icon name="refresh" :size="17" /></button>
-      <button class="ib sm cal-set" aria-label="Settings: calendars and more" data-tip="Settings (Ctrl+,)" @click="emit('settings')"><Icon name="settings" :size="17" /></button>
+      <button class="ib sm cal-cals" aria-label="Your calendars: add and manage them" data-tip="Calendars" @click="manage"><Icon name="calendar" :size="17" /></button>
+      <button class="ib sm cal-set" aria-label="Settings" data-tip="Settings (Ctrl+,)" @click="emit('settings')"><Icon name="settings" :size="17" /></button>
       <i class="cal-break" aria-hidden="true"></i><!-- the second line starts here (two lines only: calendar.css) -->
       <nav ref="viewsEl" class="seg cal-views" role="tablist" aria-label="View">
         <button v-for="v in VIEWS" :key="v.id" role="tab" :class="{ on: !searching && win.cview === v.id }" :aria-selected="!searching && win.cview === v.id" :data-tip="v.key.toUpperCase()" :data-label="label(v)" @click="win.cview = v.id; searching && closeSearch()">{{ label(v) }}</button>
@@ -834,55 +907,6 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
     </header>
 
     <div class="cal-main" :style="appShift">
-      <aside ref="sideEl" class="cal-side" :class="{ open: sideOpen }" @touchstart.passive="sideSwipe.start" @touchmove.passive="sideSwipe.move" @touchend="sideSwipe.end" @touchcancel="sideSwipe.end">
-        <div v-if="narrow" class="cal-side-top">
-          <b>Calendar</b>
-          <button class="ib sm" aria-label="Close the sidebar" @click="sideOpen = false"><Icon name="close" :size="18" /></button>
-        </div>
-        <div class="cal-minibox">
-          <div class="cal-minihead">
-            <button class="ib sm" aria-label="Month before" @click="mini = addMonths(mini, -1)"><Icon name="chevronl" :size="16" /></button>
-            <b aria-live="polite">{{ miniTitle }}</b>
-            <button class="ib sm" aria-label="Month after" @click="mini = addMonths(mini, 1)"><Icon name="chevron" :size="16" /></button>
-          </div>
-          <MonthGrid ref="miniEl" class="cal-mini" :month="mini" :events="events" :selected="at" compact @pick="pickMini" @move="pickDay" />
-        </div>
-        <section ref="listEl" class="cal-list" aria-labelledby="cal-yours">
-          <h3 id="cal-yours">Calendars</h3>
-          <p v-if="!sources" class="w-loading"><i class="sk" /><i class="sk" /></p>
-          <template v-for="{ s, slot, lifted } in srcRows" :key="slot ? 'slot' : s.id">
-            <div v-if="slot" class="cal-slot" data-list-slot aria-hidden="true"></div>
-            <template v-else>
-            <div class="cal-src" :data-id="s.id" :class="{ off: s.hidden, lifted }" title="Drag to change the order" @pointerdown="srcDrag.down(s.id, $event)" @click.capture="noToggle">
-              <label>
-                <input type="checkbox" :checked="!s.hidden" @change="toggleSource(s)" :style="{ '--c': colorOf(s.color) }" />
-                <span dir="auto">{{ s.name }}</span>
-              </label>
-              <i v-if="!s.hidden && pending.includes(s.id)" class="cal-spin" role="img" :aria-label="`${s.name} is loading`"></i>
-              <button v-else-if="failedOf(s)" class="ib cal-warn" :aria-expanded="why === s.id" :aria-controls="`cal-why-${s.id}`"
-                :aria-label="`${s.name}: ${problemText(failedOf(s), s).title}. Show why`" :data-tip="problemText(failedOf(s), s).title"
-                @click="why = why === s.id ? null : s.id"><Icon name="info" :size="15" /></button>
-            </div>
-            <div v-if="why === s.id && failedOf(s)" :id="`cal-why-${s.id}`" class="cal-why" role="note">
-              <b>{{ problemText(failedOf(s), s).title }}</b>
-              <p>{{ problemText(failedOf(s), s).fix }}</p>
-              <button class="btn ghost sm" @click="manage">Change calendars</button>
-            </div>
-            </template>
-          </template>
-          <button class="btn ghost sm" @click="manage"><Icon name="plus" :size="15" />Add or change calendars</button>
-          <button v-if="sources?.length" class="btn ghost sm cal-side-refresh" :class="{ spin: refreshing }" :aria-busy="refreshing" @click="refresh"><Icon name="refresh" :size="15" />{{ refreshing ? "Refreshing all calendars…" : "Refresh all calendars" }}</button>
-        </section>
-        <div class="cal-side-foot">
-          <button class="btn ghost sm cal-appset" data-tip="Ctrl+," @click="narrow && (sideOpen = false); emit('settings')"><Icon name="settings" :size="15" />Settings</button>
-          <!-- light or dark at a press; Settings › Look still has Auto and By the clock -->
-          <div class="seg cal-mode" role="group" aria-label="Light or dark">
-            <button :class="{ on: !isDark() }" :aria-pressed="!isDark()" aria-label="Light" data-tip="Light" @click="theme.mode = 'light'"><Icon name="sun" :size="16" /></button>
-            <button :class="{ on: isDark() }" :aria-pressed="isDark()" aria-label="Dark" data-tip="Dark" @click="theme.mode = 'dark'"><Icon name="moon" :size="16" /></button>
-          </div>
-        </div>
-      </aside>
-      <Transition name="fade"><div v-if="sideOpen" class="cal-scrim side-scrim" @click="sideOpen = false" @touchmove.prevent></div></Transition>
 
       <section ref="viewEl" class="cal-view" :class="['v-' + win.cview, { small }]"
         @touchstart.passive="swipeStart($event); pullStart($event)" @touchmove="pullMove" @touchend="swipeEnd($event); pullEnd()" @touchcancel="pullEnd" @wheel="wheel">
@@ -990,6 +1014,7 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
       <!-- on a phone the open event is a sheet: the app behind it is dimmed and still, and a tap there closes it -->
       <Transition name="fade"><div v-if="panel" class="cal-scrim cp-scrim" @click="done(false)" @touchmove.prevent></div></Transition>
       <Transition name="cp"><EventPanel v-if="panel" ref="panelEl" @touchstart="sheet.onStart" @touchmove="sheet.onMove" @touchend="sheet.onEnd" @touchcancel="sheet.onEnd" :key="panel.mode + (panel.ev.uid ?? '')" v-model:mode="panel.mode" :ev="panel.ev" :sources="shownSources" :now="now" @close="done" @copy="copyEvent" /></Transition>
+    </div>
     </div>
   </div>
 </template>
