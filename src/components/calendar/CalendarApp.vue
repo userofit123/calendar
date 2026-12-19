@@ -848,7 +848,7 @@ function swipeEnd(e) {
 // back. Not on the smaller month while a day's list is under it: there, a swipe down closes the list.
 const pullEl = ref(null);
 const PULL_AT = 64; // how far the view must come down to refresh
-const pull = reactive({ y: 0, on: false, held: false, at: 16 }); // the app's drop, a finger pulling, the icon kept while refreshing (and where)
+const pull = reactive({ y: 0, on: false, held: false, at: 16, low: 0 }); // the app's drop, a finger pulling, the icon kept while refreshing (and where)
 let pullFrom = null; // { x, y, scroller } while a touch may become a pull
 function scrollerOf(t) {
   for (let e = t; e && e !== root.value; e = e.parentElement) {
@@ -871,7 +871,7 @@ function pullMove(e) {
     if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
     // only a pull straight down, from the top of whatever scrolls under the finger
     if (dy <= 0 || dy < Math.abs(dx) * 1.2 || (pullFrom.sc && pullFrom.sc.scrollTop > 0)) { pullFrom = null; return; }
-    pull.on = true; swipe = null;
+    pull.on = true; pull.low = 0; swipe = null;
     // where the icon rests while it spins: over the middle of the calendar's top edge
     const v = viewEl.value.getBoundingClientRect(), m = root.value.getBoundingClientRect();
     pull.at = Math.round(v.top - m.top + 12);
@@ -882,6 +882,7 @@ function pullMove(e) {
   e.preventDefault(); // the view comes down, not a scroll or the page's own bounce
   const d = Math.max(0, t.clientY - pullFrom.y);
   pull.y = Math.round(d < PULL_AT * 1.5 ? d * 0.55 : PULL_AT * 0.825 + (d - PULL_AT * 1.5) * 0.25); // heavier the further it goes
+  pull.low = Math.max(pull.low, pullIconY(pull.y));
 }
 function pullEnd() {
   if (!pull.on) { pullFrom = null; return; }
@@ -903,11 +904,14 @@ async function holdPull() {
     setTimeout(() => (pull.held = false), Math.max(0, 700 - (Date.now() - t0)));
   }
 }
+// the icon's place while pulling: half way down the room the app leaves above it
+const pullIconY = (y) => y / 2 - 19;
 const pullStyle = computed(() => {
   const k = Math.min(1, pull.y / (PULL_AT * 0.75));
   // (in the room above the app as it comes down: half way down that room)
-  if (pull.on) return { opacity: k, transform: `translate(-50%, ${pull.y / 2 - 19}px) rotate(${Math.round(pull.y * 4)}deg) scale(${0.6 + 0.4 * k})`, transition: "none" };
-  return pull.held ? { opacity: 1, transform: `translate(-50%, ${pull.at}px)` } : { opacity: 0, transform: "translate(-50%, -19px) scale(.6)" };
+  if (pull.on) return { opacity: k, transform: `translate(-50%, ${pullIconY(pull.y)}px) rotate(${Math.round(pull.y * 4)}deg) scale(${0.6 + 0.4 * k})`, transition: "none" };
+  // let go, it spins where it is, or higher up: never lower than the finger took it (R)
+  return pull.held ? { opacity: 1, transform: `translate(-50%, ${Math.min(pull.at, pull.low)}px)` } : { opacity: 0, transform: "translate(-50%, -19px) scale(.6)" };
 });
 const appShift = computed(() => (pull.y ? { transform: `translateY(${pull.y}px)` } : null));
 
@@ -1052,7 +1056,7 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
     </header>
     <!-- a newer Calendar, the sidebar shut: a bar along the bottom (in the sidebar, above Settings, when it's open) -->
     <UpdateNotice v-if="narrow ? !sideOpen : !sideShown" bar @settings="emit('settings', 'about')" />
-    <PeriodPicker v-if="picking" :at="at" :anchor="titleEl" @go="pickDay" @close="closePicker" />
+    <Teleport to="body"><Transition name="pp" :duration="{ enter: 220, leave: 150 }"><PeriodPicker v-if="picking" :at="at" :anchor="titleEl" @go="pickDay" @close="closePicker" /></Transition></Teleport>
 
     <div class="cal-main" :style="appShift">
 

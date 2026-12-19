@@ -136,6 +136,8 @@ html.frameless { --winbtns-w: 130px; }
 .win-drag { position: fixed; inset: 0 0 auto 0; height: 56px; z-index: var(--z-winbar); -webkit-app-region: drag; }
 /* the calendar's top bar: dragged, it moves the window; what's pressed or typed in isn't part of the drag */
 html.frameless .cal-bar { -webkit-app-region: drag; user-select: none; }
+/* while the date picker is open, a click on the bar closes it (a dragging area never tells the page it was clicked) */
+html.frameless body:has(.pp-catch) .cal-bar { -webkit-app-region: no-drag; }
 /* Notices keep clear of the window buttons (R): under the top bar, where nothing can show through them, and a
    narrow window has them at its foot as on a phone. They stay clickable inside the dragging area. */
 html.frameless .toasts { top: calc(var(--st) + 72px); -webkit-app-region: no-drag; }

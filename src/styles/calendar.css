@@ -6,9 +6,10 @@
 .cal-bar { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-block-end: 1px solid var(--ol); min-width: 0; }
 .cal-title { position: relative; flex: 0 1 auto; display: grid; grid-template-columns: minmax(0, auto); margin: 0; min-width: 9ch; font-size: var(--fs-h2); font-weight: var(--fw-bold); letter-spacing: -.015em; white-space: nowrap; overflow: hidden; text-align: center; font-variant-numeric: tabular-nums; }
 /* pressed, the name opens a picker to go to any month, year or day (PeriodPicker.vue) */
-.cal-title { cursor: pointer; border-radius: var(--r-md); transition: background-color var(--dur-1) ease; }
-@media (hover: hover) and (pointer: fine) { .cal-title:hover { background: color-mix(in srgb, var(--tx) 7%, transparent); } }
-.cal-title[aria-expanded="true"] { background: color-mix(in srgb, var(--tx) 9%, transparent); }
+/* (no box: pointed at, or open, the name takes the accent colour, R) */
+.cal-title { cursor: pointer; border-radius: var(--r-md); transition: color var(--dur-1) ease; }
+@media (hover: hover) and (pointer: fine) { .cal-title:hover { color: color-mix(in srgb, var(--acc) 70%, var(--tx)); } }
+.cal-title[aria-expanded="true"] { color: var(--acc); }
 .cal-title:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
 .cal-name { grid-area: 1 / 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* every name of the view, unseen and no taller than nothing: the title is as wide as the longest, so the arrows either
@@ -254,6 +255,9 @@
 .mg-week:last-child .mg-day { border-block-end: 0; }
 .mg-day:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
 .mg-day.sel { background: color-mix(in srgb, var(--acc) 6%, transparent); }
+/* the last and next months' days a shade darker, so the month on show stands out (R); over any wallpaper, as a veil */
+.mg:not(.compact) .mg-day.out { background: color-mix(in srgb, #000 4.5%, transparent); }
+html[data-mode="dark"] .mg:not(.compact) .mg-day.out { background: color-mix(in srgb, #000 28%, transparent); }
 @media (hover: hover) and (pointer: fine) { .mg-day:hover { background: color-mix(in srgb, var(--tx) 4%, transparent); } }
 .mg-n { align-self: flex-start; display: grid; place-items: center; min-width: 24px; height: 24px; padding: 0 5px; border-radius: 999px; font-size: var(--fs-small); font-weight: var(--fw-medium); font-variant-numeric: tabular-nums; flex: none; }
 /* how many things the day holds: a quiet number in the cell's top corner, so a full day reads even when some are hidden */
