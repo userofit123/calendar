@@ -1092,7 +1092,7 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
           </template>
         </div>
 
-        <MonthGrid v-else-if="win.cview === 'month'" ref="monthRef" :month="at" :events="events" :selected="at" :rows="4" :no-more="small && dayShown" :class="{ 'w-loading': state === 'wait', named: small && !dayShown, 'swap-in': swapIn }" :can-move="movable" @pick="(d) => (small ? pickSmall(d) : openDay(d))" @move="pickDay" @open="openEvent" @shift="shift" />
+        <MonthGrid v-else-if="win.cview === 'month'" ref="monthRef" :month="at" :events="events" :selected="at" :rows="4" :no-more="small && dayShown" :class="{ 'w-loading': state === 'wait', named: small && !dayShown, 'swap-in': swapIn }" :can-move="movable" @add="(d) => newEvent(d)" @pick="(d) => (small ? pickSmall(d) : openDay(d))" @move="pickDay" @open="openEvent" @shift="shift" />
 
         <div v-else-if="win.cview === 'week' || win.cview === 'day'" class="cal-week" :style="{ '--cols': cols.length, '--hour': HOUR + 'px' }">
           <div class="wk-heads">

@@ -264,6 +264,18 @@ html[data-mode="dark"] .mg:not(.compact) .mg-day.out { background: color-mix(in 
 .mg-day { position: relative; }
 .mg-cnt { position: absolute; top: 6px; inset-inline-end: 7px; font-size: var(--fs-label); font-weight: var(--fw-medium); line-height: 20px; color: var(--tx2); font-variant-numeric: tabular-nums; pointer-events: none; }
 .mg-day.out .mg-cnt { opacity: .7; }
+/* the day's +: where a pointer can point, it fades in while the day is pointed at (or focused), in the count's place */
+.mg-add { display: none; }
+@media (hover: hover) and (pointer: fine) {
+  .mg-add { position: absolute; top: 4px; inset-inline-end: 4px; z-index: 1; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0;
+    border-radius: 50%; background: color-mix(in srgb, var(--acc) 14%, transparent); color: var(--acc); cursor: pointer; opacity: 0;
+    transition: opacity var(--dur-1) ease, background-color var(--dur-1) ease; }
+  .mg-add:hover { background: var(--acc); color: var(--on); }
+  .mg-day:is(:hover, :focus-visible) .mg-add { opacity: 1; }
+  .mg-day:is(:hover, :focus-visible) .mg-cnt { opacity: 0; }
+  .mg-cnt { transition: opacity var(--dur-1) ease; }
+}
+@container mg (max-width: 420px) { .mg-add { display: none; } }
 .day-cnt { font-style: normal; font-size: var(--fs-label); font-weight: var(--fw-regular); color: var(--tx2); font-variant-numeric: tabular-nums; }
 .wk-head .day-cnt.none { opacity: .55; }
 .ca-day h4 .day-cnt { margin-top: 1px; }

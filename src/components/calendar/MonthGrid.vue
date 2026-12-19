@@ -14,7 +14,8 @@ import { monthDays, eventsOn, isLong, span, timeOf, colorOf, sameDay, startOfDay
 const props = defineProps({ month: Number, events: Array, selected: Number, rows: { type: Number, default: 3 }, compact: Boolean, dots: Boolean, noMore: Boolean, canMove: Function, min: Number });
 // min: days before it are shown dimmed and can't be picked (a form's end day).
 // pick: a day clicked (or Enter); move: the arrow keys went to a day (the view follows it to another month); open: an event.
-const emit = defineEmits(["pick", "move", "open", "shift"]);
+// add: a new event on that day (the + a day shows while pointed at, or the + key on a day)
+const emit = defineEmits(["pick", "move", "open", "shift", "add"]);
 const today = computed(() => startOfDay(Date.now()));
 // How many events a day shows: as many as its cell has room for (measured), so the "N more" line is never cut off.
 // Until the grid has been measured, `rows`.
@@ -93,6 +94,7 @@ const tabDay = computed(() => {
 function onKey(e, x) {
   if (e.target !== e.currentTarget) return; // an event's own button
   if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); emit("pick", x.d); return; }
+  if (e.key === "+" && !props.compact) { e.preventDefault(); e.stopPropagation(); emit("add", x.d); return; }
   const rtl = getComputedStyle(e.currentTarget).direction === "rtl";
   const col = (new Date(x.d).getDay() - weekStart + 7) % 7;
   const by = { ArrowLeft: rtl ? 1 : -1, ArrowRight: rtl ? -1 : 1, ArrowUp: -7, ArrowDown: 7, Home: -col, End: 6 - col }[e.key];
@@ -115,6 +117,8 @@ function onKey(e, x) {
         <span v-if="dots" class="mg-dots" aria-hidden="true"><i v-for="c in x.colors" :key="c" :style="{ background: c }"></i></span>
         <!-- how many events the day has, at the end of its number's line (none: nothing) -->
         <span v-else-if="!compact && !noMore && x.list.length" class="mg-cnt" aria-hidden="true">{{ x.list.length }}</span>
+        <!-- pointed at (or the day focused), a + in the count's place: a new event on this day -->
+        <button v-if="!compact && !dots && !noMore" type="button" class="mg-add" tabindex="-1" :aria-label="`New event on ${new Date(x.d).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}`" data-tip="New event (+)" @click.stop="emit('add', x.d)"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none" /></svg></button>
         <span v-if="noMore && x.pips.length" class="mg-pips" aria-hidden="true"><i v-for="(c, i) in x.pips" :key="i" :style="{ background: c }"></i></span>
         <template v-if="!compact && !dots && !noMore">
           <button v-for="(e, i) in x.list.slice(0, x.shown)" :key="i" type="button" class="mg-ev" :class="{ long: isLong(e), cont: cont(e, x.d), goes: goes(e, x.d), task: e.task, lifted: dd.drag.value?.ev === e, movable: !compact && canMove?.(e) }"
