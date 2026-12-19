@@ -42,3 +42,19 @@ test("the route says when the map service can't be asked", async () => {
   await g["GET /api/geo"]({}, {}, new URL("http://x/api/geo?q=nowhere"), (r, s, d) => (out = d));
   assert.deepEqual(out, { found: null, error: "unreachable" });
 });
+
+import { placeTries } from "../server/geo.js";
+test("a long address is tried shorter: without the floor, then street and town, then each part", () => {
+  const t = placeTries("Herzl 10, Sample Town Mall, Big City floor 2");
+  assert.deepEqual(t.slice(0, 3), ["Herzl 10, Sample Town Mall, Big City floor 2", "Herzl 10, Sample Town Mall, Big City", "Herzl 10, Sample Town Mall"]);
+  assert.ok(t.includes("Big City"));
+  const he = placeTries("הרצל 10, עיר לדוגמה, קניון קומה ג");
+  assert.equal(he[1], "הרצל 10, עיר לדוגמה, קניון");
+  assert.ok(he.includes("הרצל 10, עיר לדוגמה"));
+});
+test("when only a shorter form is found, the point says it's near", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "geo-"));
+  const fetcher = async (u) => answer(decodeURIComponent(u).endsWith("q=sample town") ? [{ lat: "1", lon: "2", display_name: "P" }] : [])();
+  const g = createGeo(dir, { fetcher, wait: async () => {} });
+  assert.deepEqual(await g.find("Herzl 10, Sample Town, Mall floor 3"), { lat: 1, lon: 2, label: "P", approx: true });
+});

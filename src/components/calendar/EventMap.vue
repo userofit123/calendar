@@ -10,7 +10,7 @@ import { useBack } from "../../core/back.js";
 // sites. A place that isn't found keeps its words and Navigate, with no map.
 const props = defineProps({ place: { type: String, required: true } });
 const point = ref(null); // { lat, lon, label }
-const state = ref("wait"); // wait | ok | none
+const state = ref("wait"); // wait | ok | none | off (the map service didn't answer)
 const small = ref(null), big = ref(null), full = ref(null);
 const large = ref(false), choosing = ref(false);
 let L = null, maps = [];
@@ -20,7 +20,7 @@ async function draw(el, interactive) {
   L ??= (await Promise.all([import("leaflet"), import("leaflet/dist/leaflet.css")]))[0].default;
   const { lat, lon } = point.value;
   const m = L.map(el, { zoomControl: interactive, dragging: interactive, scrollWheelZoom: interactive, touchZoom: interactive, doubleClickZoom: interactive,
-    boxZoom: false, keyboard: interactive, attributionControl: true }).setView([lat, lon], interactive ? 16 : 15);
+    boxZoom: false, keyboard: interactive, attributionControl: true }).setView([lat, lon], point.value.approx ? (interactive ? 15 : 14) : interactive ? 16 : 15);
   m.attributionControl.setPrefix(false);
   L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap" }).addTo(m);
   L.circleMarker([lat, lon], { radius: 8, weight: 3, color: "#fff", fillColor: getComputedStyle(el).getPropertyValue("--acc").trim() || "#2a8f8a", fillOpacity: 1 }).addTo(m);
@@ -33,8 +33,8 @@ async function find() {
   try {
     const r = await call(`geo?q=${encodeURIComponent(props.place)}`);
     point.value = r?.found ?? null;
-  } catch { point.value = null; }
-  state.value = point.value ? "ok" : "none";
+    state.value = point.value ? "ok" : r?.error ? "off" : "none";
+  } catch { point.value = null; state.value = "off"; }
   await nextTick();
   draw(small.value, false);
 }
@@ -84,6 +84,10 @@ function go(href) {
       <div ref="small" class="em-map" role="img" :aria-label="`Map of ${place}`"></div>
       <button v-if="state === 'ok'" type="button" class="ib sm em-big" aria-label="Enlarge the map" data-tip="Enlarge" @click="enlarge"><Icon name="expand" :size="15" /></button>
     </div>
+    <!-- said, not left out: why there's no map, or that the point is only near -->
+    <p v-if="state === 'none'" class="em-note">This place isn't on the map. Navigate still finds it by its words.</p>
+    <p v-else-if="state === 'off'" class="em-note">The map service isn't answering just now.</p>
+    <p v-else-if="state === 'ok' && point?.approx" class="em-note">Near this place: the street wasn't found.</p>
     <div class="em-acts">
       <button type="button" class="btn ghost sm" :aria-expanded="phone ? null : choosing" @click="navigate"><Icon name="navigate" :size="15" />Navigate</button>
       <div v-if="choosing" class="em-ways" role="menu">
@@ -120,6 +124,7 @@ function go(href) {
 .em .leaflet-control-attribution a, .em-full .leaflet-control-attribution a { color: inherit; }
 .em-big { position: absolute; top: 6px; inset-inline-end: 6px; z-index: 500; background: color-mix(in srgb, var(--bg) 80%, transparent); box-shadow: 0 1px 4px #0003; }
 .em-acts { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.em-note { margin: 0; color: var(--tx2); font-size: var(--fs-small); }
 .em-ways { display: flex; flex-wrap: wrap; gap: 4px; }
 .em-full { position: fixed; inset: 0; z-index: calc(var(--z-ask) + 2); display: grid; grid-template-rows: auto auto 1fr; background: var(--bg); }
 .em-full-top { display: flex; align-items: center; gap: 10px; padding: calc(var(--st, 0px) + 10px) 14px 10px; border-block-end: 1px solid var(--ol); }
