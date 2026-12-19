@@ -1,5 +1,7 @@
 <script setup>
 import PrioreMark from "./PrioreMark.vue";
+import { hebrewDays } from "../../core/viewPrefs.js";
+import { hebrewDate } from "../../lib/hebrewDate.js";
 import { isPrioreEvent } from "../../lib/priore.js";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { useDayDrag } from "../../lib/dayDrag.js";
@@ -121,6 +123,7 @@ function onKey(e, x) {
       <div v-for="x in w" :key="x.d" class="mg-day" role="gridcell" :data-day="x.d" :tabindex="x.d === tabDay ? 0 : -1" :class="{ out: !inMonth(x.d), today: x.d === today, sel: selected != null && sameDay(x.d, selected), drop: dropOn?.has(x.d), off: min != null && x.d < min }"
         :aria-label="label(x)" :aria-selected="selected != null && sameDay(x.d, selected)" :aria-disabled="min != null && x.d < min ? 'true' : null" @click="cellClick($event, x)" @keydown="onKey($event, x)">
         <span class="mg-n">{{ new Date(x.d).getDate() }}</span>
+        <small v-if="hebrewDays && !compact" class="mg-heb" :lang="hebrewDays" aria-hidden="true"><span class="mg-heb-l">{{ hebrewDate(x.d, hebrewDays) }}</span><span class="mg-heb-s">{{ hebrewDate(x.d, hebrewDays, true) }}</span></small>
         <span v-if="dots" class="mg-dots" aria-hidden="true"><i v-for="c in x.colors" :key="c" :style="{ background: c }"></i></span>
         <!-- how many events the day has, at the end of its number's line (none: nothing) -->
         <span v-else-if="!compact && !noMore && x.list.length" class="mg-cnt" aria-hidden="true">{{ x.list.length }}</span>

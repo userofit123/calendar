@@ -8,6 +8,8 @@ import TimeField from "../fields/TimeField.vue";
 import SelectBox from "../fields/SelectBox.vue";
 import { ask } from "../../core/ask.js";
 import { zone2, setZone2, zoneShort } from "../../core/zone2.js";
+import { hebrewDays, setHebrewDays } from "../../core/viewPrefs.js";
+const HEB = [["", "Off"], ["en", "In English"], ["he", "בעברית"]];
 import { zones } from "../../lib/calendar.js";
 
 // None, or any zone ("New York · EST")
@@ -142,8 +144,14 @@ async function reset() {
     </div>
   </section>
   <section class="grp">
-    <h3>Week and day</h3>
+    <h3>Calendar view</h3>
     <div class="sbox">
+      <div class="srow">
+        <span class="lbl"><b>Hebrew dates</b><small class="wrap">Each day's Hebrew date beside its number.</small></span>
+        <div class="seg" role="radiogroup" aria-label="Hebrew dates">
+          <button v-for="[v, l] in HEB" :key="v" role="radio" :class="{ on: hebrewDays === v }" :aria-checked="hebrewDays === v" @click="setHebrewDays(v)">{{ l }}</button>
+        </div>
+      </div>
       <div class="srow">
         <span class="lbl"><b>Second time zone</b><small class="wrap">Its hours beside yours, in the week and day views.</small></span>
         <SelectBox :model-value="zone2" :options="zoneChoices" label="Second time zone" @update:model-value="setZone2" />

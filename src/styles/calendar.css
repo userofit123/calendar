@@ -264,6 +264,16 @@ html[data-mode="dark"] .mg:not(.compact) .mg-day.out { background: color-mix(in 
 .mg-day { position: relative; }
 .mg-cnt { position: absolute; top: 6px; inset-inline-end: 7px; font-size: var(--fs-label); font-weight: var(--fw-medium); line-height: 20px; color: var(--tx2); font-variant-numeric: tabular-nums; pointer-events: none; }
 .mg-day.out .mg-cnt { opacity: .7; }
+/* the Hebrew date (Settings > Appearance > Calendar view): quiet, on the number's line, before the count */
+.mg-heb { position: absolute; top: 7px; inset-inline-end: 30px; font-size: var(--fs-label); line-height: 18px; color: var(--tx2); white-space: nowrap; pointer-events: none; opacity: .85; }
+.mg-heb-s { display: none; }
+/* a narrow month: under the number, the day alone (the month's name on its first day) */
+@container mg (max-width: 560px) {
+  .mg-heb { position: static; align-self: center; font-size: 10px; line-height: 12px; margin-top: -2px; }
+  .mg-heb-l { display: none; } .mg-heb-s { display: inline; }
+}
+.mg-day.out .mg-heb { opacity: .55; }
+.wk-heb { font-style: normal; font-size: var(--fs-label); color: var(--tx2); }
 /* where a pointer can point, the day's number opens the day (MonthGrid.vue: cellClick): it shows it can be pressed */
 @media (hover: hover) and (pointer: fine) {
   .mg:not(.compact) .mg-n { cursor: pointer; border-radius: 999px; transition: background-color var(--dur-1) ease; }
@@ -573,6 +583,7 @@ html.phone .cp-sw { width: 34px; height: 34px; } /* like the calendar swatches i
 .cs-sec > h3 { margin: 0; font-size: var(--fs-label); font-weight: var(--fw-bold); letter-spacing: .06em; text-transform: uppercase; color: var(--tx2); }
 .cs-hint { margin: 0; font-size: var(--fs-small); color: var(--tx2); line-height: 1.5; }
 .cs-default { max-width: 320px; margin-block: 2px 10px; } /* where new events go (core/defaultCal.js) */
+.cs-candles { display: grid; gap: 10px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--ol); }
 ul.cs-hint { padding-inline-start: 18px; display: grid; gap: 4px; }
 .cs-row { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto auto auto; align-items: center; gap: 4px 10px; padding: 6px 0; border-block-end: 1px solid var(--ol); }
 /* a 22px dot inside a 32px target */

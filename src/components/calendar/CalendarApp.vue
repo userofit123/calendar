@@ -1,6 +1,8 @@
 <script setup>
 import { pickCal } from "../../core/defaultCal.js";
 import { zone2, zoneShort, timeIn } from "../../core/zone2.js";
+import { hebrewDays } from "../../core/viewPrefs.js";
+import { hebrewDate } from "../../lib/hebrewDate.js";
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { call } from "../../core/server.js";
 import Icon from "../Icon.vue";
@@ -1102,6 +1104,7 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
             <span class="wk-gut"><template v-if="zone2"><small class="wk-z2">{{ zoneShort(zone2, cols[0]) }}</small><small>{{ zoneShort(here, cols[0]) }}</small></template></span>
             <button v-for="d in cols" :key="d" class="wk-head" :class="{ today: d === today }" @click="openDay(d)">
               <small>{{ new Date(d).toLocaleDateString(undefined, { weekday: 'short' }) }}</small><b>{{ new Date(d).getDate() }}</b>
+              <em v-if="hebrewDays" class="wk-heb" :lang="hebrewDays">{{ hebrewDate(d, hebrewDays) }}</em>
               <em class="day-cnt" :class="{ none: !dayCount(d) }">{{ countText(dayCount(d)) }}</em>
             </button>
           </div>
