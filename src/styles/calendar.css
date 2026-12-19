@@ -1,6 +1,8 @@
 /* ---- Calendar: the app (CalendarApp.vue), its event panel and calendars sheet, and the month grid.
    Calendar colours come from src/lib/calendar.js (roles only) as --c. ---- */
-.cal { position: relative; height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr); container: cal / inline-size; outline: none; }
+.cal { position: relative; height: 100%; display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); container: cal / inline-size; outline: none; }
+/* beside the side (a column the window's whole height on wide windows, CalendarApp.vue): the top bar over the view */
+.cal-body { display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; min-height: 0; }
 .cal-bar { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-block-end: 1px solid var(--ol); min-width: 0; }
 .cal-title { position: relative; flex: 0 1 auto; display: grid; grid-template-columns: minmax(0, auto); margin: 0; min-width: 9ch; font-size: var(--fs-h2); font-weight: var(--fw-bold); letter-spacing: -.015em; white-space: nowrap; overflow: hidden; text-align: center; font-variant-numeric: tabular-nums; }
 .cal-name { grid-area: 1 / 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -12,7 +14,24 @@
    by side; the bar's own order (CalendarApp.vue: prev, title, next) is the layout. They don't move from page to page
    because the name's box is as wide as the view's longest name (.cal-name-view above). Checked by
    test/bar.test.js and e2e/smoke.cjs; see CONTRIBUTING.md.
-   Wider than a phone, Today comes after Forward, so its kept place (hidden on today) leaves no gap before the arrows. */
+   Today comes before Back (its place kept while hidden on today, so nothing moves). */
+/* wider than a phone, the period is in the bar's middle: ‹ and › take the free room either side of the three, and the
+   side with less in it gets the difference (CalendarApp.vue, fitBar: --bal-l before ‹, --bal-r after ›, start to end) */
+@container cal (min-width: 561px) {
+  .cal-bar > .cal-prev { margin-inline-start: auto; }
+  .cal-bar > .cal-next { margin-inline-end: auto; }
+  .cal-bar:not(.two) > :has(+ .cal-prev) { margin-inline-end: var(--bal-l, 0px); }
+  .cal-bar:not(.two) > .cal-next + * { margin-inline-start: var(--bal-r, 0px); }
+  .cal-bar:not(.two):dir(rtl) > :has(+ .cal-prev) { margin-inline-end: var(--bal-r, 0px); }
+  .cal-bar:not(.two):dir(rtl) > .cal-next + * { margin-inline-start: var(--bal-l, 0px); }
+  /* in two lines, the first line's: an empty box after Forward as wide as what's before Back (fitBar: --bal-two) */
+  .cal-bar.two::after { content: ""; flex: none; width: var(--bal-two, 0px); }
+  /* on one line: the sidebar's button, then the views, then Today, Back, the period and Forward in the middle, then
+     search, Refresh, Calendars, Settings and New event (and the desktop app's window buttons) */
+  .cal-bar:not(.two) > .cal-sidebtn { order: -2; }
+  .cal-bar:not(.two) > .cal-views { order: -1; margin-inline-start: 0; }
+  .cal-bar:not(.two) > .cal-break { display: none; }
+}
 /* (while searching on a wide bar, the box takes the name's place and the arrows step out with it: they'd page nothing) */
 .cal-bar:has(.cal-q) > :is(.cal-prev, .cal-next) { display: none; }
 /* Today only where today isn't on show; its place is kept, so the bar's lines and the items after it never move */
@@ -29,7 +48,7 @@
 /* search, Refresh and the calendars' button sit on the right, beside the views: search takes the free room before it,
    so the views after them don't share it (the second line's break sits between them, so not a "+" here) */
 .cal-bar > :is(.cal-find, .cal-refresh, .cal-set) ~ .cal-views { margin-inline-start: 0; }
-.cal-set, .cal-refresh { flex: none; }
+.cal-set, .cal-cals, .cal-refresh { flex: none; }
 .cal-q { flex: 1 1 200px; min-width: 0; display: flex; align-items: center; gap: 8px; height: 36px; margin-inline-start: 4px; padding: 0 2px 0 12px; border-radius: 999px; background: var(--fill); color: var(--tx2); }
 .cal-q { transition: box-shadow var(--dur-1) ease; }
 /* Search. On a wide bar the box takes the period's place; on a narrow one it takes the search button's (below) */
@@ -50,22 +69,17 @@
 /* one row the height of the window: the side, the view and the panel each scroll inside it */
 /* the event panel is its own column, so it never covers the view: the column opens to 360px and the view narrows
    with it (and closes a little quicker), instead of jumping. Instant when motion is off (the tokens are 0). */
-.cal-main { position: relative; display: grid; grid-template-columns: 260px minmax(0, 1fr) 0px; grid-template-rows: minmax(0, 1fr); min-height: 0; overflow: hidden;
+.cal-main { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 0px; grid-template-rows: minmax(0, 1fr); min-height: 0; overflow: hidden;
   transition: grid-template-columns calc(var(--dur-3) * .7) var(--ease-out); }
-.cal.has-panel .cal-main { grid-template-columns: 260px minmax(0, 1fr) 360px; transition-duration: var(--dur-3); }
+.cal.has-panel .cal-main { grid-template-columns: minmax(0, 1fr) 360px; transition-duration: var(--dur-3); }
 @container cal (min-width: 861px) {
-  /* the side shut (the button at the start of the bar), on a wide window: its column closes; what is in it keeps its
-     width and is clipped while the column closes, so nothing in it squeezes. (Narrow windows open it as a drawer.) */
-  .cal.side-shut .cal-main { grid-template-columns: 0px minmax(0, 1fr) 0px; }
-  .cal.side-shut.has-panel .cal-main { grid-template-columns: 0px minmax(0, 1fr) 360px; }
-  .cal-main > .cal-side { min-width: 0; }
+  /* the side shut (the button at the start of the bar), on a wide window: the whole side slides out past the window's
+     edge (its content as it is, nothing fades), and the bar and the view widen with it. (Narrow windows open it as a
+     drawer.) */
+  .cal > .cal-side { width: 260px; margin-inline-start: 0; transition: margin-inline-start calc(var(--dur-3) * .8) var(--ease-drawer), visibility 0s; }
+  .cal.side-shut > .cal-side { margin-inline-start: -260px; visibility: hidden;
+    transition: margin-inline-start calc(var(--dur-3) * .8) var(--ease-drawer), visibility 0s calc(var(--dur-3) * .8); }
   .cal-side > * { min-width: 231px; } /* the column (260px) less the side's padding (2 x 14px) and its 1px edge: any wider and the side scrolls sideways */
-  /* shutting: what is in the side fades out at once and is clipped to the closing column (its padding goes too, so
-     nothing of it overlaps the view while the column closes); opening: it fades in once the column has room */
-  .cal.side-shut .cal-side { overflow: clip; padding-inline: 0; visibility: hidden; border-inline-end-color: transparent;
-    transition: visibility 0s calc(var(--dur-3) * .7), padding-inline 0s; }
-  .cal-side > * { transition: opacity var(--dur-2) ease calc(var(--dur-3) * .4); }
-  .cal.side-shut .cal-side > * { opacity: 0; transition: opacity var(--dur-1) ease; }
 }
 
 /* The side: a small month to jump around, then the calendars with a switch each */
@@ -590,7 +604,7 @@ html.phone .cw-login > * { flex: 1 1 100%; }
 :where(.cal-bar.two) .cal-views { order: 2; flex: 1 1 200px; display: flex; min-width: 0; margin: 0; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
 :where(.cal-bar.two) .cal-q { order: 3; margin: 0; }
 :where(.cal-bar.two) :is(.cal-find, .cal-refresh) { order: 3; margin-inline-start: 0; }
-:where(.cal-bar.two) .cal-set { order: 4; }
+:where(.cal-bar.two) :is(.cal-cals, .cal-set) { order: 4; }
 :where(.cal-bar.two) .cal-new { order: 5; width: 36px; height: 36px; padding: 0; justify-content: center; }
 :where(.cal-bar.two) .cal-new span { display: none; }
 :where(.cal-bar.two) .cal-views::-webkit-scrollbar { display: none; }
@@ -631,7 +645,7 @@ html.frameless .cal-bar:dir(rtl) { padding-inline-end: 14px; padding-left: calc(
     align-items: center; --cal-nw: 36px; gap: 10px 4px; padding: 10px 16px 6px; border: 0; }
   .cal-bar:not(:has(.cal-sidebtn)) { grid-template-areas: ". prev title next today"; }
   html.phone .cal .cal-bar { --cal-nw: var(--ph-ib); }
-  .cal-set { display: none; } /* in the sidebar; the bar's grid has no place for it */
+  .cal-set, .cal-cals { display: none; } /* in the sidebar; the bar's grid has no place for them */
   .cal-sidebtn { grid-area: side; justify-self: start; margin-inline-start: -8px; }
   .cal-prev { grid-area: prev; justify-self: center; }
   .cal-next { grid-area: next; justify-self: center; }
