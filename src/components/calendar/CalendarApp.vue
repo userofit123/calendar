@@ -1,4 +1,5 @@
 <script setup>
+import { pickCal } from "../../core/defaultCal.js";
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { call } from "../../core/server.js";
 import Icon from "../Icon.vue";
@@ -429,7 +430,7 @@ function newEvent(d = at.value, from = null, to = null) {
   const base = new Date(startOfDay(d));
   const m = from ?? (sameDay(d, Date.now()) ? Math.min(new Date().getHours() + 1, 23) : 9) * 60;
   const t = (min) => new Date(base.getFullYear(), base.getMonth(), base.getDate(), 0, min).getTime(); // on the clock, so a day the clocks change keeps its times
-  panel.value = { mode: "new", ev: { src: writable.value[0].id, title: "", allDay: false, at: t(m), end: t(to ?? m + 60), day: dayKey(base), endDay: dayKey(addDays(base.getTime(), 1)) } };
+  panel.value = { mode: "new", ev: { src: pickCal(writable.value).id, title: "", allDay: false, at: t(m), end: t(to ?? m + 60), day: dayKey(base), endDay: dayKey(addDays(base.getTime(), 1)) } };
 }
 // Opened from elsewhere (core/incoming.js): an event to add (an .ics file, another app's "Add to calendar"), a file of
 // several, or a calendar to subscribe to. Acted on once the calendars are known.
@@ -440,7 +441,7 @@ watch(() => [incoming.queue.length, !!sources.value], () => {
 async function takeIncoming(w) {
   if (!w) return toast("Couldn't open that", { message: "It isn't an event or a calendar Calendar can read.", level: "warn" });
   if (w.kind === "link") { incoming.link = w.url; return manage(); }
-  const into = writable.value[0];
+  const into = pickCal(writable.value);
   if (!into) return newEvent(); // (says to add a calendar that can be written to)
   if (w.kind === "many") {
     if (!(await ask(`Add ${w.count} events?`, `They go into ${into.name}. Events already there are left as they are.`, "Add them"))) return;

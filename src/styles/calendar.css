@@ -264,6 +264,11 @@ html[data-mode="dark"] .mg:not(.compact) .mg-day.out { background: color-mix(in 
 .mg-day { position: relative; }
 .mg-cnt { position: absolute; top: 6px; inset-inline-end: 7px; font-size: var(--fs-label); font-weight: var(--fw-medium); line-height: 20px; color: var(--tx2); font-variant-numeric: tabular-nums; pointer-events: none; }
 .mg-day.out .mg-cnt { opacity: .7; }
+/* where a pointer can point, the day's number opens the day (MonthGrid.vue: cellClick): it shows it can be pressed */
+@media (hover: hover) and (pointer: fine) {
+  .mg:not(.compact) .mg-n { cursor: pointer; border-radius: 999px; transition: background-color var(--dur-1) ease; }
+  .mg:not(.compact) .mg-day:not(.today) .mg-n:hover { background: color-mix(in srgb, var(--tx) 10%, transparent); }
+}
 /* the day's +: where a pointer can point, it fades in while the day is pointed at (or focused), in the count's place */
 .mg-add { display: none; }
 @media (hover: hover) and (pointer: fine) {
@@ -500,6 +505,13 @@ html.phone .cp-sw { width: 34px; height: 34px; } /* like the calendar swatches i
 /* the label is quiet; what's typed in its field is not */
 :is(.cp-form, .cs-form) :is(label, .cp-when > div, .cp-field) :is(input, textarea, .pf) { color: var(--tx); font-weight: var(--fw-regular); }
 .cp-form .cp-name { font-weight: var(--fw-medium); }
+/* Quick add: one line on top of a new event, the accent's tint; what it finds fills the fields under it (EventPanel.vue) */
+.cp-form .cp-quick { display: flex; align-items: center; gap: 8px; height: var(--field-h, 40px); padding-inline: 12px; border-radius: var(--r-md); background: color-mix(in srgb, var(--acc) 10%, transparent); color: var(--acc); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--acc) 24%, transparent); }
+.cp-form .cp-quick:focus-within { box-shadow: 0 0 0 1px var(--acc), 0 0 0 4px color-mix(in srgb, var(--acc) 22%, transparent); }
+.cp-form .cp-quick input { all: unset; flex: 1; min-width: 0; color: var(--tx); font-size: var(--fs-body); }
+.cp-form .cp-quick input::placeholder { color: var(--tx2); }
+.cp-quick-cals { display: flex; flex-wrap: wrap; gap: 4px; margin: -4px 0 0; }
+.cp-quick-cals .chip i { width: 8px; height: 8px; border-radius: 50%; margin-inline-end: 6px; }
 .cp-form .cp-allday { justify-content: space-between; min-height: 44px; font-size: var(--fs-body); font-weight: var(--fw-regular); color: var(--tx); } /* a switch, like Settings (M-18) */
 /* the time zone: a field to type in with the list's suggestions, drawn like the app's other pickers (chevron, no
    browser arrow) (D-14) */
@@ -549,6 +561,7 @@ html.phone .cp-sw { width: 34px; height: 34px; } /* like the calendar swatches i
 .cs-sec { display: grid; gap: 10px; }
 .cs-sec > h3 { margin: 0; font-size: var(--fs-label); font-weight: var(--fw-bold); letter-spacing: .06em; text-transform: uppercase; color: var(--tx2); }
 .cs-hint { margin: 0; font-size: var(--fs-small); color: var(--tx2); line-height: 1.5; }
+.cs-default { max-width: 320px; margin-block: 2px 10px; } /* where new events go (core/defaultCal.js) */
 ul.cs-hint { padding-inline-start: 18px; display: grid; gap: 4px; }
 .cs-row { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto auto auto; align-items: center; gap: 4px 10px; padding: 6px 0; border-block-end: 1px solid var(--ol); }
 /* a 22px dot inside a 32px target */

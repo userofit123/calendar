@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { call } from "../../core/server.js";
 import PrioreTask from "../priore/PrioreTask.vue";
 import EventMap from "./EventMap.vue";
+import { quickAdd, dateOrder } from "../../lib/quickAdd.js";
 import Icon from "../Icon.vue";
 import DateField from "../fields/DateField.vue";
 import TimeField from "../fields/TimeField.vue";
@@ -28,6 +29,32 @@ const editable = computed(() => !!src.value?.writable && !!props.ev.ref);
 const isFirst = computed(() => props.ev.first != null && String(props.ev.first) === String(props.ev.rid));
 const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const writable = computed(() => props.sources.filter((s) => s.writable));
+// ---- Quick add (new events): the words fill the form; what they don't say keeps the form's own ----
+const quick = ref(""), quickEl = ref(null);
+let quickBase = null; // the form as it opened
+function quickFill() {
+  if (!f.value) return;
+  quickBase ??= { ...f.value };
+  const r = quickAdd(quick.value, { now: Date.now(), calendars: writable.value, order: dateOrder() });
+  const b = quickBase;
+  Object.assign(f.value, {
+    title: r.title, src: r.cal ?? b.src, where: r.where ?? b.where, allDay: r.allDay || b.allDay,
+    day: r.day != null ? dayKey(r.day) : b.day, endDay: r.endDay != null ? dayKey(r.endDay) : b.endDay,
+    from: r.from ?? b.from, to: r.to ?? b.to,
+  });
+}
+// "#" being typed: the calendars it could mean, to pick with a press
+const quickCals = computed(() => {
+  const m = quick.value.match(/#([\p{L}\p{N}_-]*)$/u);
+  if (!m || writable.value.length < 2) return [];
+  const w = m[1].toLowerCase();
+  return writable.value.filter((s) => s.name.toLowerCase().replace(/\s+/g, "").includes(w)).slice(0, 6);
+});
+function quickCal(c) {
+  quick.value = quick.value.replace(/#[\p{L}\p{N}_-]*$/u, "#" + c.name.replace(/\s+/g, "") + " ");
+  quickFill();
+  quickEl.value?.focus();
+}
 
 // ---- The form ----
 const pad = (n) => String(n).padStart(2, "0");
@@ -114,6 +141,8 @@ function startEdit() {
   ask.value = null;
   err.value = "";
   emit("update:mode", props.mode === "new" ? "new" : "edit");
+  quick.value = ""; quickBase = null;
+  if (props.mode === "new") nextTick(() => quickEl.value?.focus({ preventScroll: true }));
 }
 // Shown: the panel takes the focus, so Tab goes on from it and a screen reader reads the event.
 const box = ref(null);
@@ -246,7 +275,19 @@ const MSG = {
     </div>
 
     <form v-else-if="f" class="cp-form" @submit.prevent="save">
-      <input v-model="f.title" class="cp-name" placeholder="Name" aria-label="Name" maxlength="200" autofocus dir="auto" />
+      <!-- a new event: typed in plain words, it fills the form as you go (lib/quickAdd.js), to check before Add -->
+      <label v-if="mode === 'new'" class="cp-quick"><Icon name="plus" :size="15" />
+        <input ref="quickEl" v-model="quick" placeholder="Quick add: dentist tomorrow at 19:00 #family" aria-label="Quick add, in plain words" maxlength="300" dir="auto" autocomplete="off" @input="quickFill" @keydown.enter.prevent="quick.trim() && save()" />
+      </label>
+      <p v-if="mode === 'new' && quickCals.length" class="cp-quick-cals" role="listbox" aria-label="Calendars">
+        <button v-for="c in quickCals" :key="c.id" type="button" role="option" class="chip" @mousedown.prevent @click="quickCal(c)"><i :style="{ background: colorOf(c.color) }"></i>{{ c.name }}</button>
+      </p>
+      <input v-model="f.title" class="cp-name" placeholder="Name" aria-label="Name" maxlength="200" :autofocus="mode !== 'new'" dir="auto" />
+      <!-- where it goes: on top for a new event, preset to your default (Settings > Calendars) -->
+      <label v-if="mode === 'new' && writable.length > 1"><span>Calendar</span>
+        <SelectBox v-model="f.src" :options="writable.map((s) => [s.id, s.name])" label="Calendar" />
+      </label>
+
       <label class="tog cp-allday"><span>All day</span><input v-model="f.allDay" type="checkbox" class="switch" /></label>
       <div class="cp-when">
         <!-- not labels: a label sends a press anywhere in it (the time's frame, the name) to its first field, the day -->
@@ -291,9 +332,6 @@ const MSG = {
           <small v-if="f.zone !== tz" class="cp-hint">The times above are on this zone's clock.</small>
         </label>
       </template>
-      <label v-if="mode === 'new' && writable.length > 1"><span>Calendar</span>
-        <SelectBox v-model="f.src" :options="writable.map((s) => [s.id, s.name])" label="Calendar" />
-      </label>
       <label><span>Notes</span><textarea v-model="f.notes" rows="4" maxlength="4000" dir="auto"></textarea></label>
       <p v-if="err" class="srv-err" role="alert">{{ err }}</p>
       <div v-if="ask === 'save'" class="cp-which" role="group" aria-label="Change which?">

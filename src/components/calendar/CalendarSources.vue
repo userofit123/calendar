@@ -1,4 +1,6 @@
 <script setup>
+import { defaultCal, setDefaultCal } from "../../core/defaultCal.js";
+import SelectBox from "../fields/SelectBox.vue";
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { call, api, serverBase } from "../../core/server.js";
 import Icon from "../Icon.vue";
@@ -17,6 +19,10 @@ async function load() {
   catch { err.value = "Can't reach the calendar server."; }
 }
 const list = computed(() => data.value?.sources ?? []);
+// where new events go (also Quick add's): the calendars you can write to
+const canWrite = computed(() => list.value.filter((s) => s.writable && !s.hidden));
+const defaultChoices = computed(() => canWrite.value.map((s) => [s.id, s.name]));
+const defaultNow = computed({ get: () => (canWrite.value.some((s) => s.id === defaultCal.value) ? defaultCal.value : canWrite.value[0]?.id ?? ""), set: setDefaultCal });
 const others = computed(() => list.value.filter((s) => s.kind !== "holiday"));
 
 async function patch(s, body) {
@@ -176,6 +182,9 @@ onMounted(() => { load(); loadServers(); loadKeys(); });
         <p class="cs-hint">Every calendar here shows on all your devices.</p>
         <div v-if="!data && !err" class="w-loading"><i class="sk" /><i class="sk" /></div>
         <p v-else-if="!list.length" class="cs-hint">None yet. Add one below.</p>
+        <div v-if="canWrite.length > 1" class="cs-default">
+          <SelectBox v-model="defaultNow" :options="defaultChoices" label="New events go to" />
+        </div>
         <div v-for="s in list" :key="s.id" class="cs-row">
           <button class="cs-color" :style="{ '--c': colorOf(s.color) }" :aria-label="`Colour of ${s.name}`" :aria-expanded="swatch === s.id" @click="swatch = swatch === s.id ? null : s.id"></button>
           <span class="cs-name">
