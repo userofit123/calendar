@@ -55,6 +55,8 @@ const P = {
   shield: "M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6l8-3z",
   history: "M3.5 12a8.5 8.5 0 1 0 2.5-6M3 4v4h4M12 8v4l3 2",
   list: "M3 5h.01M3 12h.01M3 19h.01M8 5h13M8 12h13M8 19h13",
+  // the week review (a plan for the week): a clipboard, ticked
+  plan: "M9 3h6v3H9zM9 4.5H5.5v16.5h13V4.5H15M8.5 13.5l2.5 2.5 4.5-4.5",
   download: "M12 4v11M7.5 10.5L12 15l4.5-4.5M5 20h14",
   upload: "M12 15V4M7.5 8.5L12 4l4.5 4.5M5 20h14",
   arrowdown: "M12 5v14M6.5 13.5L12 19l5.5-5.5",

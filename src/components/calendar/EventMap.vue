@@ -132,7 +132,7 @@ function go(href) {
     <Teleport to="body">
       <Transition name="em-pop">
         <div v-if="large" class="em-scrim" @pointerdown.self="shrink">
-          <div ref="full" class="em-full" role="dialog" aria-modal="true" tabindex="-1" :aria-label="`Map of ${place}`" @keydown.esc.stop.prevent="shrink">
+          <div ref="full" class="em-full glass-pop" role="dialog" aria-modal="true" tabindex="-1" :aria-label="`Map of ${place}`" @keydown.esc.stop.prevent="shrink">
             <header class="em-full-top">
               <button type="button" class="ib sm" aria-label="Close the map" data-tip="Close (Esc)" @click="shrink"><Icon name="close" :size="18" /></button>
               <b dir="auto">{{ place }}</b>
@@ -170,9 +170,10 @@ html[data-mode="dark"] .em-tiles { filter: invert(1) hue-rotate(180deg) brightne
 .em-ways { display: flex; flex-wrap: wrap; gap: 4px; }
 /* the big map: a popup over the whole app, its close at its own top left, well away from the window's buttons */
 /* a click anywhere outside it closes it (the dimmed app around it; in the desktop app also where the window is dragged by) */
-.em-scrim { position: fixed; inset: 0; z-index: calc(var(--z-ask) + 2); display: grid; place-items: center; padding: 48px; background: color-mix(in srgb, #000 45%, transparent); -webkit-app-region: no-drag; }
+.em-scrim { position: fixed; inset: 0; z-index: calc(var(--z-ask) + 2); display: grid; place-items: center; padding: 48px; background: var(--scrim); -webkit-app-region: no-drag; }
 html.frameless .em-scrim { padding-top: 64px; }
-.em-full { display: flex; flex-direction: column; width: min(1200px, 100%); height: min(860px, 100%); min-height: 0; overflow: hidden; border-radius: var(--r-lg); background: var(--bg); box-shadow: 0 18px 60px #0006; outline: none; }
+.em-full.glass-pop { background: var(--s1); -webkit-backdrop-filter: none; backdrop-filter: none; } /* (solid, at full colour above the dimmed app: see WeekReview.vue) */
+.em-full { display: flex; flex-direction: column; width: min(1200px, 100%); height: min(860px, 100%); min-height: 0; overflow: hidden; border-radius: var(--r-lg);  outline: none; }
 .em-full-top { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-block-end: 1px solid var(--ol); }
 .em-full-top b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .em-full-ways { padding: 8px 12px; border-block-end: 1px solid var(--ol); }

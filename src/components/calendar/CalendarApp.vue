@@ -1211,7 +1211,7 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
     <header ref="barEl" class="cal-bar" :class="{ two: barTwo }" :style="appShift" @touchstart.passive="pullStart" @touchmove="pullMove" @touchend="pullEnd" @touchcancel="pullEnd">
       <button class="ib sm cal-sidebtn" :class="{ on: sideOn }" :aria-label="sideOn ? 'Hide the sidebar' : 'Show the sidebar'" :data-tip="sideOn ? 'Hide the sidebar' : 'Show the sidebar'" :aria-expanded="sideOn" @click="toggleSide"><Icon name="sidebar" :size="18" /></button>
       <!-- the week review, in every view: right after the sidebar's button (R) -->
-      <button v-if="sources?.length" class="ib sm cal-wrev" aria-label="Review this week" data-tip="Week review" @click="reviewWeek"><Icon name="list" :size="17" /></button>
+      <button v-if="sources?.length" class="ib sm cal-wrev" aria-label="Review this week" data-tip="Week review" @click="reviewWeek"><Icon name="plan" :size="17" /></button>
       <button class="btn plain sm cal-today" :class="{ here: atToday }" data-tip="Shortcut: T" @click="goToday">Today</button>
       <button class="ib sm cal-prev" aria-label="Back" data-tip="←" @click="step(-1)"><Icon name="chevronl" :size="18" /></button>
       <!-- the period stays while searching: a wide bar puts the search box in its place (CSS), a narrow one in the

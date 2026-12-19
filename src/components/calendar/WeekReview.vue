@@ -102,7 +102,7 @@ function pick(e) { emit("open", e); close(); }
   <!-- the week's first day's note -->
   <Transition name="wr-note">
     <section v-if="nudge && r && !open" class="wr-note glass-pop" role="status" aria-label="Your week ahead">
-      <Icon name="list" :size="18" />
+      <Icon name="plan" :size="18" />
       <p><b>Your week ahead</b>{{ r.count ? ` · ${r.count} ${r.count === 1 ? "event" : "events"}` : " · nothing planned" }}{{ r.clashes.length ? ` · ${r.clashes.length} ${r.clashes.length === 1 ? "overlap" : "overlaps"}` : "" }}</p>
       <button type="button" class="btn tonal sm" @click="show()">Review</button>
       <button type="button" class="ib sm" aria-label="Not now" data-tip="Not now" @click="skip"><Icon name="close" :size="15" /></button>
@@ -112,7 +112,7 @@ function pick(e) { emit("open", e); close(); }
   <Teleport to="body">
     <Transition name="wr-pop">
       <div v-if="open" class="wr-scrim" @pointerdown.self="close">
-        <section ref="box" class="wr" role="dialog" aria-modal="true" tabindex="-1" aria-labelledby="wr-title" @keydown.esc.stop.prevent="close">
+        <section ref="box" class="wr glass-pop" role="dialog" aria-modal="true" tabindex="-1" aria-labelledby="wr-title" @keydown.esc.stop.prevent="close">
           <!-- the week's dates in the middle, its arrows right beside them (‹ Dec 13 – 19 ›), the close at the end -->
           <header class="wr-top">
             <div class="wr-nav">
@@ -167,10 +167,13 @@ html.phone .wr-note { inset-inline: 10px; bottom: calc(var(--sb, 0px) + 10px); }
 .wr-note-enter-from, .wr-note-leave-to { opacity: 0; transform: translateY(12px); }
 
 /* the review: in the middle, over a dimmed app */
-.wr-scrim { position: fixed; inset: 0; z-index: calc(var(--z-ask) + 1); display: grid; place-items: center; padding: 24px; background: color-mix(in srgb, #000 40%, transparent); -webkit-app-region: no-drag; }
+.wr-scrim { position: fixed; inset: 0; z-index: calc(var(--z-ask) + 1); display: grid; place-items: center; padding: 24px; background: var(--scrim); -webkit-app-region: no-drag; }
 html.frameless .wr-scrim { padding-top: 56px; }
 .wr { display: grid; grid-template-rows: auto 1fr auto; width: min(620px, 100%); max-height: min(820px, 100%); min-height: 0; overflow: hidden;
-  border-radius: var(--r-lg); background: var(--bg); box-shadow: 0 18px 60px #0006; outline: none; }
+  border-radius: var(--r-lg); outline: none; }
+/* its own solid surface, a step lighter than the page, so it stands at full colour above the dimmed calendar (R: it
+   looked dull, as if behind the dark layer); the edge and shadow of the other pop-ups (.glass-pop) */
+.wr.glass-pop { background: var(--s1); -webkit-backdrop-filter: none; backdrop-filter: none; }
 .wr-top { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 10px 10px 8px; }
 .wr-nav { grid-column: 2; display: flex; align-items: center; gap: 6px; min-width: 0; }
 .wr-title { min-width: 0; display: grid; justify-items: center; text-align: center; }
