@@ -17,6 +17,18 @@ export function parsePlace(list) {
   if (!p || !Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) return null;
   return { lat, lon, label: String(p.display_name ?? "").slice(0, 200) };
 }
+// What to ask, most exact first: the place as typed; without floor, apartment or entrance details; then its first
+// parts (street and town), the street with the last part, and each later part alone (a town, a mall). A long
+// address with a shop's floor often finds nothing as it is; a shorter one finds the street or at least the town.
+const DETAIL = /\s*\b(?:floor|fl\.?|apt\.?|apartment|suite|unit|entrance|room)\s*[\p{L}\p{N}]+|\s*(?:קומה|דירה|כניסה|חדר)\s*[\p{L}\p{N}'"׳״]+/giu;
+export function placeTries(q) {
+  const typed = String(q ?? "").replace(/\s+/g, " ").trim();
+  const clean = typed.replace(/\([^)]*\)/g, " ").replace(DETAIL, " ").replace(/\s+/g, " ").replace(/\s+,/g, ",").replace(/,+/g, ",").replace(/^[\s,]+|[\s,]+$/g, "");
+  const parts = clean.split(/\s*[,،\n]\s*/).filter(Boolean);
+  const out = [typed, clean];
+  if (parts.length > 1) out.push(parts.slice(0, 2).join(", "), `${parts[0]}, ${parts[parts.length - 1]}`, ...parts.slice(1).reverse());
+  return [...new Set(out.filter((x) => x && x.length <= 200))].slice(0, 6);
+}
 // the same place however it was typed
 export const placeKey = (q) => String(q ?? "").trim().replace(/\s+/g, " ").toLowerCase();
 
@@ -31,14 +43,14 @@ export function createGeo(dir, { fetcher = safeFetch, now = () => Date.now(), wa
     const gap = last + GAP - now();
     if (gap > 0) await wait(gap);
     last = now();
-    const r = await fetcher(`${API}?format=jsonv2&limit=1&q=${encodeURIComponent(q)}`, { headers: { accept: "application/json", "user-agent": AGENT }, hops: 0, publicOnly: true, time: 10_000 });
+    const r = await fetcher(`${API}?format=jsonv2&limit=1&q=${encodeURIComponent(q)}`, { headers: { accept: "application/json", "accept-language": "he,en", "user-agent": AGENT }, hops: 0, publicOnly: true, time: 10_000 });
     if (r.status !== 200) throw new Error(`status ${r.status}`);
     return parsePlace(JSON.parse(r.body.toString("utf8")));
   }));
 
-  async function find(q) {
+  // one question's answer, kept
+  async function once(q) {
     const k = placeKey(q);
-    if (!k || k.length > 200) return null;
     if (k in kept) return kept[k];
     const found = await ask(k);
     kept[k] = found;
@@ -46,6 +58,16 @@ export function createGeo(dir, { fetcher = safeFetch, now = () => Date.now(), wa
     for (const old of keys.slice(0, Math.max(0, keys.length - KEEP))) delete kept[old];
     save();
     return found;
+  }
+  // the first of placeTries that is found; approx when only a part was (the town, a mall: not the street)
+  async function find(q) {
+    const tries = placeTries(q);
+    if (!tries.length || placeKey(q).length > 200) return null;
+    for (let i = 0; i < tries.length; i++) {
+      const found = await once(tries[i]);
+      if (found) return i < 3 ? found : { ...found, approx: true };
+    }
+    return null;
   }
 
   return {

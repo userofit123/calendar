@@ -311,6 +311,12 @@ app.on("window-all-closed", () => { if (process.platform !== "darwin" && !(setti
 app.on("before-quit", () => local.stop());
 
 app.whenReady().then(async () => {
+  // The event map's tiles (EventMap.vue): OpenStreetMap turns away tile requests that say where they come from by
+  // nothing (this app's page is a file, so it sends no Referer). They name the app's home page.
+  require("electron").session.defaultSession.webRequest.onBeforeSendHeaders({ urls: ["https://tile.openstreetmap.org/*"] }, (d, cb) => {
+    d.requestHeaders.Referer = "https://github.com/userofit123/calendar";
+    cb({ requestHeaders: d.requestHeaders });
+  });
   if (process.platform !== "darwin") Menu.setApplicationMenu(null);
   // The local server first, so the page finds it ready (a failure only means "Not connected" for that account).
   try { localServer = await local.start(); } catch (e) { console.error(`${NAME}: the local server didn't start: ${e.message}`); }
