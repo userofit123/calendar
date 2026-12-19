@@ -349,7 +349,12 @@ html[data-mode="dark"] .mg:not(.compact) .mg-day.out { background: color-mix(in 
 
 /* ---- Week and day ---- */
 .cal-week { flex: 1; min-height: 0; display: grid; grid-template-rows: auto auto minmax(0, 1fr); }
-.wk-heads, .wk-allday, .wk-grid { display: grid; grid-template-columns: 60px repeat(var(--cols), minmax(0, 1fr)); }
+.wk-heads, .wk-allday, .wk-grid { display: grid; grid-template-columns: var(--gut, 60px) repeat(var(--cols), minmax(0, 1fr)); }
+/* a second time zone (Settings > Appearance): its hours before yours, in a wider gutter, the zones' names on top */
+.cal-week.z2 { --gut: 108px; }
+.wk-z2 { color: color-mix(in srgb, var(--tx2) 75%, transparent); font-style: normal; margin-inline-end: auto; padding-inline-start: 6px; }
+.wk-gut:has(.wk-z2) { display: flex; align-items: flex-end; gap: 6px; padding-bottom: 8px; }
+.wk-gut .wk-z2 + small { margin-inline-start: 0; }
 .wk-head { all: unset; box-sizing: border-box; display: grid; justify-items: center; gap: 2px; padding: 8px 0 6px; cursor: pointer; border-radius: var(--r-sm); }
 .wk-head small { font-size: var(--fs-label); font-weight: var(--fw-bold); letter-spacing: .06em; text-transform: uppercase; color: var(--tx2); }
 .wk-head b { display: grid; place-items: center; min-width: 34px; height: 34px; padding: 0 6px; border-radius: 999px; font-size: var(--fs-h2); font-weight: var(--fw-medium); font-variant-numeric: tabular-nums; }
@@ -705,7 +710,8 @@ html.phone .cal .cal-bar:where(.two) .cal-new { width: var(--ph-ib); height: var
 /* the views' own sizes in a narrow window */
 @container cal (max-width: 760px) {
   .ca-ev.cf-ev { grid-template-columns: 8px 104px minmax(0, 1fr); }
-  .wk-heads, .wk-allday, .wk-grid { grid-template-columns: 48px repeat(var(--cols), minmax(0, 1fr)); }
+  .wk-heads, .wk-allday, .wk-grid { grid-template-columns: var(--gut, 48px) repeat(var(--cols), minmax(0, 1fr)); }
+  .cal-week.z2 { --gut: 90px; }
   .wk-gut, .wk-hours span { padding-inline-end: 4px; }
   .wk-hours span { gap: 1px; }
   .wk-head b { min-width: 30px; height: 30px; font-size: var(--fs-title); }

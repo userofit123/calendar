@@ -7,6 +7,12 @@ import Icon from "../Icon.vue";
 import TimeField from "../fields/TimeField.vue";
 import SelectBox from "../fields/SelectBox.vue";
 import { ask } from "../../core/ask.js";
+import { zone2, setZone2, zoneShort } from "../../core/zone2.js";
+import { zones } from "../../lib/calendar.js";
+
+// None, or any zone ("New York · EST")
+const here = Intl.DateTimeFormat().resolvedOptions().timeZone;
+const zoneChoices = [["", "None"], ...zones().filter((z) => z !== here).map((z) => [z, `${z.split("/").pop().replace(/_/g, " ")} · ${zoneShort(z)}`])];
 
 // The look: colours, wallpaper, surfaces and shapes, motion. Every change shows at once behind Settings.
 const cap = (s) => s[0].toUpperCase() + s.slice(1);
@@ -132,6 +138,15 @@ async function reset() {
         <div class="seg" role="radiogroup" aria-label="Animations">
           <button v-for="[v, l] in MOTIONS" :key="v" role="radio" :class="{ on: (theme.motion ?? 'normal') === v }" :aria-checked="(theme.motion ?? 'normal') === v" @click="theme.motion = v">{{ l }}</button>
         </div>
+      </div>
+    </div>
+  </section>
+  <section class="grp">
+    <h3>Week and day</h3>
+    <div class="sbox">
+      <div class="srow">
+        <span class="lbl"><b>Second time zone</b><small class="wrap">Its hours beside yours, in the week and day views.</small></span>
+        <SelectBox :model-value="zone2" :options="zoneChoices" label="Second time zone" @update:model-value="setZone2" />
       </div>
     </div>
   </section>
