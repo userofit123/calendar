@@ -74,9 +74,13 @@ async function phoneMonth(p) {
   await p.locator("[aria-label='Close search']").click(); await p.waitForTimeout(500);
   // a new event opens as a sheet across the whole screen (R: it opened off the screen)
   await p.locator(".cal-new").first().click(); await p.waitForTimeout(700);
-  const sheet = await p.locator(".cal-panel").boundingBox(), vw = p.viewportSize().width;
-  res(sheet && sheet.x >= -0.5 && Math.abs(sheet.width - vw) < 1, `phone: the New event sheet fits the screen (${JSON.stringify(sheet)})`);
+  // (with no calendar to add to, New event asks for one first: nothing to measure then)
+  if (await p.locator(".cal-panel").count()) {
+    const sheet = await p.locator(".cal-panel").first().boundingBox(), vw = p.viewportSize().width;
+    res(sheet && sheet.x >= -0.5 && Math.abs(sheet.width - vw) < 1, `phone: the New event sheet fits the screen (${JSON.stringify(sheet)})`);
+  }
   await p.keyboard.press("Escape"); await p.waitForTimeout(600);
+  if (await p.locator(".cal-panel, .ask-catch, .set-catch").count()) { await p.keyboard.press("Escape"); await p.waitForTimeout(600); }
   await p.locator(".cal-view .mg-day").nth(10).click();
   res(await p.locator(".cal-daylist").isVisible(), "phone: a tapped day shows its list");
   await p.goBack();

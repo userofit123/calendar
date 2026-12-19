@@ -25,6 +25,15 @@ onMounted(async () => {
   pop.value?.querySelector(".pdp-day.focus")?.focus();
 });
 useBack(() => true, () => emit("close"));
+// A press anywhere outside closes it, and only that: the click it makes is kept from whatever lies under (a button in
+// the top bar, the period's name, which would open it again).
+function outside() {
+  const eat = (e) => { e.preventDefault(); e.stopPropagation(); };
+  addEventListener("click", eat, { capture: true, once: true });
+  // (no click may follow, when what was pressed is gone by the release: then nothing is kept from the next one)
+  addEventListener("pointerup", () => setTimeout(() => removeEventListener("click", eat, { capture: true })), { capture: true, once: true });
+  emit("close");
+}
 
 const MONTHS = Array.from({ length: 12 }, (_, i) => new Date(2023, i, 1).toLocaleDateString(undefined, { month: "short" }));
 const monthIs = (i) => new Date(month.value).getMonth() === i;
@@ -53,8 +62,7 @@ function keys(e) {
 </script>
 
 <template>
-  <Teleport to="body">
-    <div class="pm-catch pp-catch" @pointerdown.self="emit('close')">
+    <div class="pm-catch pp-catch" @pointerdown.self="outside">
       <div ref="pop" class="pdp pp glass-pop" role="dialog" aria-label="Go to a date" :style="pos" @keydown="keys">
         <div class="pdp-head pp-year">
           <button type="button" class="pdp-nav" aria-label="Previous year" @click="setYear(-1)"><Icon name="chevronl" :size="14" /></button>
@@ -74,17 +82,21 @@ function keys(e) {
         <div class="pp-foot"><button type="button" class="pdp-chip" @click="pickDay(today)">Today</button></div>
       </div>
     </div>
-  </Teleport>
 </template>
 
 <style>
 /* (the look is the due date picker's, PrioreDue.vue: .pdp-*) */
 .pp-catch { position: fixed; inset: 0; z-index: calc(var(--z-ask) + 1); }
+.pp-catch.pp-leave-active { pointer-events: none; }
 .pp-year b { text-align: center; }
 .pp-months { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; padding-bottom: 10px; border-bottom: 1px solid var(--ol); }
 .pp-months .pdp-chip { text-align: center; }
 .pp-foot { display: flex; justify-content: center; padding-top: 2px; }
-.pp { animation: pp-in var(--dur-2) var(--ease-out) both; transform-origin: top center; }
-@keyframes pp-in { from { opacity: 0; transform: translateY(-4px) scale(.98); } }
+/* opening, it fades in coming down a little; closing, it fades out going up (CalendarApp.vue: <Transition name="pp">,
+   each time, however it closes). No movement when motion is off (the tokens are 0). */
+.pp { transform-origin: top center; }
+.pp-enter-active .pp { transition: opacity var(--dur-2) var(--ease-out), transform var(--dur-2) var(--ease-out); }
+.pp-leave-active .pp { transition: opacity var(--dur-1) ease, transform var(--dur-1) ease; }
+:is(.pp-enter-from, .pp-leave-to) .pp { opacity: 0; transform: translateY(-8px); }
 @media (pointer: coarse) { .pp .pdp-chip { height: 36px; } }
 </style>
