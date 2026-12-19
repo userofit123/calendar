@@ -19,8 +19,9 @@ import { theme, isDark } from "../../core/theme.js";
 import { useSheetSwipe } from "../../lib/sheetSwipe.js";
 import { canShift, shiftEvent, shiftedDays } from "../../lib/calendarMove.js";
 import { useDayDrag } from "../../lib/dayDrag.js";
+import { touchHold, dragging } from "../../lib/touchHold.js";
 import { useListDrag } from "../../lib/listDrag.js";
-import { notes, toast } from "../../stores/notes.js";
+import { notes, toast, dismissToast } from "../../stores/notes.js";
 import { useChanges } from "../../core/live.js";
 import PrioreMark from "./PrioreMark.vue";
 import PriorePlace from "../priore/PriorePlace.vue";
@@ -570,60 +571,127 @@ function upCol() {
   dragFrom = null; drag.value = null;
   if (x) { quietUntil = Date.now() + 350; newEvent(x.d, x.a, x.b); }
 }
-// Dragging an event (mouse or pen) moves it, in quarter hours and to another day of the week. Only events on a
-// calendar on a CalDAV server that don't repeat and sit inside one day. It moves on screen at once; if the server
-// says no, it goes back and says why.
-const moving = ref(null); // { ev, d, a, b } while dragging
+// Dragging an event moves it, in quarter hours and to another day of the week; dragging its bottom edge changes when
+// it ends. Mouse or pen at once; a finger after holding still a moment (lib/touchHold.js). Near the top or bottom of the
+// hours they scroll along. Only events on a calendar the app writes to that sit inside one day (one time of a
+// repeating one). It moves on screen at once, with Undo; if the server says no, it goes back and says why.
+const moving = ref(null); // { ev, d, a, b, end } while dragging (end: only its end moves)
 const settled = ref(null); // the event just dropped, for a moment (it settles into place)
-let moveFrom = null;
+let moveFrom = null, edgeLoop = 0;
 function canMove(ev) {
   const src = shownSources.value.find((x) => x.id === ev.src), { s, e } = span(ev);
   return !!src?.writable && !!ev.ref && !isLong(ev) && sameDay(s, Math.max(s, e - 1));
 }
-function downEv(ev, e) {
-  if (e.button !== 0 || e.pointerType === "touch" || !canMove(ev)) return;
+function downEv(ev, e, mode = "move") {
+  if (e.button !== 0 || !canMove(ev)) return;
+  if (mode === "end") e.stopPropagation();
   const { s, e: end } = span(ev);
-  moveFrom = { ev, x: e.clientX, y: e.clientY, s, len: Math.max(SNAP, Math.round((end - s) / 60_000)), el: e.currentTarget, id: e.pointerId, ci: cols.value.indexOf(startOfDay(s)) };
+  const f = { ev, mode, x: e.clientX, y: e.clientY, top0: grid.value?.scrollTop ?? 0, s, len: Math.max(SNAP, Math.round((end - s) / 60_000)),
+    el: e.currentTarget, id: e.pointerId, ci: cols.value.indexOf(startOfDay(s)), last: { x: e.clientX, y: e.clientY } };
+  // the pointer's moves come here from the start, even when they leave the event at once (its edge is thin)
+  if (e.pointerType !== "touch") { moveFrom = f; try { f.el.setPointerCapture(f.id); } catch {} return; }
+  touchHold(e, (at) => { moveFrom = f; pickUp(f); moveTo(at.clientX, at.clientY); });
+}
+// Esc while dragging: it stays where it was
+const escMove = (e) => { if (e.key === "Escape" && moving.value) { e.stopPropagation(); e.preventDefault(); moving.value = null; upEv(); } };
+function pickUp(f) {
+  try { f.el.setPointerCapture(f.id); } catch {}
+  dragging(true);
+  addEventListener("keydown", escMove, true);
+  // near the hours' top or bottom edge, they scroll along (faster the nearer), and the event with them
+  const step = () => {
+    const g = grid.value, x = moveFrom;
+    if (!x || !moving.value || !g) { edgeLoop = 0; return; }
+    const r = g.getBoundingClientRect(), y = x.last.y, edge = 48;
+    const by = y < r.top + edge ? -Math.ceil((r.top + edge - y) / 4) : y > r.bottom - edge ? Math.ceil((y - r.bottom + edge) / 4) : 0;
+    if (by) { const was = g.scrollTop; g.scrollTop += by; if (g.scrollTop !== was) moveTo(x.last.x, x.last.y); }
+    edgeLoop = requestAnimationFrame(step);
+  };
+  cancelAnimationFrame(edgeLoop);
+  edgeLoop = requestAnimationFrame(step);
 }
 function moveEv(e) {
   const f = moveFrom;
+  if (!f || e.pointerId !== f.id) return;
+  if (!moving.value && Math.hypot(e.clientX - f.x, e.clientY - f.y) < 5) return;
+  if (!moving.value) pickUp(f);
+  moveTo(e.clientX, e.clientY);
+}
+function moveTo(x, y) {
+  const f = moveFrom;
   if (!f) return;
-  const dx = e.clientX - f.x, dy = e.clientY - f.y;
-  if (!moving.value && Math.hypot(dx, dy) < 5) return;
-  if (!moving.value) try { f.el.setPointerCapture(f.id); } catch {}
+  f.last = { x, y };
+  const dy = y - f.y + ((grid.value?.scrollTop ?? 0) - f.top0), by = Math.round((dy / HOUR) * 60 / SNAP) * SNAP, from = minutesOf(f.s);
+  if (f.mode === "end") {
+    const b = Math.max(from + SNAP, Math.min(1440, from + f.len + by));
+    moving.value = { ev: f.ev, d: cols.value[Math.max(0, f.ci)] ?? startOfDay(f.s), a: from, b, end: true };
+    return;
+  }
   const colEls = [...(grid.value?.querySelectorAll(".wk-col") ?? [])];
-  let ci = colEls.findIndex((c) => { const r = c.getBoundingClientRect(); return e.clientX >= r.left && e.clientX < r.right; });
+  let ci = colEls.findIndex((c) => { const r = c.getBoundingClientRect(); return x >= r.left && x < r.right; });
   if (ci < 0) ci = moving.value ? cols.value.indexOf(moving.value.d) : f.ci;
-  const a = Math.max(0, Math.min(1440 - f.len, minutesOf(f.s) + Math.round((dy / HOUR) * 60 / SNAP) * SNAP));
+  const a = Math.max(0, Math.min(1440 - f.len, from + by));
   moving.value = { ev: f.ev, d: cols.value[Math.max(0, ci)], a, b: a + f.len };
+}
+// at, end: where it goes; was: where it was (for Undo)
+async function putTimes(ev, at2, end2) {
+  await call("calendar/event", { method: "PUT", body: { src: ev.src, ref: ev.ref, uid: ev.uid, rid: ev.rid, scope: ev.rep ? "one" : "all", repeat: "keep",
+    tz: Intl.DateTimeFormat().resolvedOptions().timeZone, title: ev.title ?? "", where: ev.where ?? "", notes: ev.notes ?? "", allDay: false, at: at2, end: end2 } });
 }
 async function upEv() {
   const x = moving.value, f = moveFrom;
   moveFrom = null; moving.value = null;
+  cancelAnimationFrame(edgeLoop); edgeLoop = 0;
+  removeEventListener("keydown", escMove, true);
+  if (f) dragging(false);
   if (!x || !f) return;
   quietUntil = Date.now() + 350;
   const b = new Date(x.d), t = (m) => new Date(b.getFullYear(), b.getMonth(), b.getDate(), 0, m).getTime();
   const at2 = t(x.a), end2 = t(x.b), ev = x.ev, was = { at: ev.at, end: ev.end };
-  if (at2 === ev.at) return;
+  if (at2 === ev.at && end2 === ev.end) return;
   ev.at = at2; ev.end = end2;
   settled.value = ev; setTimeout(() => { if (settled.value === ev) settled.value = null; }, 450);
   try {
-    // a repeating one: just this time moves
-    await call("calendar/event", { method: "PUT", body: { src: ev.src, ref: ev.ref, uid: ev.uid, rid: ev.rid, scope: ev.rep ? "one" : "all", repeat: "keep",
-      tz: Intl.DateTimeFormat().resolvedOptions().timeZone, title: ev.title ?? "", where: ev.where ?? "", notes: ev.notes ?? "", allDay: false, at: at2, end: end2 } });
+    await putTimes(ev, at2, end2);
     load(true); forgetPool();
+    const when = `${timeOf(new Date(at2))} – ${timeOf(new Date(end2))}${sameDay(at2, was.at) ? "" : `, ${new Date(at2).toLocaleDateString(undefined, { weekday: "long" })}`}`;
+    movedNote(`${x.end ? "Changed" : "Moved"} “${ev.title || "(No title)"}”`, when, () => undoTimes(ev, was));
   } catch (err) {
     Object.assign(ev, was);
     const why = { changed: "It was changed somewhere else. Open it and try again.", login: "The calendar server refused the password.", repeats: "It repeats. Move it in your calendar app for now." }[err.data?.error];
     toast("Couldn't move it", { message: why ?? "The calendar server isn't answering.", level: "warn" });
   }
 }
+// the event as the server has it now (a change gives it a new mark, which the next change must name), read for Undo
+async function fresh(ev) {
+  const d = startOfDay(span(ev).s), tz = encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone ?? "");
+  try {
+    // the same event, at the time it was moved to (one time of a repeating one keeps its own mark)
+    const list = ((await call(`calendar/events?from=${addDays(d, -1)}&to=${addDays(d, 2)}&tz=${tz}&now&wait=4000`)).events ?? []).filter((x) => x.uid === ev.uid && x.src === ev.src);
+    return list.find((x) => x.at === ev.at) ?? (list.length === 1 ? list[0] : ev);
+  } catch { return ev; }
+}
+// one note for the last move, with its Undo (a new move takes its place)
+let moveNote = null;
+function movedNote(title, message, undo) {
+  if (moveNote) dismissToast(moveNote);
+  moveNote = toast(title, { message, life: 8000, action: { label: "Undo", run: () => { moveNote = null; undo(); } } });
+}
+async function undoTimes(ev, was) {
+  const now = await fresh(ev);
+  try { await putTimes(now, was.at, was.end); Object.assign(now, was); load(true); forgetPool(); }
+  catch (err) { toast("Couldn't put it back", { message: err.data?.error === "changed" ? "It was changed somewhere else." : "The calendar server isn't answering.", level: "warn" }); }
+}
 function clickEv(ev) { if (Date.now() >= quietUntil) openEvent(ev); }
 
 // Dragging an event to another day: in the month, and the week's all-day row (whole-day events and Priore tasks).
 const movable = (ev) => canShift(ev, sources.value);
-async function shift(ev, days) {
-  try { await shiftEvent(ev, days, sources.value); load(true); forgetPool(); }
+async function shift(ev, days, undoing = false) {
+  try {
+    await shiftEvent(ev, days, sources.value); load(true); forgetPool();
+    if (!undoing) movedNote(`Moved “${ev.title || "(No title)"}”`, `To ${new Date(span(ev).s).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}${ev.task ? " (its due date)" : ""}.`,
+      async () => shift(ev.task ? ev : await fresh(ev), -days, true));
+  }
   catch (err) { toast("Couldn't move it", { message: err.message, level: "warn" }); }
 }
 const colAt = (x) => { const i = [...(grid.value?.querySelectorAll(".wk-col") ?? [])].findIndex((c) => { const r = c.getBoundingClientRect(); return x >= r.left && x < r.right; }); return i < 0 ? null : cols.value[i]; };
@@ -892,8 +960,11 @@ function swipeStart(e) {
   if (e.touches.length !== 1 || searching.value || e.target.closest?.(".wk-ev, .mg-ev, .cal-daylist, button:not(.mg-day *, .ca-ev)")) { swipe = null; return; }
   swipe = { x: e.touches[0].clientX, y: e.touches[0].clientY };
 }
+// (a finger that picked up an event is moving it: not swiping, not pulling)
+const holding = () => document.documentElement.classList.contains("cal-dragging");
 function swipeEnd(e) {
   if (!swipe) return;
+  if (holding()) { swipe = null; return; }
   const t = e.changedTouches[0], dx = t.clientX - swipe.x, dy = t.clientY - swipe.y;
   swipe = null;
   // a swipe down on the smaller month (a day's list under it) closes the list, and the month takes the whole screen again
@@ -927,6 +998,7 @@ function pullStart(e) {
 }
 function pullMove(e) {
   if (!pullFrom) return;
+  if (holding()) { pullFrom = null; if (pull.on) pullEnd(); return; }
   const t = e.touches[0], dx = t.clientX - pullFrom.x, dy = t.clientY - pullFrom.y;
   if (!pull.on) {
     if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
@@ -1182,6 +1254,8 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
               <button v-for="(it, i) in timed(d)" :key="i" class="wk-ev" :class="{ short: it.height < 50, movable: canMove(it.ev), lifted: moving?.ev === it.ev, settle: settled === it.ev }" :aria-label="`${it.ev.title || '(No title)'}, ${timeOf(span(it.ev).s)}`" :style="{ '--c': colorOf(it.ev.color), top: it.top * HOUR / 60 + 'px', height: it.height * HOUR / 60 - 2 + 'px', left: `calc(${it.col} * 100% / ${it.cols})`, width: `calc(100% / ${it.cols} - 4px)` }"
                 @click="clickEv(it.ev)" @pointerdown="downEv(it.ev, $event)" @pointermove="moveEv" @pointerup="upEv" @pointercancel="upEv">
                 <b dir="auto"><PrioreMark v-if="isPrioreEvent(it.ev)" :size="12" />{{ it.ev.title || "(No title)" }}</b><small v-if="it.height >= 50">{{ timeOf(span(it.ev).s) }}<template v-if="it.ev.where"> · {{ it.ev.where }}</template></small>
+                <!-- its bottom edge: drag to change when it ends -->
+                <i v-if="canMove(it.ev) && it.height >= 25" class="wk-end" aria-hidden="true" @pointerdown="downEv(it.ev, $event, 'end')"></i>
               </button>
               <i v-if="d === today" class="wk-now" :style="{ top: nowTop + 'px' }" aria-hidden="true"></i>
               <div v-if="moving?.d === d" class="wk-ghost moving" :style="{ top: 0, translate: `0 ${moving.a * HOUR / 60}px`, height: (moving.b - moving.a) * HOUR / 60 - 2 + 'px', '--c': colorOf(moving.ev.color) }" aria-hidden="true"><b dir="auto">{{ moving.ev.title || "(No title)" }}</b><small>{{ dragText(moving) }}</small></div>

@@ -1,13 +1,18 @@
 import { call } from "../core/server.js";
 import { addDays, dayKey, fromKey, span, startOfDay } from "./calendar.js";
+import { changeTask } from "./priore.js";
 
-// Moving an event to another day by dragging it. What can move: an event on a calendar the app writes to (one time of
+// Moving an event to another day by dragging it. What can move: an event on a calendar the app writes to, and a Priore
+// task (its due date, as its panel changes it). (One time of
 // a repeating one: just that time).
 export function canShift(ev, sources) {
   const src = sources?.find((s) => s.id === ev?.src);
   if (!src) return false;
+  if (prioreId(ev, src)) return true; // a Priore task: its due date moves (as in its panel)
   return !!src.writable && !!ev.ref;
 }
+// a Priore task's own id, when it is one
+const prioreId = (ev, src) => (ev?.task && src?.kind === "focus" ? /^focus-(.+)$/.exec(ev.uid ?? "")?.[1] ?? null : null);
 // The days an event would cover moved by `days` (for the drop zone).
 export function shiftedDays(ev, days) {
   const { s, e } = span(ev), out = [];
@@ -20,6 +25,11 @@ export async function shiftEvent(ev, days, sources) {
   const was = { at: ev.at, end: ev.end, day: ev.day, endDay: ev.endDay };
   const by = (t) => addDays(t, days); // on the clock: 10:00 stays 10:00 across a clock change
   Object.assign(ev, { at: by(ev.at), end: by(ev.end) }, ev.day ? { day: dayKey(by(fromKey(ev.day))), endDay: dayKey(by(fromKey(ev.endDay))) } : {});
+  const task = prioreId(ev, sources?.find((s) => s.id === ev.src));
+  if (task) {
+    try { await changeTask({ src: ev.src }, task, { due: startOfDay(span({ ...ev }).s) }); return; }
+    catch (err) { Object.assign(ev, was); throw new Error(err.data?.error === "read-only" ? "Priore doesn't let this task's date change." : "Priore isn't answering."); }
+  }
   try {
     const when = ev.allDay ? { allDay: true, day: ev.day, endDay: ev.endDay } : { allDay: false, at: ev.at, end: ev.end };
     await call("calendar/event", { method: "PUT", body: { src: ev.src, ref: ev.ref, uid: ev.uid, rid: ev.rid, scope: ev.rep ? "one" : "all", repeat: "keep",

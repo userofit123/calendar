@@ -1,10 +1,12 @@
 import { onBeforeUnmount, ref } from "vue";
 import { motionMs, EASE } from "../core/motion.js";
+import { touchHold, dragging } from "./touchHold.js";
 
 // Dragging an event to another day (the month, the week's all-day row), lifted off the page: a copy of
 // it comes up off the page (tilted, with a deep shadow, on a solid fill) and follows the pointer; the event stays faint
 // where it was, and the day it would land on shows the dashed drop slot. Letting go, the copy glides into that slot and
-// the event moves there; Esc, or letting go where it was, glides it back. Mouse and pen only (a finger scrolls).
+// the event moves there; Esc, or letting go where it was, glides it back. A finger holds it still a moment first
+// (lib/touchHold.js): until then it scrolls the page as always.
 // can(ev): may it move; dayAt(x, y): the day under the pointer, or null; drop(ev, days);
 // slotAt(day): where on screen the event lands on that day ({ left, top }), for the glide.
 // Planning (the day planner): timeAt(x, y, ev): the minute of the day under the pointer when it can be planned there
@@ -14,9 +16,13 @@ export function useDayDrag({ can, dayAt, drop, slotAt, timeAt, place }) {
   let start = null, ghost = null, gliding = null, quietUntil = 0;
   const esc = (e) => { if (e.key === "Escape" && drag.value) { e.stopPropagation(); land(false); } };
 
-  function down(ev, day, e) {
-    if (e.button !== 0 || e.pointerType === "touch" || gliding || !can(ev)) return;
-    start = { ev, day, x: e.clientX, y: e.clientY, el: e.currentTarget, id: e.pointerId };
+  // el: the event's own element, when the press came to something around it (a phone's month day)
+  function down(ev, day, e, el = e.currentTarget) {
+    if (e.button !== 0 || gliding || !can(ev)) return;
+    const s = { ev, day, x: e.clientX, y: e.clientY, el, id: e.pointerId };
+    if (e.pointerType !== "touch") { start = s; try { s.el.setPointerCapture(s.id); } catch {} return; } // (its moves come here even off it)
+    // a finger: only once it has held still (else the page scrolls as usual)
+    touchHold(e, (at) => { start = s; lift(s, at); place(at); });
   }
   function lift(s, e) {
     const r = s.el.getBoundingClientRect(), cs = getComputedStyle(s.el);
@@ -37,6 +43,7 @@ export function useDayDrag({ can, dayAt, drop, slotAt, timeAt, place }) {
       boxShadow: `${task ? "" : "inset 3px 0 0 var(--c), "}0 16px 48px rgb(0 0 0 / .45)`, left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${Math.max(r.height, 22)}px` });
     document.body.appendChild(el);
     ghost = el;
+    dragging(true);
     try { s.el.setPointerCapture(s.id); } catch {}
     window.addEventListener("keydown", esc, true);
   }
@@ -47,6 +54,11 @@ export function useDayDrag({ can, dayAt, drop, slotAt, timeAt, place }) {
       if (Math.hypot(e.clientX - s.x, e.clientY - s.y) < 5) return;
       lift(s, e);
     }
+    place(e);
+  }
+  function place(e) {
+    const s = start;
+    if (!s || !ghost) return;
     ghost.style.left = `${e.clientX - s.ox}px`;
     ghost.style.top = `${e.clientY - s.oy}px`;
     drag.value = { ev: s.ev, from: s.day, to: dayAt(e.clientX, e.clientY) ?? drag.value?.to ?? s.day, at: timeAt?.(e.clientX, e.clientY, s.ev) ?? null };
@@ -68,7 +80,7 @@ export function useDayDrag({ can, dayAt, drop, slotAt, timeAt, place }) {
     Object.assign(el.style, { left: `${to.left}px`, top: `${to.top}px`, rotate: "0deg", boxShadow: "none" });
     gliding = setTimeout(done, ms);
   }
-  function reset() { ghost?.remove(); ghost = null; drag.value = null; start = null; window.removeEventListener("keydown", esc, true); }
+  function reset() { if (ghost) dragging(false); ghost?.remove(); ghost = null; drag.value = null; start = null; window.removeEventListener("keydown", esc, true); }
   function up() { land(true); }
   function cancel() { land(false); }
   onBeforeUnmount(() => { clearTimeout(gliding); gliding = null; reset(); });

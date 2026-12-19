@@ -867,3 +867,14 @@ html.phone .cal-mode button { width: 40px; height: 36px; }
 /* a newer Calendar (UpdateNotice.vue): at the foot of the side, right above Settings */
 .cal-side > .upd { margin-top: auto; }
 .cal-side > .upd + .cal-side-foot { margin-top: -8px; }
+
+/* an event's bottom edge, to drag when it ends (CalendarApp.vue: downEv "end") */
+.wk-end { position: absolute; inset-inline: 0; bottom: 0; height: 7px; cursor: ns-resize; }
+.wk-end::after { content: ""; position: absolute; left: 50%; bottom: 2px; width: 18px; height: 3px; translate: -50% 0; border-radius: 2px; background: var(--c); opacity: 0; transition: opacity var(--dur-1) ease; }
+@media (hover: hover) and (pointer: fine) { .wk-ev:hover .wk-end::after { opacity: .8; } }
+/* while something is dragged: no hover marks, no selecting text, the grabbing hand everywhere */
+html.cal-dragging, html.cal-dragging * { cursor: grabbing !important; user-select: none !important; -webkit-user-select: none !important; }
+html.cal-dragging .mg-add { display: none !important; }
+html.cal-dragging .wk-ev:active, html.cal-dragging .mg-ev:active { transform: none; }
+/* a finger's long press on an event picks it up: not the phone's own text menu */
+.wk-ev, .mg-ev { -webkit-touch-callout: none; }
