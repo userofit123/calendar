@@ -23,7 +23,7 @@ const browser = !(window.calendarApp?.desktop || window.calendarApp?.android);
 const TABS = [
   { id: "calendars", label: "Calendars", icon: "calendar", about: "The calendars you see, their colours, and new ones to add.", parts: ["Your calendars", "Add a calendar"] },
   { id: "notify", label: "Notifications", icon: "bell", about: "Reminders before events, on this device. Each device has its own.", parts: ["On this device", "Usual reminders", "Remind me about", "Coming up"] },
-  { id: "look", label: "Appearance", icon: "palette", about: "Light or dark, colours, wallpaper and motion.", parts: ["Colours", "Wallpaper", "Surfaces and shapes", "Motion"] },
+  { id: "look", label: "Appearance", icon: "palette", about: "Light or dark, colours, wallpaper and motion.", parts: ["Colours", "Wallpaper", "Surfaces and shapes", "Motion", "Week and day"] },
   { id: "devices", label: "Devices", icon: "devices", about: "This device, every device signed in to your account, and the apps.", parts: ["This device", "Your devices", ...(browser ? ["Get the app"] : [])] },
   { id: "account", label: "Account", icon: "user", about: "Your sign-in and the server your calendar is kept on.", parts: ["Your account", "Where your calendar is kept"] },
   { id: "backup", label: "Backup", icon: "download", about: "Save everything to a file, put it back, or move events in and out.", parts: ["Everything", "One calendar as a file", "Add events from a file"] },

@@ -1,5 +1,6 @@
 <script setup>
 import { pickCal } from "../../core/defaultCal.js";
+import { zone2, zoneShort, timeIn } from "../../core/zone2.js";
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { call } from "../../core/server.js";
 import Icon from "../Icon.vue";
@@ -496,6 +497,7 @@ const timed = (d) => layoutDay(events.value, d);
 const hours = Array.from({ length: 24 }, (_, h) => h);
 // "10" and a small "AM" (or "10" alone where the clock has 24 hours), so the label never wraps in a narrow column.
 const hourFmt = new Intl.DateTimeFormat([], { hour: "numeric" });
+const here = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const hourLabel = (h) => {
   if (!h) return { n: "", p: "" };
   const parts = hourFmt.formatToParts(new Date(2024, 0, 1, h));
@@ -1095,9 +1097,9 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
 
         <MonthGrid v-else-if="win.cview === 'month'" ref="monthRef" :month="at" :events="events" :selected="at" :rows="4" :no-more="small && dayShown" :class="{ 'w-loading': state === 'wait', named: small && !dayShown, 'swap-in': swapIn }" :can-move="movable" @add="(d) => newEvent(d)" @pick="(d) => (small ? pickSmall(d) : openDay(d))" @move="pickDay" @open="openEvent" @shift="shift" />
 
-        <div v-else-if="win.cview === 'week' || win.cview === 'day'" class="cal-week" :style="{ '--cols': cols.length, '--hour': HOUR + 'px' }">
+        <div v-else-if="win.cview === 'week' || win.cview === 'day'" class="cal-week" :class="{ z2: zone2 }" :style="{ '--cols': cols.length, '--hour': HOUR + 'px' }">
           <div class="wk-heads">
-            <span class="wk-gut"></span>
+            <span class="wk-gut"><template v-if="zone2"><small class="wk-z2">{{ zoneShort(zone2, cols[0]) }}</small><small>{{ zoneShort(here, cols[0]) }}</small></template></span>
             <button v-for="d in cols" :key="d" class="wk-head" :class="{ today: d === today }" @click="openDay(d)">
               <small>{{ new Date(d).toLocaleDateString(undefined, { weekday: 'short' }) }}</small><b>{{ new Date(d).getDate() }}</b>
               <em class="day-cnt" :class="{ none: !dayCount(d) }">{{ countText(dayCount(d)) }}</em>
@@ -1112,7 +1114,7 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
             </div>
           </div>
           <div ref="grid" class="wk-grid">
-            <div class="wk-hours" aria-hidden="true"><span v-for="h in hours" :key="h">{{ hourLabel(h).n }}<small v-if="hourLabel(h).p">{{ hourLabel(h).p }}</small></span></div>
+            <div class="wk-hours" :class="{ two: zone2 }" aria-hidden="true"><span v-for="h in hours" :key="h"><i v-if="zone2 && h" class="wk-z2">{{ timeIn(zone2, new Date(cols[0]).setHours(h, 0, 0, 0)) }}</i>{{ hourLabel(h).n }}<small v-if="hourLabel(h).p">{{ hourLabel(h).p }}</small></span></div>
             <div v-for="d in cols" :key="d" class="wk-col" :class="{ today: d === today, dragging: drag?.d === d }" @click="clickCol(d, $event)"
               @pointerdown="downCol(d, $event)" @pointermove="moveCol" @pointerup="upCol" @pointercancel="upCol">
               <button v-for="(it, i) in timed(d)" :key="i" class="wk-ev" :class="{ short: it.height < 50, movable: canMove(it.ev), lifted: moving?.ev === it.ev, settle: settled === it.ev }" :aria-label="`${it.ev.title || '(No title)'}, ${timeOf(span(it.ev).s)}`" :style="{ '--c': colorOf(it.ev.color), top: it.top * HOUR / 60 + 'px', height: it.height * HOUR / 60 - 2 + 'px', left: `calc(${it.col} * 100% / ${it.cols})`, width: `calc(100% / ${it.cols} - 4px)` }"
