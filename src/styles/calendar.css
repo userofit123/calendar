@@ -461,6 +461,12 @@ html:not([dir=rtl]) .cal-panel > header.bare + .cp-show :is(h2, .pt-title) { pad
 .cp-show h2 span { min-width: 0; }
 .cp-show h2.none { color: var(--tx2); }
 .cp-row { margin: 0; display: flex; gap: 12px; align-items: flex-start; font-size: var(--fs-body); line-height: 1.4; }
+/* a Motus workout or walk: what it was, as small tiles (EventPanel.vue, lib/motus.js) */
+.cp-stats { display: flex; flex-wrap: wrap; gap: 8px; margin-inline-start: 28px; }
+.cp-stat { display: grid; grid-template-columns: auto 1fr; column-gap: 6px; align-items: center; min-width: 86px; padding: 8px 12px; border-radius: var(--r-md); background: color-mix(in srgb, var(--acc) 9%, transparent); color: var(--acc); }
+.cp-stat b { color: var(--tx); font-size: var(--fs-title); font-weight: var(--fw-bold); font-variant-numeric: tabular-nums; }
+.cp-stat small { grid-column: 1 / -1; color: var(--tx2); font-size: var(--fs-label); }
+.cp-stat-badge { align-self: center; padding: 4px 10px; border-radius: 999px; background: color-mix(in srgb, var(--acc) 16%, transparent); color: var(--acc); font-size: var(--fs-small); font-weight: var(--fw-medium); }
 .cp-row .icon { flex: none; color: var(--tx2); margin-top: 2px; }
 .cp-row span { display: grid; min-width: 0; overflow-wrap: anywhere; }
 .cp-row small { color: var(--tx2); font-size: var(--fs-small); }

@@ -4,6 +4,7 @@ import { call } from "../../core/server.js";
 import PrioreTask from "../priore/PrioreTask.vue";
 import EventMap from "./EventMap.vue";
 import { quickAdd, dateOrder } from "../../lib/quickAdd.js";
+import { motusInfo } from "../../lib/motus.js";
 import Icon from "../Icon.vue";
 import DateField from "../fields/DateField.vue";
 import TimeField from "../fields/TimeField.vue";
@@ -156,7 +157,9 @@ const whereLink = computed(() => {
   return { href: `https://www.openstreetmap.org/search?query=${encodeURIComponent(w)}`, label: "Map" };
 });
 // The notes as text and links (HTML from Google and others is never shown as code); a call link in them gets a Join button.
-const notes = computed(() => noteParts(props.ev.notes));
+// Motus's events say what they were in their notes: shown as tiles instead (lib/motus.js)
+const motus = computed(() => motusInfo(props.ev));
+const notes = computed(() => (motus.value ? [] : noteParts(props.ev.notes)));
 const join = computed(() => (whereLink.value?.label === "Join" ? null : callLink(notes.value)));
 // Copy what it says (name, when, where, notes) as plain text, to paste into a message.
 const copied = ref(false);
@@ -243,6 +246,14 @@ const MSG = {
         <a v-if="whereLink?.label === 'Join'" class="btn ghost sm cp-go" :href="whereLink.href" target="_blank" rel="noopener noreferrer">{{ whereLink.label }}<Icon name="external" :size="13" /></a></p>
       <!-- a place that isn't a web address: on a small map, with Enlarge and Navigate -->
       <EventMap v-if="whereLink && whereLink.label !== 'Join'" :key="ev.where" :place="ev.where.trim()" />
+      <!-- from Motus: how long, the sets or the steps, as tiles; a plan says so (lib/motus.js) -->
+      <div v-if="motus && motus.kind !== 'plan'" class="cp-stats" role="group" :aria-label="motus.kind === 'workout' ? 'Workout' : 'Activity'">
+        <span v-if="motus.length" class="cp-stat"><Icon name="clock" :size="15" /><b>{{ motus.length }}</b><small>{{ motus.going ? "So far" : "Lasted" }}</small></span>
+        <span v-if="motus.sets" class="cp-stat"><Icon name="stack" :size="15" /><b>{{ motus.sets }}</b><small>{{ motus.sets === 1 ? "Set" : "Sets" }}</small></span>
+        <span v-if="motus.steps" class="cp-stat"><Icon name="pulse" :size="15" /><b>{{ motus.steps.toLocaleString() }}</b><small>Steps</small></span>
+        <span v-if="motus.going" class="cp-stat-badge">In progress</span>
+      </div>
+      <p v-if="motus?.kind === 'plan'" class="cp-row"><Icon name="calendar" :size="16" /><span>Planned in Motus<small>{{ ev.alarms?.length ? `It reminds you ${reminderText(ev.alarms[0], ev.allDay)}` : "No reminder set in Motus" }}</small></span></p>
       <p v-if="zoneTimes" class="cp-row"><Icon name="auto" :size="16" /><span>{{ zoneTimes }}<small>Its own time zone</small></span></p>
       <p v-if="src" class="cp-row"><Icon name="calendar" :size="16" /><span>{{ src.name }}<small>{{ KIND[src.kind] }}</small></span></p>
       <p v-if="shownAlarms" class="cp-row"><Icon name="bell" :size="16" /><span>{{ shownAlarms }}<small v-if="!remind.on">Reminders are off on this device</small></span></p>
