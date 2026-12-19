@@ -10,6 +10,7 @@ import { createAuth } from "./auth.js";
 import { createCalendar } from "./calendar.js";
 import { createPrioreKeys } from "./prioreKeys.js";
 import { createReminders } from "./reminders.js";
+import { createDevices } from "./devices.js";
 import { createRelease } from "./release.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -67,13 +68,15 @@ const calendar = createCalendar(DATA, { containers: () => dockerGet("/containers
   isAdmin: (u) => auth.list().some((x) => x.id === u && x.admin) });
 // Reminders: when they go off, and sent to the browsers that asked (reminders.js).
 const reminders = createReminders(DATA, { calendar });
+// Settings > Devices: where the person is signed in, and each device's reminders (devices.js).
+const devices = createDevices(DATA, { auth, reminders });
 // The newest release, so the apps can say there is a newer version (Settings → This device).
 const VERSION = JSON.parse(fs.readFileSync(path.join(here, "..", "package.json"), "utf8")).version;
 const release = createRelease(DATA, { current: VERSION, isAdmin: (u) => auth.list().some((x) => x.id === u && x.admin) });
 
 // Other apps and the Android app ask from another origin, so every answer says it may be read. A browser never sends
 // cookies with "*", and with sign-in on only a real key gets in.
-const CORS = { "access-control-allow-origin": "*", "access-control-allow-headers": "content-type, authorization, x-calendar-key", "access-control-allow-methods": "GET,PUT,PATCH,POST,DELETE" };
+const CORS = { "access-control-allow-origin": "*", "access-control-allow-headers": "content-type, authorization, x-calendar-key, x-calendar-device", "access-control-allow-methods": "GET,PUT,PATCH,POST,DELETE" };
 // With sign-in off, anyone who can reach the server may use it, but another website open in the same browser must not
 // read or change it for them. So the API then answers only this app: its own page (the browser says so with
 // Sec-Fetch-Site, or names the page asking and that is this server), the desktop app (its page is a file, and Electron
@@ -138,11 +141,12 @@ const server = (TLS ? (h) => https.createServer({ ...TLS, minVersion: "TLSv1.2" 
   if (req.method === "OPTIONS") { res.writeHead(204, { ...CORS, "access-control-max-age": "7200" }); return res.end(); }
   const key = `${req.method} ${url.pathname}`;
   if (auth.off && url.pathname.startsWith("/api/") && !fromApp(req) && !byKey[key]?.(req, url)) return send(res, 403, { error: "not-from-app" });
-  const route = routes[key] ?? calendar[key] ?? reminders[key] ?? release[key] ?? prioreKeys[key] ?? auth.routes[key];
+  const route = routes[key] ?? calendar[key] ?? reminders[key] ?? devices[key] ?? release[key] ?? prioreKeys[key] ?? auth.routes[key];
   if (route) {
     // Everything needs a signed-in person, except signing in itself, and apps sending events with their key.
     req.user = auth.who(req, url);
     if (!req.user && !auth.routes[key] && key !== "POST /api/calendar/feed") return send(res, 401, { error: "sign-in" });
+    devices.touch(req);
     try { await route(req, res, url, send); }
     catch (e) { if (!res.headersSent) send(res, e.status === 413 ? 413 : 503, e.status === 413 ? { error: "too-big" } : { error: "failed", detail: e.message }); }
     return;
