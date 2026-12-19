@@ -128,4 +128,4 @@ html.frameless { --winbtns-w: 130px; }
 .win-drag { position: fixed; inset: 0 0 auto 0; height: 56px; z-index: var(--z-winbar); -webkit-app-region: drag; }
 /* the calendar's top bar: dragged, it moves the window; what's pressed or typed in isn't part of the drag */
 html.frameless .cal-bar { -webkit-app-region: drag; user-select: none; }
-html.frameless .cal-bar :is(button, input, label, a, nav, [role=tab]) { -webkit-app-region: no-drag; }
+html.frameless .cal-bar :is(button, input, label, a, nav, [role=tab], [role=button]) { -webkit-app-region: no-drag; }

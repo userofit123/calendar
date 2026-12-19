@@ -5,6 +5,11 @@
 .cal-body { display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; min-height: 0; }
 .cal-bar { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-block-end: 1px solid var(--ol); min-width: 0; }
 .cal-title { position: relative; flex: 0 1 auto; display: grid; grid-template-columns: minmax(0, auto); margin: 0; min-width: 9ch; font-size: var(--fs-h2); font-weight: var(--fw-bold); letter-spacing: -.015em; white-space: nowrap; overflow: hidden; text-align: center; font-variant-numeric: tabular-nums; }
+/* pressed, the name opens a picker to go to any month, year or day (PeriodPicker.vue) */
+.cal-title { cursor: pointer; border-radius: var(--r-md); transition: background-color var(--dur-1) ease; }
+@media (hover: hover) and (pointer: fine) { .cal-title:hover { background: color-mix(in srgb, var(--tx) 7%, transparent); } }
+.cal-title[aria-expanded="true"] { background: color-mix(in srgb, var(--tx) 9%, transparent); }
+.cal-title:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
 .cal-name { grid-area: 1 / 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* every name of the view, unseen and no taller than nothing: the title is as wide as the longest, so the arrows either
    side of it stay where they are from page to page (CalendarApp.vue, viewNames) */
