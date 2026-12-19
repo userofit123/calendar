@@ -611,6 +611,12 @@ html.phone .cal .cal-bar:where(.two) .cal-new { width: var(--ph-ib); height: var
   .cs-row { grid-template-columns: 32px minmax(0, 1fr) auto auto; }
   .cs-row > .btn { grid-column: 2; justify-self: start; }
 }
+/* the installed desktop app (app.css, html.frameless): the bar keeps room at its end for the window buttons, which
+   follow the app's own buttons; on a narrow window, whose bar fills its width, the bar starts under them instead */
+html.frameless .cal-bar { padding-inline-end: calc(14px + var(--winbtns-w) + 4px); }
+html.frameless .cal-bar:dir(rtl) { padding-inline-end: 14px; padding-left: calc(14px + var(--winbtns-w) + 4px); }
+@container cal (max-width: 560px) { html.frameless .cal-bar, html.frameless .cal-bar:dir(rtl) { padding-top: 52px; padding-inline: 16px; } }
+
 /* a phone: the period in the middle of the top line between its arrows (‹ December 2026 ›); Refresh at the
    end of that line, and Today just before it, seen only when the current month (or day, or days) isn't the one shown;
    under it the views, then search and +. The sidebar's button at the start of the top line.

@@ -14,6 +14,8 @@ import AskDialog from "./components/AskDialog.vue";
 import CalendarApp from "./components/calendar/CalendarApp.vue";
 import SettingsPage from "./components/app/SettingsPage.vue";
 import Toasts from "./components/app/Toasts.vue";
+import WindowButtons from "./components/app/WindowButtons.vue";
+import { desktopApp } from "./core/desktopApp.js";
 
 // The whole app: the calendar, full screen. Before it: where the calendar is kept (the apps' first start) and the
 // sign-in. Over it: Settings, the "are you sure?" window and the pop-ups.
@@ -54,4 +56,8 @@ onUnmounted(() => removeEventListener("keydown", down));
   </div>
   <AskDialog />
   <Toasts />
+  <!-- the installed desktop app: no system title bar, so its window buttons, and a strip to move the window by on the
+       screens that have no top bar of their own (sign-in, loading) -->
+  <div v-if="desktopApp?.frameless && (choosing() || gated() || session.status === 'unknown')" class="win-drag" aria-hidden="true"></div>
+  <WindowButtons />
 </template>

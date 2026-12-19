@@ -51,7 +51,7 @@
   --z-phone-quick: 4650; /* quick settings, pulled down over everything on the phone, that bar too */
   --z-mini: 4700; --z-snap: 4800; --z-launcher: 4900; --z-notes: 4900;
   --z-taskbar: 5000;
-  --z-offline: 7900; --z-toast: 8000; --z-menu: 9000; --z-ask: 9200; --z-gate: 9500; --z-lock: 9600;
+  --z-offline: 7900; --z-toast: 8000; --z-menu: 9000; --z-ask: 9200; --z-gate: 9500; --z-lock: 9600; --z-winbar: 9700; /* the desktop app's window buttons and drag strip, over everything (app.css) */
   /* motion. Enter and exit use --ease-out (exit ~30% shorter); things moving across the screen use --ease-in-out;
      sheets and pushes --ease-drawer; --ease-settle (a ~3% overshoot) ONLY for a drop settling and the badge bump.
      Hover and colour changes: plain `ease` at --d-hover. Nothing on screen uses ease-in; never `transition: all`. */

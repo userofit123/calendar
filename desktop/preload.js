@@ -5,6 +5,11 @@ const { contextBridge, ipcRenderer } = require("electron");
 if (window === window.top && location.protocol === "file:") contextBridge.exposeInMainWorld("calendarApp", {
   desktop: true,
   platform: process.platform,
+  // The window has no system title bar (desktop/main.js): the page draws its window buttons. win("minimize" |
+  // "maximize" (or restore) | "close"); winState() is { max, focused }, and on("win-state") tells each change.
+  frameless: true,
+  win: (a) => ipcRenderer.send("win", a),
+  winState: () => ipcRenderer.sendSync("win-state"),
   // The local account's server on this computer: { url, token }, or null (src/core/accounts.js).
   local: ipcRenderer.sendSync("local-server"),
   // A new key for the local account when its key stopped working: { url, token }, or null.
@@ -24,7 +29,7 @@ if (window === window.top && location.protocol === "file:") contextBridge.expose
     install: () => ipcRenderer.invoke("update-install"),
   } : null,
   on: (what, cb) => {
-    if (!["open-failed", "update-progress"].includes(what)) return;
+    if (!["open-failed", "update-progress", "win-state"].includes(what)) return;
     ipcRenderer.on(what, (_e, data) => cb(data));
   },
 });

@@ -110,3 +110,22 @@ html.phone .set-wide { height: 100%; max-height: 100%; }
 .set-warn { display: flex; gap: 10px; align-items: flex-start; margin: 0; padding: 10px 12px; border-radius: var(--r-md); background: color-mix(in srgb, var(--warn-fg, #d08c00) 14%, transparent); font-size: var(--fs-small); line-height: 1.45; }
 .set-warn .icon { flex: none; margin-top: 1px; color: var(--warn-fg, #d08c00); }
 .gate-warn { margin: 0; font-size: var(--fs-small); color: var(--warn-fg); line-height: 1.4; }
+
+/* ---- The installed desktop app's own window bar (desktop/main.js, frame: false; WindowButtons.vue) ----
+   No system title bar: the app's top bar is the window's. It moves the window when dragged (its buttons, fields and
+   tabs don't), and the window buttons sit at its very end, right after the app's own buttons, on every screen. */
+html.frameless { --winbtns-w: 130px; }
+.winbtns { position: fixed; top: 10px; right: 6px; z-index: calc(var(--z-winbar) + 1); display: flex; gap: 2px; height: 36px; -webkit-app-region: no-drag; }
+.winbtns button { all: unset; display: grid; place-items: center; width: 42px; height: 36px; border-radius: var(--r-md); color: var(--tx2); cursor: default;
+  transition: background-color var(--dur-1) ease, color var(--dur-1) ease; }
+.winbtns svg { fill: none; stroke: currentColor; stroke-width: 1.2; stroke-linecap: round; stroke-linejoin: round; }
+.winbtns button:hover { background: color-mix(in srgb, var(--tx) 9%, transparent); color: var(--tx); }
+.winbtns button:active { background: color-mix(in srgb, var(--tx) 14%, transparent); }
+.winbtns .winbtn-close:hover { background: #d93a3a; color: #fff; }
+.winbtns button:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
+.winbtns.blur button:not(:hover) { opacity: .55; }
+/* the screens with no top bar (sign-in, loading): a strip along the top to move the window by */
+.win-drag { position: fixed; inset: 0 0 auto 0; height: 56px; z-index: var(--z-winbar); -webkit-app-region: drag; }
+/* the calendar's top bar: dragged, it moves the window; what's pressed or typed in isn't part of the drag */
+html.frameless .cal-bar { -webkit-app-region: drag; user-select: none; }
+html.frameless .cal-bar :is(button, input, label, a, nav, [role=tab]) { -webkit-app-region: no-drag; }
