@@ -97,9 +97,12 @@ function keys(e) {
 /* (the look is the due date picker's, PrioreDue.vue: .pdp-*) */
 .pp-catch { position: fixed; inset: 0; z-index: calc(var(--z-ask) + 1); }
 .pp-catch.pp-leave-active { pointer-events: none; }
-/* the year: the heading as it was (no box, no line, in every state); pressed, it takes typing, with a caret */
-.pp-yin { all: unset; box-sizing: border-box; width: 5ch; justify-self: center; text-align: center; font: inherit; font-weight: var(--fw-bold); color: var(--tx); cursor: text; caret-color: var(--acc); }
-.pp-yin:focus, .pp-yin:focus-visible { outline: none; box-shadow: none; background: none; }
+/* the year: exactly the heading it was (.pdp-head b: a line's width, the body size, medium weight, centred), with no
+   field look in any state: the app's own input rules (base.css: input, input:focus) are stronger than one class, so
+   these name it by three. Pressed, it takes typing, with a caret. */
+.pp .pp-year .pp-yin, .pp .pp-year .pp-yin:hover, .pp .pp-year .pp-yin:focus, .pp .pp-year .pp-yin:focus-visible {
+  all: unset; flex: 1; min-width: 0; width: auto; height: auto; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; outline: none;
+  font-family: inherit; font-size: var(--fs-body); font-weight: var(--fw-medium); line-height: inherit; color: var(--tx); text-align: center; cursor: text; caret-color: var(--acc); }
 .pp-months { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; padding-bottom: 10px; border-bottom: 1px solid var(--ol); }
 .pp-months .pdp-chip { text-align: center; }
 .pp-foot { display: flex; justify-content: center; padding-top: 2px; }

@@ -74,7 +74,6 @@ async function androidDownload() {
   try { staged = (await droid().download({ url: m.url, sha256: m.sha256, version: m.version })).path; return m.version; }
   finally { h?.remove?.(); }
 }
-const restartWord = () => (desktopUp() ? "Restart to update" : "Install");
 
 // Downloads the newer version, if there's one. Resolves when it's ready (or there was none).
 export async function getUpdate() {
@@ -85,8 +84,7 @@ export async function getUpdate() {
   try {
     const v = desktopUp() ? await desktopUp().download() : await androidDownload();
     if (!v) { Object.assign(self, { state: "", current: true }); return; }
-    Object.assign(self, { state: "ready", version: v });
-    toast(`Calendar ${v} is ready`, { message: `You have ${update.app}.`, action: { label: restartWord(), run: installUpdate }, life: 20000 });
+    Object.assign(self, { state: "ready", version: v }); // (said by the update bar, UpdateNotice.vue: no second notice)
   } catch (e) {
     Object.assign(self, { state: "failed", error: String(e?.message ?? e).replace(/^Error: /, "") });
   }
@@ -126,7 +124,6 @@ export async function lookForUpdate(again = false) {
 
 // The apps: on start, then twice a day (a desktop app can stay open for days). Where it can't update itself, a word
 // once for each new version.
-const SEEN = "calendar:update-told";
 let started = false;
 export function startUpdateCheck() {
   if (!isApp() || started) return;
@@ -138,10 +135,7 @@ export function startUpdateCheck() {
   const look = async () => {
     update.app = await appVersion();
     await lookForUpdate();
-    if (!self.can && appBehind() && localStorage.getItem(SEEN) !== update.latest) {
-      localStorage.setItem(SEEN, update.latest);
-      toast(`Calendar ${update.latest} is out`, { message: `You have ${update.app}.`, action: { label: "Get it", run: openRelease }, life: 15000 });
-    }
+    // (a newer version where the app can't update itself: the update bar says so, with Get it)
   };
   const byItself = async () => auto.check && (auto.data || !(await onMobileData())) && look();
   setTimeout(byItself, 8000);
