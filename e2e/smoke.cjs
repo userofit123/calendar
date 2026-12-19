@@ -72,6 +72,7 @@ async function hideDaySmooth(p) {
   await p.locator(".dl-hide").click();
   const f = [];
   for (let i = 0; i < 30; i++) { f.push(await probe()); await p.waitForTimeout(16); }
+  if (!f.some(Boolean)) { console.log("SKIP phone: hiding a day's list, the bars come in late (no events to see)"); return; }
   const full = Math.max(...f.filter(Boolean).map((x) => x[0]));
   const early = f.filter((x) => x && x[0] < full * 0.9 && x[1] > 0.05).length;
   res(full > 0 && early === 0, `phone: hiding a day's list, the bars come in only once the days have grown (${early} frames early)`);
@@ -250,8 +251,10 @@ async function phoneMonth(p) {
   res(await p.locator(".cal-view > .mg:not(.day-open)").isVisible() && (await p.locator(".cal-daylist").count()) === 0, "phone: the month fills the screen");
   // nothing changes by itself while the page sits still: a row of choices once measured itself again every frame,
   // forever (the Light or dark row on a phone), which weighed on every glide (R: choppy)
-  const idle = await p.evaluate(() => new Promise((ok) => { let n = 0; const mo = new MutationObserver((l) => (n += l.length)); mo.observe(document.body, { subtree: true, attributes: true }); setTimeout(() => { mo.disconnect(); ok(n); }, 1500); }));
-  res(idle === 0, `phone: nothing on the page changes while it sits still (${idle} changes in 1.5s)`);
+  // (after the steps before it have settled: a toast leaving, a refresh finishing)
+  await p.waitForTimeout(6000);
+  const idle = await p.evaluate(() => new Promise((ok) => { const seen = []; const mo = new MutationObserver((l) => l.forEach((m) => seen.push(`${m.attributeName} on ${m.target.nodeName.toLowerCase()}.${String(m.target.className?.baseVal ?? m.target.className).split(" ")[0]}`))); mo.observe(document.body, { subtree: true, attributes: true }); setTimeout(() => { mo.disconnect(); ok(seen); }, 1500); }));
+  res(idle.length === 0, `phone: nothing on the page changes while it sits still (${idle.length} changes in 1.5s${idle.length ? ": " + [...new Set(idle)].slice(0, 4).join(", ") : ""})`);
   // opening search lies over the top line: nothing below it moves (R: it nudged the calendar down)
   const y0 = (await p.locator(".cal-view").boundingBox()).y;
   await p.locator(".cal-find").click(); await p.waitForTimeout(500);
