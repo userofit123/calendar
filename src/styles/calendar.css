@@ -77,6 +77,11 @@
 .cal-main { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 0px; grid-template-rows: minmax(0, 1fr); min-height: 0; overflow: hidden;
   transition: grid-template-columns calc(var(--dur-3) * .7) var(--ease-out); }
 .cal.has-panel .cal-main { grid-template-columns: minmax(0, 1fr) 360px; transition-duration: var(--dur-3); }
+/* the view and the panel each in their own cell of the one row: switching events swaps the panel (the old one goes as
+   the new one comes), and for that moment there are two; left to place themselves, the second would start a second
+   row and the whole calendar would jump up (test/layout.test.js) */
+.cal-main > .cal-view { grid-row: 1; grid-column: 1; }
+.cal-main > .cal-panel { grid-row: 1; grid-column: -2 / -1; }
 @container cal (min-width: 861px) {
   /* the side shut (the button at the start of the bar), on a wide window: the whole side slides out past the window's
      edge (its content as it is, nothing fades), and the bar and the view widen with it. (Narrow windows open it as a
