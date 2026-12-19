@@ -113,8 +113,8 @@ function onKey(e, x) {
         :aria-label="label(x)" :aria-selected="selected != null && sameDay(x.d, selected)" :aria-disabled="min != null && x.d < min ? 'true' : null" @click="emit('pick', x.d)" @keydown="onKey($event, x)">
         <span class="mg-n">{{ new Date(x.d).getDate() }}</span>
         <span v-if="dots" class="mg-dots" aria-hidden="true"><i v-for="c in x.colors" :key="c" :style="{ background: c }"></i></span>
-        <!-- the day's count, only where some of its events are out of sight and no "N more" line says so -->
-        <span v-else-if="!compact && !noMore && x.list.length > x.shown && !x.more" class="mg-cnt" aria-hidden="true">{{ x.list.length }}</span>
+        <!-- how many events the day has, at the end of its number's line (none: nothing) -->
+        <span v-else-if="!compact && !noMore && x.list.length" class="mg-cnt" aria-hidden="true">{{ x.list.length }}</span>
         <span v-if="noMore && x.pips.length" class="mg-pips" aria-hidden="true"><i v-for="(c, i) in x.pips" :key="i" :style="{ background: c }"></i></span>
         <template v-if="!compact && !dots && !noMore">
           <button v-for="(e, i) in x.list.slice(0, x.shown)" :key="i" type="button" class="mg-ev" :class="{ long: isLong(e), cont: cont(e, x.d), goes: goes(e, x.d), task: e.task, lifted: dd.drag.value?.ev === e, movable: !compact && canMove?.(e) }"
