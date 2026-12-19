@@ -432,6 +432,9 @@ watch(dayShown, async () => {
   if (Math.abs(to - monthFrom) < 2) return;
   // (growing back: the bars come in only once the days are nearly their full height, not while they still grow, R)
   swapIn.value = to > monthFrom ? "grow" : "shrink"; clearTimeout(swapT); swapT = setTimeout(() => (swapIn.value = false), 600);
+  monthRef.value?.sized?.(to);
+  el.style.height = `${monthFrom}px`; // (held at its old size while the days are filled for the new one, then the glide)
+  await nextTick(); el.style.height = "";
   // the same grid, its weeks sharing the height as it changes (calendar.css: .mg.dotted rows are 1fr)
   animate(el, [{ height: `${monthFrom}px` }, { height: `${to}px` }], { duration: 320, easing: EASE.drawer });
 });
@@ -1098,7 +1101,8 @@ let wheelSum = 0, wheelAt = 0, wheelStepAt = 0, wheelTail = false;
 function wheel(e) {
   if (e.ctrlKey || searching.value || win.cview === "agenda") return;
   const sideways = Math.abs(e.deltaX) > Math.abs(e.deltaY);
-  if (!sideways && (win.cview !== "month" || e.target.closest?.(".cal-daylist"))) return;
+  // (up and down on the page of weeks scrolls it, a week at a time with the snap; sideways still goes a month)
+  if (!sideways && (win.cview !== "month" || contMonth.value || e.target.closest?.(".cal-daylist"))) return;
   const raw = sideways ? e.deltaX : e.deltaY, d = raw * (e.deltaMode === 1 ? 19 : e.deltaMode === 2 ? 400 : 1);
   if (!d) return;
   e.preventDefault();
@@ -1271,7 +1275,7 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
           </template>
         </div>
 
-        <MonthGrid v-else-if="win.cview === 'month'" ref="monthRef" :key="contMonth ? 'page' : 'months'" :scroll="contMonth" @view="monthInView" @range="(r) => (monthNear = r)" :month="at" :events="events" :selected="monthPicked" :rows="4" :no-more="small && dayShown" :class="{ 'w-loading': state === 'wait', named: small && !dayShown, 'swap-in': swapIn, 'swap-grow': swapIn === 'grow' }" :can-move="movable" @add="(d) => newEvent(d)" @pick="(d) => (small ? pickSmall(d) : openDay(d))" @move="pickDay" @open="openEvent" @shift="shift" />
+        <MonthGrid v-else-if="win.cview === 'month'" ref="monthRef" :key="contMonth ? 'page' : 'months'" :scroll="contMonth" @view="monthInView" @range="(r) => (monthNear = r)" :month="at" :events="events" :selected="monthPicked" :rows="4" :no-more="small && dayShown" :class="{ 'w-loading': state === 'wait', named: small && !dayShown, 'day-open': small && dayShown, 'swap-in': swapIn, 'swap-grow': swapIn === 'grow' }" :can-move="movable" @add="(d) => newEvent(d)" @pick="(d) => (small ? pickSmall(d) : openDay(d))" @move="pickDay" @open="openEvent" @shift="shift" />
 
         <div v-else-if="win.cview === 'week' || win.cview === 'day'" class="cal-week" :class="{ z2: zone2 }" :style="{ '--cols': cols.length, '--hour': HOUR + 'px' }">
           <div class="wk-heads">

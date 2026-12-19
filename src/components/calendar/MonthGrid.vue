@@ -26,13 +26,14 @@ const today = computed(() => startOfDay(Date.now()));
 const body = ref(null);
 const room = ref(null);
 const PIP = 5, PIP_GAP = 3; // calendar.css .mg-pips
-function measure() {
-  if (held != null) return; // (not while a phone's day opens or closes: the days fill in once their size is settled)
+// cellH: the height the days will have (see sized), instead of the height they have now
+function measure(cellH) {
+  if (held != null && cellH == null) return; // (not while a phone's day opens or closes: see sized)
   const cell = body.value?.querySelector(".mg-day"), n = cell?.querySelector(".mg-n");
   if (!cell || !n) return;
   const cs = getComputedStyle(cell), gap = parseFloat(cs.rowGap) || 0;
   const evH = parseFloat(getComputedStyle(body.value).getPropertyValue("--ev-h")) || 24;
-  const free = cell.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) - n.offsetHeight;
+  const free = (cellH ?? cell.clientHeight) - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) - n.offsetHeight;
   // noMore: a dot per event instead (PIP px, PIP_GAP between), as many whole rows of them as the cell holds
   const pips = Math.max(0, Math.floor((free - gap + PIP_GAP) / (PIP + PIP_GAP))) * Math.max(1, Math.floor((cell.clientWidth - 4 + PIP_GAP) / (PIP + PIP_GAP)));
   room.value = { free, step: evH + gap, more: 16 + gap, pips };
@@ -68,7 +69,7 @@ const days = computed(() => dayList.value.map((d) => {
 let ro;
 onMounted(() => {
   if (props.compact || typeof ResizeObserver === "undefined") return;
-  ro = new ResizeObserver(measure);
+  ro = new ResizeObserver(() => measure());
   ro.observe(body.value);
 });
 onBeforeUnmount(() => ro?.disconnect());
@@ -95,6 +96,7 @@ function sizeRows() {
 // what's in sight: the month (the one the middle of the page is in) and the days to read, in 4-week blocks
 function looked() {
   frame = 0;
+  if (held != null) return; // (a phone's day opening or closing: nothing to tell until it's over, see held)
   const b = body.value;
   if (!props.scroll || !b || !rowH.value) return;
   const top = b.scrollTop / rowH.value, rows = roomOf(b) / rowH.value;
@@ -107,7 +109,6 @@ function looked() {
   const key = `${from}-${to}`;
   if (key !== lastRange) { lastRange = key; emit("range", [from, to]); }
   // near an end: more weeks on that side
-  if (held != null) return;
   if (top < NEAR) grow(-1);
   else if (top + rows > WIN - NEAR) grow(1);
 }
@@ -144,7 +145,15 @@ function goTo(t, { smooth = true, ifAway = false } = {}) {
   clearTimeout(steering); steering = setTimeout(() => (steering = 0), smooth ? 600 : 50);
   nextTick(() => b.scrollTo({ top: row * rowH.value, behavior: smooth && Math.abs(row * rowH.value - b.scrollTop) < 12 * rowH.value ? "smooth" : "auto" }));
 }
-defineExpose({ goTo });
+// A phone's day opening or closing: the page will be bodyPx high once its glide is over. The days are filled for that
+// size at once (one drawing, at the start), not frame by frame as they grow, so the glide stays smooth and the event
+// rows are ready to fade in as soon as the days have room (R).
+function sized(bodyPx) {
+  if (!props.scroll) return;
+  const rh = props.noMore ? bodyPx / 6 : narrow ? bodyPx / 5 : Math.max(96, Math.round(bodyPx / 5));
+  measure(rh);
+}
+defineExpose({ goTo, sized });
 let rowRo;
 onMounted(() => {
   if (!props.scroll) return;

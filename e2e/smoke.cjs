@@ -89,6 +89,8 @@ async function phoneWeeks(p) {
   await t("touchStart", 200, 650); for (let y = 630; y >= 300; y -= 20) { await t("touchMove", 200, y); await p.waitForTimeout(16); } await t("touchEnd");
   await p.waitForTimeout(900);
   res((await top()) > was + 50, "phone: a finger scrolls the month's weeks up and down");
+  const snapped = await body.evaluate((b) => { const r = b.scrollTop / parseFloat(b.style.getPropertyValue("--mg-row")); return Math.abs(r - Math.round(r)); });
+  res(snapped < 0.02, `phone: the weeks snap into place (${snapped.toFixed(2)} off)`);
   const title = await p.locator(".cal-title").innerText();
   await t("touchStart", 330, 400); for (let x = 310; x >= 60; x -= 25) { await t("touchMove", x, 405); await p.waitForTimeout(16); } await t("touchEnd");
   await p.waitForTimeout(900);
@@ -99,6 +101,23 @@ async function phoneWeeks(p) {
   if (await p.locator(".dl-hide").count()) { await p.locator(".dl-hide").click(); await p.waitForTimeout(900); }
   res((await first()) === before, "phone: a day opened and hidden leaves the same weeks in view");
   await p.locator(".cal-today").first().click().catch(() => {});
+}
+
+// Computer: the mouse wheel scrolls the page of weeks (a real wheel, not a script's scroll), and it comes to rest with a
+// whole week at the top (R: the weeks snap into place)
+async function wheelWeeks(p) {
+  const body = p.locator(".cal-view .mg.scroll .mg-body");
+  if (!(await body.count()) || (await p.locator(".cal-first").count())) return;
+  const bb = await body.boundingBox();
+  await p.mouse.move(bb.x + bb.width / 2, bb.y + bb.height / 2);
+  const at = () => body.evaluate((b) => [b.scrollTop, parseFloat(b.style.getPropertyValue("--mg-row"))]);
+  const [a] = await at();
+  await p.mouse.wheel(0, 100); await p.waitForTimeout(1000);
+  const [t, rh] = await at();
+  res(t > a, "desktop: the mouse wheel scrolls the month's weeks");
+  res(Math.abs(t / rh - Math.round(t / rh)) < 0.02, `desktop: the weeks snap into place (${(t / rh).toFixed(2)} weeks)`);
+  // another month's days darken softly, not at once
+  res(/background-color/.test(await body.evaluate((b) => getComputedStyle(b.querySelector(".mg-day")).transitionProperty)), "desktop: another month's days fade darker and lighter");
 }
 
 async function arrows(p, name) {
@@ -217,6 +236,7 @@ async function phoneMonth(p) {
     await views(desk, "desktop");
     await arrows(desk, "desktop");
     await noCarriedDay(desk, "desktop");
+    await wheelWeeks(desk);
     await desk.locator(".cal-sidebtn").click();
     await arrows(desk, "desktop, sidebar shut");
     await desk.locator(".cal-sidebtn").click();
