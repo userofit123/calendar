@@ -86,6 +86,14 @@ const dd = useDayDrag({
 });
 const dropOn = computed(() => { const x = dd.drag.value; return x && x.to !== x.from ? new Set(shiftedDays(x.ev, Math.round((x.to - x.from) / 86400_000))) : null; });
 const openEv = (e) => { if (!dd.quiet()) emit("open", e); };
+// A phone's month: its events can't be pressed (a tap opens the day), so a finger held on one of them picks it up
+// from the day: the event under the finger, by where it is drawn.
+function holdDay(e, x) {
+  if (e.pointerType !== "touch" || props.compact || props.dots || props.noMore) return;
+  const chip = [...e.currentTarget.querySelectorAll(".mg-ev")].find((c) => { const r = c.getBoundingClientRect(); return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top - 2 && e.clientY <= r.bottom + 2; });
+  const ev = chip ? x.list[Number(chip.dataset.i)] : null;
+  if (ev) dd.down(ev, x.d, e, chip);
+}
 
 // Keys: one day takes Tab (the selected one, else today, else the 1st); the arrows move between days, Home and End go to
 // the week's ends, Page Up and Down a month, Enter or Space opens the day.
@@ -97,6 +105,7 @@ const tabDay = computed(() => {
 // it, as in most calendars (R). A tap on a phone, and the small month, open the day.
 const pointer = typeof matchMedia === "function" && matchMedia("(hover: hover) and (pointer: fine)").matches;
 function cellClick(e, x) {
+  if (dd.quiet()) return; // (the tap that ended a drag)
   if (pointer && !props.compact && !props.dots && !props.noMore && !e.target.closest?.(".mg-n")) emit("add", x.d);
   else emit("pick", x.d);
 }
@@ -121,7 +130,8 @@ function onKey(e, x) {
     <div ref="body" class="mg-body" role="rowgroup">
       <div v-for="(w, wi) in weeks" :key="wi" class="mg-week" role="row">
       <div v-for="x in w" :key="x.d" class="mg-day" role="gridcell" :data-day="x.d" :tabindex="x.d === tabDay ? 0 : -1" :class="{ out: !inMonth(x.d), today: x.d === today, sel: selected != null && sameDay(x.d, selected), drop: dropOn?.has(x.d), off: min != null && x.d < min }"
-        :aria-label="label(x)" :aria-selected="selected != null && sameDay(x.d, selected)" :aria-disabled="min != null && x.d < min ? 'true' : null" @click="cellClick($event, x)" @keydown="onKey($event, x)">
+        :aria-label="label(x)" :aria-selected="selected != null && sameDay(x.d, selected)" :aria-disabled="min != null && x.d < min ? 'true' : null" @click="cellClick($event, x)" @keydown="onKey($event, x)"
+        @pointerdown="holdDay($event, x)" @pointermove="dd.move" @pointerup="dd.up" @pointercancel="dd.cancel">
         <span class="mg-n">{{ new Date(x.d).getDate() }}</span>
         <small v-if="hebrewDays && !compact" class="mg-heb" :lang="hebrewDays" aria-hidden="true"><span class="mg-heb-l">{{ hebrewDate(x.d, hebrewDays) }}</span><span class="mg-heb-s">{{ hebrewDate(x.d, hebrewDays, true) }}</span></small>
         <span v-if="dots" class="mg-dots" aria-hidden="true"><i v-for="c in x.colors" :key="c" :style="{ background: c }"></i></span>
@@ -132,7 +142,7 @@ function onKey(e, x) {
         <span v-if="noMore && x.pips.length" class="mg-pips" aria-hidden="true"><i v-for="(c, i) in x.pips" :key="i" :style="{ background: c }"></i></span>
         <template v-if="!compact && !dots && !noMore">
           <button v-for="(e, i) in x.list.slice(0, x.shown)" :key="i" type="button" class="mg-ev" :class="{ long: isLong(e), cont: cont(e, x.d), goes: goes(e, x.d), task: e.task, lifted: dd.drag.value?.ev === e, movable: !compact && canMove?.(e) }"
-            :style="{ '--c': colorOf(e.color) }" @click.stop="openEv(e)" @pointerdown="dd.down(e, x.d, $event)" @pointermove="dd.move" @pointerup="dd.up" @pointercancel="dd.cancel">
+            :style="{ '--c': colorOf(e.color) }" @click.stop="openEv(e)" @pointerdown.stop="dd.down(e, x.d, $event)" @pointermove.stop="dd.move" @pointerup.stop="dd.up" @pointercancel.stop="dd.cancel" :data-i="i">
             <i v-if="!isLong(e)" class="mg-dot"></i><span v-if="!isLong(e)" class="mg-t">{{ timeOf(span(e).s) }}</span><b dir="auto"><PrioreMark v-if="isPrioreEvent(e)" :size="12" />{{ e.title || "(No title)" }}</b>
           </button>
           <span v-if="x.more" class="mg-more">{{ x.more }} more</span>
