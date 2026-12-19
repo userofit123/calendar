@@ -256,7 +256,8 @@ function updateLog(line) {
 let updateNotice = null;
 function updateReady(version) {
   win?.setProgressBar(-1);
-  if (!Notification.isSupported() || win?.isFocused()) return;
+  // only when the window is out of sight (closed to the icon, or minimised): open, its update bar says it
+  if (!Notification.isSupported() || (win && win.isVisible() && !win.isMinimized())) return;
   updateNotice = new Notification({ title: `${NAME} ${version} is ready`, body: "Open Calendar and choose Restart to update.", icon: path.join(__dirname, "icon.png") });
   updateNotice.on("click", showWindow);
   updateNotice.show();

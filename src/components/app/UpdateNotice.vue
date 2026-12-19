@@ -40,7 +40,8 @@ const text = computed(() => {
 .upd-p i { display: block; height: 100%; background: var(--acc); transition: width .3s ease; }
 .upd .btn.sm { flex: none; }
 /* the sidebar shut: a slim bar along the bottom of the window, over the calendar */
-.upd.bar { position: absolute; inset-inline: 50% auto; translate: -50% 0; bottom: calc(var(--sb, 0px) + 14px); z-index: 7; width: min(520px, calc(100% - 24px));
+/* (its box, the calendar, already ends above the phone's navigation bar: no second gap for it) */
+.upd.bar { position: absolute; inset-inline: 50% auto; translate: -50% 0; bottom: 12px; z-index: 7; width: min(520px, calc(100% - 24px));
   background: var(--pop); -webkit-backdrop-filter: var(--pop-fx); backdrop-filter: var(--pop-fx); box-shadow: 0 0 0 1px var(--pop-bd), 0 12px 32px -10px #0008;
   animation: upd-in var(--dur-3) var(--ease-drawer) both; }
 .upd.bar:dir(rtl) { translate: 50% 0; }
