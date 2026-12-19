@@ -10,6 +10,8 @@ export const desk = reactive({ autostart: false, keepRunning: false, version: ""
 
 export function startDesktopApp() {
   if (!desktopApp) return;
+  // no system title bar: the top bar is the window's (calendar.css and app.css: html.frameless)
+  if (desktopApp.frameless) document.documentElement.classList.add("frameless");
   // The window's title bar in the app's light or dark. "Like the device" stays "system".
   watch(() => (theme.mode === "auto" ? "system" : isDark() ? "dark" : "light"), (t) => desktopApp.theme?.(t), { immediate: true });
   // A link that no browser took (desktop/main.js): its address is on the clipboard.

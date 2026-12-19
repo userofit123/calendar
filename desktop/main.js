@@ -59,6 +59,9 @@ function createWindow() {
     icon: path.join(__dirname, "icon.png"),
     backgroundColor: nativeTheme.shouldUseDarkColors ? "#111218" : "#faf7ff",
     autoHideMenuBar: true,
+    // No system title bar: the app's own top bar is the window's bar (dragged to move it, its window buttons at the
+    // end, src/components/app/WindowButtons.vue), like the other apps it sits beside.
+    frame: false,
     // backgroundThrottling off: a hidden window's timers still fire on time (the reminders are set in the page)
     webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: true, backgroundThrottling: false },
   });
@@ -69,6 +72,9 @@ function createWindow() {
   // The page never leaves the app's own file: anything else opens in the browser.
   win.webContents.on("will-navigate", (e, url) => { if (url.split(/[?#]/)[0] !== appIndex) { e.preventDefault(); openOutside(url); } });
   for (const ev of ["resize", "move", "maximize", "unmaximize"]) win.on(ev, keepBounds);
+  // the page's window buttons show maximise or restore, and dim with the window
+  const tell = () => { if (win && !win.isDestroyed()) win.webContents.send("win-state", { max: win.isMaximized() || win.isFullScreen(), focused: win.isFocused() }); };
+  for (const ev of ["maximize", "unmaximize", "enter-full-screen", "leave-full-screen", "focus", "blur"]) win.on(ev, tell);
   // Kept running: closing the window only hides it (Quit is in the icon's menu by the clock).
   win.on("close", (e) => { if (settings().keepRunning && tray && !quitting) { e.preventDefault(); win.hide(); } });
   win.on("closed", () => (win = null));
@@ -127,6 +133,15 @@ function notify(n) {
 
 // Only the app's own page may ask these.
 const fromApp = (e) => e.senderFrame?.url?.split(/[?#]/)[0] === appIndex;
+// the app's own window buttons (frame: false above)
+ipcMain.on("win", (e, a) => {
+  const w = fromApp(e) ? BrowserWindow.fromWebContents(e.sender) : null;
+  if (!w) return;
+  if (a === "minimize") w.minimize();
+  else if (a === "maximize") { if (w.isFullScreen()) w.setFullScreen(false); else if (w.isMaximized()) w.unmaximize(); else w.maximize(); }
+  else if (a === "close") w.close();
+});
+ipcMain.on("win-state", (e) => { const w = fromApp(e) ? BrowserWindow.fromWebContents(e.sender) : null; e.returnValue = w ? { max: w.isMaximized() || w.isFullScreen(), focused: w.isFocused() } : null; });
 ipcMain.on("local-server", (e) => { e.returnValue = fromApp(e) ? localServer : null; });
 ipcMain.handle("local-signin", async (e) => { if (!fromApp(e)) return null; try { localServer = await local.signIn(); return localServer; } catch { return null; } });
 ipcMain.on("theme", (e, t) => { if (fromApp(e) && ["dark", "light", "system"].includes(t)) nativeTheme.themeSource = t; });
