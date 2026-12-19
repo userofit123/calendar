@@ -59,7 +59,7 @@
   .cal.side-shut .cal-main { grid-template-columns: 0px minmax(0, 1fr) 0px; }
   .cal.side-shut.has-panel .cal-main { grid-template-columns: 0px minmax(0, 1fr) 360px; }
   .cal-main > .cal-side { min-width: 0; }
-  .cal-side > * { min-width: 232px; }
+  .cal-side > * { min-width: 231px; } /* the column (260px) less the side's padding (2 x 14px) and its 1px edge: any wider and the side scrolls sideways */
   /* shutting: what is in the side fades out at once and is clipped to the closing column (its padding goes too, so
      nothing of it overlaps the view while the column closes); opening: it fades in once the column has room */
   .cal.side-shut .cal-side { overflow: clip; padding-inline: 0; visibility: hidden; border-inline-end-color: transparent;
