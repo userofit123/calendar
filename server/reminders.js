@@ -43,11 +43,15 @@ export function createReminders(dir, { calendar, subject = process.env.PUSH_SUBJ
   const save = () => { fs.writeFileSync(file + ".tmp", JSON.stringify(state), { mode: 0o600 }); fs.renameSync(file + ".tmp", file); };
   const keys = loadKeys(dir);
   const userOf = (u) => (state.users[u] ??= { settings: { timed: TIMED_DEFAULT, allDay: DAY_DEFAULT, off: [], tz: "" }, subs: [] });
-  const settingsOf = (u) => ({ timed: TIMED_DEFAULT, allDay: DAY_DEFAULT, off: [], tz: "", ...(state.users[u]?.settings ?? {}) });
+  // Each device has its own (Settings > Notifications, on that device): its usual reminders, its calendars that don't
+  // remind and its time zone, kept by the device's id (X-Calendar-Device). A device that never set its own has the
+  // person's (what every device had before devices had their own).
+  const settingsOf = (u, dev) => ({ timed: TIMED_DEFAULT, allDay: DAY_DEFAULT, off: [], tz: "", ...(state.users[u]?.settings ?? {}), ...((dev && state.users[u]?.devs?.[dev]) ?? {}) });
+  const devOf = (req) => { const d = String(req.headers?.["x-calendar-device"] ?? ""); return /^[A-Za-z0-9-]{8,64}$/.test(d) ? d : null; };
 
   // The reminders going off from `from` to `to` (ms), oldest first.
-  async function due(u, from, to) {
-    const s = settingsOf(u);
+  async function due(u, from, to, dev) {
+    const s = settingsOf(u, dev);
     // The events are asked for by whole days (the same days all day long), so what the calendars sent is reused.
     const day0 = Math.floor(from / DAY) * DAY - DAY;
     const { events } = await calendar.events(u, day0, Math.max(day0 + 10 * DAY, Math.ceil(to / DAY) * DAY + 8 * DAY), { tz: s.tz, wait: 20_000 });
@@ -69,11 +73,11 @@ export function createReminders(dir, { calendar, subject = process.env.PUSH_SUBJ
     return { kind: "reminder", id: r.id, title: r.title, body: [when, r.where].filter(Boolean).join(" · "), at: r.at, start: r.start };
   };
 
-  async function pushTo(u, data) {
+  async function pushTo(u, data, subs) {
     const me = state.users[u];
     if (!me?.subs?.length) return 0;
     let sent = 0, gone = false;
-    await Promise.all(me.subs.map(async (sub) => {
+    await Promise.all((subs ?? me.subs).map(async (sub) => {
       const r = await sendPush(fetcher, keys, sub, data, { subject });
       if (r === "ok") sent++;
       if (r === "gone") { sub.gone = true; gone = true; }
@@ -91,10 +95,16 @@ export function createReminders(dir, { calendar, subject = process.env.PUSH_SUBJ
       for (const [u, me] of Object.entries(state.users)) {
         if (!me.subs?.length) continue;
         const last = Math.max(me.last ?? now - look, now - LATE_MS);
-        let list;
-        try { list = await due(u, last, now); } catch { continue; }
-        for (const r of list) await pushTo(u, message(r, me.settings?.tz));
-        me.last = now;
+        // each device's browser gets its own device's reminders
+        const byDev = new Map();
+        for (const sub of me.subs) byDev.set(sub.dev ?? "", [...(byDev.get(sub.dev ?? "") ?? []), sub]);
+        let ok = true;
+        for (const [dev, subs] of byDev) {
+          let list;
+          try { list = await due(u, last, now, dev || null); } catch { ok = false; continue; }
+          for (const r of list) await pushTo(u, message(r, settingsOf(u, dev || null).tz), subs);
+        }
+        if (ok) me.last = now;
       }
       save();
     } finally { busy = false; }
@@ -104,14 +114,16 @@ export function createReminders(dir, { calendar, subject = process.env.PUSH_SUBJ
 
   const routes = {
     // { timed, allDay, off, tz, pushKey }: pushKey is what a browser subscribes with.
-    "GET /api/reminders/settings": (req, res, url, json) => json(res, 200, { ...settingsOf(req.user.id), pushKey: keys.pub.toString("base64url") }),
+    "GET /api/reminders/settings": (req, res, url, json) => json(res, 200, { ...settingsOf(req.user.id, devOf(req)), pushKey: keys.pub.toString("base64url") }),
+    // (this device's own, when it says which it is)
     "PUT /api/reminders/settings": async (req, res, url, json) => {
-      const b = await bodyJson(req, 10_000), me = userOf(req.user.id), s = { ...settingsOf(req.user.id) };
+      const dev = devOf(req), b = await bodyJson(req, 10_000), me = userOf(req.user.id), s = { ...settingsOf(req.user.id, dev) };
       if (b.timed !== undefined) { const v = minutesList(b.timed); if (!v) return json(res, 400, { error: "bad-request" }); s.timed = v; }
       if (b.allDay !== undefined) { const v = minutesList(b.allDay); if (!v) return json(res, 400, { error: "bad-request" }); s.allDay = v; }
       if (b.off !== undefined) { if (!Array.isArray(b.off) || b.off.length > 100 || !b.off.every((x) => typeof x === "string" && x.length <= 40)) return json(res, 400, { error: "bad-request" }); s.off = b.off; }
       if (b.tz !== undefined) { if (b.tz && !zoneOk(b.tz)) return json(res, 400, { error: "bad-request" }); s.tz = b.tz || ""; }
-      me.settings = s;
+      if (dev) { const { timed, allDay, off, tz } = s; (me.devs ??= {})[dev] = { timed, allDay, off, tz }; }
+      else me.settings = s;
       save();
       json(res, 200, s);
     },
@@ -119,8 +131,8 @@ export function createReminders(dir, { calendar, subject = process.env.PUSH_SUBJ
     "GET /api/reminders": async (req, res, url, json) => {
       const now = Date.now(), from = Number(url.searchParams.get("from") ?? now), to = Number(url.searchParams.get("to") ?? now + DAY);
       if (!Number.isFinite(from) || !Number.isFinite(to) || to < from || to - from > 3 * DAY) return json(res, 400, { error: "bad-request" });
-      const tz = settingsOf(req.user.id).tz;
-      json(res, 200, { reminders: (await due(req.user.id, from, to)).map((r) => ({ ...r, ...message(r, tz) })) });
+      const dev = devOf(req), tz = settingsOf(req.user.id, dev).tz;
+      json(res, 200, { reminders: (await due(req.user.id, from, to, dev)).map((r) => ({ ...r, ...message(r, tz) })) });
     },
     // This browser's push subscription: { endpoint, keys: { p256dh, auth } }, as the browser gives it.
     "POST /api/reminders/push": async (req, res, url, json) => {
@@ -128,7 +140,8 @@ export function createReminders(dir, { calendar, subject = process.env.PUSH_SUBJ
       if (!endpointOk(sub?.endpoint) || typeof sub?.keys?.p256dh !== "string" || typeof sub?.keys?.auth !== "string" || sub.keys.p256dh.length > 200 || sub.keys.auth.length > 100)
         return json(res, 400, { error: "bad-request" });
       const me = userOf(req.user.id);
-      me.subs = [...me.subs.filter((x) => x.endpoint !== sub.endpoint), { endpoint: sub.endpoint, keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth }, added: Date.now() }].slice(-20);
+      const dev = devOf(req);
+      me.subs = [...me.subs.filter((x) => x.endpoint !== sub.endpoint), { endpoint: sub.endpoint, keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth }, added: Date.now(), ...(dev ? { dev } : {}) }].slice(-20);
       me.last ??= Date.now();
       save();
       json(res, 200, { ok: true });
@@ -148,6 +161,19 @@ export function createReminders(dir, { calendar, subject = process.env.PUSH_SUBJ
     },
   };
   Object.defineProperty(routes, "tick", { value: tick });
+  // For Settings > Devices: a device's reminders, in short: { push (its browser gets them while closed), calendarsOff,
+  // timed, allDay }. And a device signed out: its own settings and its browser's subscription go.
+  Object.defineProperty(routes, "summary", { value: (u, dev) => {
+    const s = settingsOf(u, dev);
+    return { push: !!state.users[u]?.subs?.some((x) => x.dev === dev), calendarsOff: s.off.length, timed: s.timed, allDay: s.allDay };
+  } });
+  Object.defineProperty(routes, "forgetDevice", { value: (u, dev) => {
+    const me = state.users[u];
+    if (!me) return;
+    if (me.devs) delete me.devs[dev];
+    me.subs = (me.subs ?? []).filter((x) => x.dev !== dev);
+    save();
+  } });
   Object.defineProperty(routes, "due", { value: due });
   Object.defineProperty(routes, "stop", { value: () => clearInterval(timer) });
   return routes;

@@ -115,9 +115,12 @@ export function createAuth(dir, {
 
   // The device a sign-in came from, as its browser describes itself (kept with the session).
   const deviceOf = (req) => String(req.headers?.["user-agent"] ?? "").slice(0, 160) || null;
+  // The device's own id (the page keeps one, src/core/server.js deviceId, and sends it with every request): which
+  // device each sign-in is, so Settings > Devices can list them and sign one out.
+  const devOf = (req) => { const d = String(req.headers?.["x-calendar-device"] ?? ""); return /^[A-Za-z0-9-]{8,64}$/.test(d) ? d : null; };
   function newSession(u, req) {
     const token = crypto.randomBytes(32).toString("base64url");
-    sessions[sha(token)] = { user: u.id, at: Date.now(), made: Date.now(), device: String(req.headers["user-agent"] ?? "").slice(0, 160) };
+    sessions[sha(token)] = { user: u.id, at: Date.now(), made: Date.now(), device: String(req.headers["user-agent"] ?? "").slice(0, 160), dev: devOf(req) };
     write("sessions.json", sessions);
     return token;
   }
@@ -169,8 +172,10 @@ export function createAuth(dir, {
     if (!s || Date.now() - s.at > KEEP) return null;
     const u = owner();
     if (!u || u.id !== s.user) return null;
-    if (Date.now() - s.at > DAY) { s.at = Date.now(); write("sessions.json", sessions); }
-    return { ...pub(u), via: "password" };
+    // (a sign-in from before devices had ids learns its device's id the first time that device asks for something)
+    const d = devOf(req);
+    if (Date.now() - s.at > DAY || (d && s.dev !== d)) { s.at = Date.now(); if (d) s.dev = d; write("sessions.json", sessions); }
+    return { ...pub(u), via: "password", session: sha(t) };
   }
 
   const body = (req) => bodyJson(req, 20_000);
@@ -216,7 +221,7 @@ export function createAuth(dir, {
     // What the sign-in screen needs to know. Open to everyone.
     "GET /api/auth/status": (req, res, url, send) => {
       const user = who(req, url);
-      send(res, 200, { mode: off ? "off" : "on", setup: !off && !users.length, code: !off && !users.length && !!code, user, via: user?.via ?? null });
+      send(res, 200, { mode: off ? "off" : "on", setup: !off && !users.length, code: !off && !users.length && !!code, user: user && { ...pub(user), via: user.via }, via: user?.via ?? null });
     },
     // The very first account (only while there is none). Two people trying at once: only the first one wins.
     "POST /api/auth/setup": async (req, res, url, send) => {
@@ -295,7 +300,16 @@ export function createAuth(dir, {
     },
   };
   return {
-    routes, who, off, ipOf, setupCode: () => code,
+    routes, who, off, ipOf, setupCode: () => code, devOf,
+    // A person's sign-ins, for Settings > Devices: { key (the token's fingerprint, never the token), made, at, ua, dev }.
+    sessionsOf: (uid) => Object.entries(sessions).filter(([, s]) => s.user === uid).map(([key, s]) => ({ key, made: s.made, at: s.at, ua: s.device, dev: s.dev ?? null })),
+    // Sign out the sign-ins a test picks (a device's, or one by its key): they stop working at once.
+    endSessions(uid, pick) {
+      let n = 0;
+      for (const [key, s] of Object.entries(sessions)) if (s.user === uid && pick({ key, dev: s.dev ?? null })) { delete sessions[key]; n++; }
+      if (n) { write("sessions.json", sessions); log({ what: `Signed out ${n === 1 ? "a device" : n + " sign-ins"} from Settings` }); }
+      return n;
+    },
     list: () => (off ? [pub(ME)] : owner() ? [pub(owner())] : []),
   };
 }
