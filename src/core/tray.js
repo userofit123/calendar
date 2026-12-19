@@ -22,5 +22,6 @@ export function startTray({ open, newEvent }) {
     else if (a === "settings") open("");
     else if (a === "about") open("about");
     else if (a === "new") newEvent();
+    else if (a === "week") dispatchEvent(new Event("calendar:week-review"));
   });
 }

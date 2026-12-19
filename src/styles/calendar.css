@@ -594,7 +594,9 @@ html.phone .cp-sw { width: 34px; height: 34px; } /* like the calendar swatches i
 .cs-sec { display: grid; gap: 10px; }
 .cs-sec > h3 { margin: 0; font-size: var(--fs-label); font-weight: var(--fw-bold); letter-spacing: .06em; text-transform: uppercase; color: var(--tx2); }
 .cs-hint { margin: 0; font-size: var(--fs-small); color: var(--tx2); line-height: 1.5; }
-.cs-default { max-width: 320px; margin-block: 2px 10px; } /* where new events go (core/defaultCal.js) */
+.cs-default { display: grid; grid-template-columns: minmax(0, 1fr) minmax(160px, 220px); gap: 4px 16px; align-items: center; margin-top: 10px; padding-top: 12px; border-top: 1px solid var(--ol); } /* where new events go (core/defaultCal.js) */
+.cs-default > span { display: grid; gap: 2px; } .cs-default b { font-weight: var(--fw-medium); } .cs-default small { color: var(--tx2); font-size: var(--fs-small); }
+@container (max-width: 460px) { .cs-default { grid-template-columns: 1fr; } }
 .cs-candles { display: grid; gap: 10px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--ol); }
 ul.cs-hint { padding-inline-start: 18px; display: grid; gap: 4px; }
 .cs-row { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto auto auto; align-items: center; gap: 4px 10px; padding: 6px 0; border-block-end: 1px solid var(--ol); }
