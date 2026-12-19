@@ -362,6 +362,11 @@
 .ca-day h4 { margin: 0; align-self: start; display: flex; align-items: center; min-height: 40px; gap: 10px; font-weight: var(--fw-regular); }
 .ca-day h4 b { display: grid; place-items: center; min-width: 34px; height: 34px; border-radius: 999px; font-size: var(--fs-h2); font-weight: var(--fw-medium); font-variant-numeric: tabular-nums; }
 .ca-day.today h4 b { background: var(--acc); color: var(--on); }
+/* today stands out in the list: its row tinted, its name in the accent colour (the list opens on it) */
+.ca-day.today { margin-inline: auto; padding-inline: 10px; border-radius: var(--r-lg); background: color-mix(in srgb, var(--acc) 9%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--acc) 28%, transparent); border-block-end-color: transparent; }
+.ca-day.today h4 span { color: var(--acc); }
+.ca-none { margin: 0; padding: 10px 12px; color: var(--tx2); font-size: var(--fs-small); }
 .ca-day h4 span { display: grid; padding-top: 1px; font-size: var(--fs-small); font-weight: var(--fw-medium); }
 .ca-day h4 small { font-weight: var(--fw-regular); color: var(--tx2); }
 .ca-list { display: grid; gap: 2px; }

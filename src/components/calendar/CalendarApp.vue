@@ -44,11 +44,17 @@ const now = ref(Date.now());
 const today = computed(() => startOfDay(now.value));
 
 // ---- What's on screen ----
+// The list: one list of days, no pages. It opens with today at the top; scrolled near either end, it reads further
+// back or on (listMore). list.top: the first day in sight, whose month names the list in the bar.
+const list = reactive({ from: 0, to: 0, top: 0 });
+const LIST_STEP = 60, LIST_MAX = 730;
+function listAround(d) { d = startOfDay(d); list.from = addDays(d, -21); list.to = addDays(d, LIST_STEP); list.top = d; }
+listAround(Date.now());
 const range = computed(() => {
   if (win.cview === "month") { const d = monthDays(at.value); return [d[0], addDays(d[41], 1)]; }
   if (win.cview === "week") { const s = weekStart(at.value); return [s, addDays(s, WEEK_DAYS())]; }
   if (win.cview === "day") return [at.value, addDays(at.value, 1)];
-  return [at.value, addDays(at.value, 60)];
+  return [list.from, list.to];
 });
 // The period's name: a month (September 2026), a day (Wednesday, September 30), or a range of days (Sep 28 – Oct 4, 2026);
 // a week within one month is named as its month.
@@ -59,7 +65,7 @@ const nameOf = (view, from, days) => {
   if (view === "week" && d.getMonth() === last.getMonth()) return d.toLocaleDateString(undefined, { month: "long", year: "numeric" });
   return `${d.toLocaleDateString(undefined, { month: "short", day: "numeric" })} – ${last.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}`;
 };
-const title = computed(() => nameOf(win.cview, win.cview === "week" ? range.value[0] : at.value, win.cview === "week" ? WEEK_DAYS() : win.cview === "agenda" ? 60 : 1));
+const title = computed(() => nameOf(win.cview === "agenda" ? "month" : win.cview, win.cview === "week" ? range.value[0] : win.cview === "agenda" ? list.top : at.value, win.cview === "week" ? WEEK_DAYS() : 1));
 // Every name the bar may show this year, in every view it has: each month; each month's days on each day of the week
 // (the 22nd to the 28th); ranges from each month's 28th, which run into the next month. The longest of them sets the
 // bar's lines (fitBar), so they follow the window and never the view or the date shown.
@@ -70,7 +76,7 @@ const namesOf = (view) => {
   for (let m = 0; m < 12; m++) {
     const first = new Date(year.value, m, 1).getTime();
     if (view === "day") for (let i = 21; i < 28; i++) out.add(nameOf(view, addDays(first, i), 1));
-    else if (view === "month") out.add(nameOf(view, first, 1));
+    else if (view === "month" || view === "agenda") out.add(nameOf("month", first, 1));
     else out.add(nameOf(view, addDays(first, 27), view === "week" ? 7 : 60));
   }
   return [...out];
@@ -81,6 +87,7 @@ const viewNames = computed(() => namesOf(win.cview));
 const shortTitle = computed(() => {
   const d = new Date(at.value), say = (t, o) => new Date(t).toLocaleDateString(undefined, o);
   if (win.cview === "month") return say(d, { month: "short", year: "numeric" });
+  if (win.cview === "agenda") return say(list.top, { month: "short", year: "numeric" });
   if (win.cview === "day") return say(d, { weekday: "short", month: "short", day: "numeric" });
   const [s, e] = range.value, last = addDays(e, -1);
   if (win.cview === "week" && new Date(s).getMonth() === new Date(last).getMonth()) return say(s, { month: "short", year: "numeric" });
@@ -168,9 +175,13 @@ async function loadNow(fresh) {
   const tz = encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone ?? "");
   for (let round = 0; round < 4; round++) {
     try {
-      const r = await call(`calendar/events?from=${from}&to=${to}&tz=${tz}&wait=${round ? 9000 : 700}${fresh && !round ? "&now" : ""}`);
+      // (the server reads at most 120 days per ask: a longer list is asked for in pieces)
+      const rs = await Promise.all(rangePieces(from, to).map(([a, b]) => call(`calendar/events?from=${a}&to=${b}&tz=${tz}&wait=${round ? 9000 : 700}${fresh && !round ? "&now" : ""}`)));
       if (n !== asked) return false;
-      events.value = r.events; failed.value = r.failed; sources.value = r.sources; pending.value = r.pending ?? []; state.value = "ok";
+      const r = rs[0];
+      events.value = rs.length > 1 ? joinPieces(rs.map((x) => x.events)) : r.events;
+      failed.value = rs.length > 1 ? [...new Map(rs.flatMap((x) => x.failed ?? []).map((f) => [f.id, f])).values()] : r.failed;
+      sources.value = r.sources; pending.value = [...new Set(rs.flatMap((x) => x.pending ?? []))]; state.value = "ok";
       if (!pending.value.length) break;
     } catch { if (n === asked) state.value = "off"; return n === asked; }
   }
@@ -245,18 +256,21 @@ async function toggleSource(s) {
 // moving the period shows the calendar again, so it ends a search
 function step(n) {
   if (searching.value) closeSearch();
+  if (win.cview === "agenda") { const m = new Date(list.top); m.setDate(1); listGo(addMonths(m.getTime(), n)); return; }
   if (win.cview === "month") at.value = addMonths(at.value, n);
   else at.value = addDays(at.value, n * (win.cview === "week" ? WEEK_DAYS() : win.cview === "day" ? 1 : 30));
   slideView(Math.sign(n));
 }
 // Is today in what is on screen (for the month view: is this the current month)? Today only shows when not.
 const atToday = computed(() => {
+  if (win.cview === "agenda") return listTodayInSight.value;
   if (win.cview === "month") { const a = new Date(at.value), t = new Date(today.value); return a.getFullYear() === t.getFullYear() && a.getMonth() === t.getMonth(); }
   const [s, e] = range.value;
   return today.value >= s && today.value < e;
 });
 function goToday() {
   if (searching.value) closeSearch();
+  if (win.cview === "agenda") { at.value = today.value; listGo(today.value); return; }
   const [s, e] = range.value;
   if (today.value < s || today.value >= e) slideView(today.value < s ? -1 : 1);
   at.value = today.value; mini.value = today.value; scrollToNow();
@@ -272,7 +286,7 @@ function slideView() {
   nextTick(() => animate(shown(), [{ opacity: 0.4 }, { opacity: 1 }], { duration: 180 }));
 }
 watch(() => win.cview, () => nextTick(() => animate(shown(), [{ opacity: 0, transform: `translateY(${movePx(8)}px)` }, { opacity: 1, transform: "none" }], { duration: 220 })));
-function pickDay(d) { at.value = d; }
+function pickDay(d) { at.value = d; if (win.cview === "agenda") listGo(d); }
 // the period's name pressed: a picker to go to any month, year or day (PeriodPicker.vue)
 const picking = ref(false);
 function titleKey(e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); picking.value = !picking.value; } }
@@ -546,12 +560,54 @@ function openBar(ev) { if (!adDrag.quiet()) openEvent(ev); }
 const dragText = (x) => { const b = new Date(startOfDay(x.d)), t = (m) => timeOf(new Date(b.getFullYear(), b.getMonth(), b.getDate(), 0, m)); return `${t(x.a)} – ${t(x.b)}`; };
 
 // ---- The list ----
+// Going to a day: read around it if it's beyond what's read, then that day's row at the top.
+const listEl2 = ref(null);
+const listTodayInSight = ref(true);
+let listBusy = false;
+async function listGo(d, smooth = true) {
+  d = startOfDay(d);
+  if (d < list.from || d >= list.to) { listAround(d); await load(); }
+  await nextTick();
+  const box = listEl2.value;
+  if (!box) return;
+  // the day itself, or the first day after it with something on it
+  const rows = [...box.querySelectorAll(".ca-day[data-day]")], row = rows.find((r) => Number(r.dataset.day) >= d) ?? rows[rows.length - 1];
+  if (!row) return;
+  const top = row.offsetTop - box.offsetTop;
+  box.scrollTo({ top, behavior: smooth && moves() && Math.abs(top - box.scrollTop) < 2500 ? "smooth" : "auto" }); // (a long way: at once)
+  list.top = d;
+}
+// Near either end, the list reads more: further back keeps the rows in sight where they are.
+async function listMore(back) {
+  if (listBusy || list.to - list.from >= LIST_MAX * 86_400_000) return;
+  listBusy = true;
+  const box = listEl2.value, anchor = [...box.querySelectorAll(".ca-day[data-day]")].find((r) => r.offsetTop - box.offsetTop >= box.scrollTop) ?? null;
+  const was = anchor ? anchor.offsetTop - box.scrollTop : 0;
+  if (back) list.from = addDays(list.from, -LIST_STEP); else list.to = addDays(list.to, LIST_STEP);
+  try { await load(); await nextTick(); if (back && anchor?.isConnected) box.scrollTop = anchor.offsetTop - was; }
+  finally { listBusy = false; }
+}
+function listScroll() {
+  const box = listEl2.value;
+  if (!box) return;
+  const top = box.scrollTop + box.offsetTop;
+  const rows = [...box.querySelectorAll(".ca-day[data-day]")];
+  const first = rows.find((r) => r.offsetTop + r.offsetHeight > top + 12);
+  if (first) list.top = Number(first.dataset.day);
+  const t = rows.find((r) => Number(r.dataset.day) === today.value);
+  listTodayInSight.value = !!t && t.offsetTop + t.offsetHeight > top && t.offsetTop < top + box.clientHeight;
+  if (box.scrollTop < 300) listMore(true);
+  else if (box.scrollTop + box.clientHeight > box.scrollHeight - 300) listMore(false);
+}
+// Opening the list: today at the top.
+watch(() => win.cview, (v) => { if (v === "agenda") { listAround(today.value); load().then(() => listGo(today.value, false)); } });
+onMounted(() => { if (win.cview === "agenda") load().then(() => listGo(today.value, false)); });
 const agenda = computed(() => {
   const out = [];
   for (let d = range.value[0]; d < range.value[1]; d = addDays(d, 1)) {
     // A long event shows on every day it covers, like Month and Week do ("Day 2 of 3" after its first day).
-    const list = eventsOn(events.value, d);
-    if (list.length) out.push({ d, list });
+    const evs = eventsOn(events.value, d);
+    if (evs.length || d === today.value) out.push({ d, list: evs });
   }
   return out;
 });
@@ -986,15 +1042,16 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
           </div>
         </div>
 
-        <div v-else class="cal-agenda">
+        <div v-else ref="listEl2" class="cal-agenda" @scroll.passive="listScroll">
           <p v-if="state === 'wait' && !agenda.length" class="cal-quiet w-loading"><i class="sk" /><i class="sk" /><i class="sk" /></p>
           <div v-else-if="state === 'ok' && !agenda.length" class="cal-quiet cal-none">
             <p>Nothing in the next 60 days.</p>
             <button v-if="writable.length" class="btn tonal sm" @click="newEvent()"><Icon name="plus" :size="15" />New event</button>
           </div>
-          <section v-for="g in agenda" :key="g.d" class="ca-day" :class="{ today: g.d === today }">
-            <h4><b>{{ new Date(g.d).getDate() }}</b><span>{{ dayName(g.d) }}<small>{{ new Date(g.d).toLocaleDateString(undefined, { month: 'long', year: g.d < addDays(today, 300) ? undefined : 'numeric' }) }}</small><em class="day-cnt">{{ countText(dayCount(g.d)) }}</em></span></h4>
+          <section v-for="g in agenda" :key="g.d" class="ca-day" :class="{ today: g.d === today }" :data-day="g.d">
+            <h4><b>{{ new Date(g.d).getDate() }}</b><span>{{ dayName(g.d) }}<small>{{ new Date(g.d).toLocaleDateString(undefined, { month: 'long', day: g.d === today ? 'numeric' : undefined, year: new Date(g.d).getFullYear() === new Date(today).getFullYear() ? undefined : 'numeric' }) }}</small><em class="day-cnt">{{ countText(dayCount(g.d)) }}</em></span></h4>
             <div class="ca-list">
+              <p v-if="!g.list.length" class="ca-none">Nothing today</p>
               <button v-for="(e, i) in g.list" :key="i" class="ca-ev" :style="{ '--c': colorOf(e.color) }" @click="openEvent(e)">
                 <span class="ca-t">{{ isLong(e) ? (e.task ? "Due" : longText(e, g.d)) : timeOf(span(e).s) }}</span>
                 <span class="ca-n"><b dir="auto"><PrioreMark v-if="isPrioreEvent(e)" :size="14" />{{ e.title || "(No title)" }}</b><PriorePlace v-if="e.place" :place="e.place" /><small v-else-if="e.where" dir="auto">{{ e.where }}</small></span>
