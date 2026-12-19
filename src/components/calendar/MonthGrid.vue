@@ -123,13 +123,18 @@ const addName = new Intl.DateTimeFormat(undefined, { weekday: "long", month: "lo
 const dayNum = (d) => { const t = new Date(d); return props.scroll && t.getDate() === 1 ? `${monthShort.format(t)} 1` : t.getDate(); };
 
 const roomOf = (b) => b.clientHeight; // the room the weeks have
+// A week's height for a room: a phone shows 6 weeks, a whole month, whether a day is open under it or not (R: 5 with
+// no day open and 6 with one looked like two different calendars; it was 6 both ways until the page of weeks came in);
+// a computer, 5 of at least 96px. One rule for every state (e2e: monthStates checks it).
+const WEEKS = narrow ? 6 : 5;
+const rowFor = (room) => (narrow ? room / WEEKS : Math.max(96, Math.round(room / WEEKS)));
 let lastView = 0, lastRange = "", frame = 0, steering = 0;
 function sizeRows(keepTop) {
   const b = body.value;
   if (!props.scroll || !b) return;
   // (a phone's day open under it, noMore: six short weeks share the room, as the month's weeks did)
   // (a phone: no least height, so the weeks grow and shrink smoothly with the room as a day's list closes or opens)
-  const h = props.noMore ? roomOf(b) / 6 : narrow ? roomOf(b) / 5 : Math.max(96, Math.round(roomOf(b) / 5));
+  const h = rowFor(roomOf(b));
   if (Math.abs(h - rowH.value) < 0.01) return;
   const top = keepTop ?? held ?? b.scrollTop / (rowH.value || h); // (the same week stays at the top)
   rowH.value = h;
@@ -258,7 +263,7 @@ function sized(bodyPx) {
   // little off drew the page again once the glide was over)
   const b = body.value;
   if (b?.clientHeight) bodyPx = b.clientHeight; // (it has its new size at this moment, CalendarApp.vue)
-  const rh = props.noMore ? bodyPx / 6 : narrow ? bodyPx / 5 : Math.max(96, Math.round(bodyPx / 5));
+  const rh = rowFor(bodyPx);
   if (both.value) {
     // that look's room, from its day's measures (kept from when it was last shown): no drawing unless it differs
     const look = props.noMore ? "open" : "closed", m = metrics[look];

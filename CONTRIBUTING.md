@@ -25,6 +25,17 @@ left or right, in every view, on a computer and a phone. Adding, removing or hid
 
 Checked by `e2e/smoke.cjs` ("the period is in the middle of the bar").
 
+## The month shows the same weeks in every state
+
+A phone's month shows 6 whole weeks (a whole month), whether a day is open under it or not; a computer's shows 5. It
+stays that way after opening and hiding a day, scrolling, going to another month, and another view and back.
+Checked by `e2e/smoke.cjs` ("the month shows 6 whole weeks ...").
+
+## Before a release
+
+The Release workflow runs the tests and the screen checks (`e2e/smoke.cjs`, phone and computer) first, and publishes
+nothing if any fails.
+
 ## No personal details
 
 Nothing in the repository names or identifies a person, other than the GitHub account `userofit123`: no names, email

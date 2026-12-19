@@ -103,6 +103,52 @@ async function phoneWeeks(p) {
   await p.locator(".cal-today").first().click().catch(() => {});
 }
 
+// The month looks the same in every state (R: on a phone 5 weeks with no day open and 6 with one; "why does fixing one
+// thing lead to another thing breaking?"). After each step: as many whole weeks in sight as at first (a phone: 6, a
+// whole month), and a whole week at the top. Steps: a day opened and hidden (phone), scrolling, another month (a swipe
+// on a phone, Next on a computer), and each other view and back.
+async function monthStates(p, name, phone) {
+  const views = p.locator(".cal-views [role=tab]");
+  const pick = (label) => views.filter({ hasText: new RegExp(`^\\s*${label}\\s*$`) }).first().click();
+  await pick("Month"); await p.waitForTimeout(800);
+  const body = p.locator(".cal-view .mg.scroll .mg-body");
+  if (!(await body.count())) { res(false, `${name}: the month is a page of weeks`); return; }
+  const look = () => body.evaluate((b) => { const r = parseFloat(b.dataset.row); return { weeks: Math.round((b.clientHeight / r) * 100) / 100, off: Math.abs(b.scrollTop / r - Math.round(b.scrollTop / r)) }; });
+  const want = phone ? 6 : (await look()).weeks;
+  const check = async (when) => {
+    await p.waitForTimeout(1000);
+    const l = await look();
+    res(Math.abs(l.weeks - want) < 0.05 && l.off < 0.02, `${name}: the month shows ${Math.round(want)} whole weeks ${when} (${l.weeks} weeks, ${l.off.toFixed(2)} of a week off)`);
+  };
+  await check("at first");
+  const bb = await body.boundingBox();
+  if (phone) {
+    const c = await p.context().newCDPSession(p);
+    const t = (type, x, y) => c.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y }] });
+    await p.mouse.click(bb.x + bb.width / 2, bb.y + bb.height * 0.4);
+    await check("with a day open");
+    if (await p.locator(".dl-hide").count()) await p.locator(".dl-hide").click();
+    await check("after Hide");
+    await t("touchStart", 200, 650); for (let y = 630; y >= 330; y -= 20) { await t("touchMove", 200, y); await p.waitForTimeout(16); } await t("touchEnd");
+    await check("after scrolling");
+    await t("touchStart", 330, 400); for (let x = 310; x >= 60; x -= 25) { await t("touchMove", x, 405); await p.waitForTimeout(16); } await t("touchEnd");
+    await check("after a swipe to another month");
+  } else {
+    await p.mouse.move(bb.x + bb.width / 2, bb.y + bb.height / 2);
+    await p.mouse.wheel(0, 100); await p.waitForTimeout(400); await p.mouse.wheel(0, 100);
+    await check("after scrolling");
+    await p.locator(".cal-next").first().click();
+    await check("after Next");
+  }
+  for (const v of await views.allInnerTexts()) {
+    const label = v.trim();
+    if (!label || label === "Month") continue;
+    await pick(label); await p.waitForTimeout(500); await pick("Month");
+    await check(`after ${label} and back`);
+  }
+  await p.locator(".cal-today").first().click().catch(() => {});
+}
+
 // Computer: the mouse wheel scrolls the page of weeks (a real wheel, not a script's scroll), and it comes to rest with a
 // whole week at the top (R: the weeks snap into place)
 async function wheelWeeks(p) {
@@ -245,6 +291,7 @@ async function phoneMonth(p) {
     await arrows(desk, "desktop");
     await noCarriedDay(desk, "desktop");
     await wheelWeeks(desk);
+    await monthStates(desk, "desktop", false);
     await desk.locator(".cal-sidebtn").click();
     await arrows(desk, "desktop, sidebar shut");
     await desk.locator(".cal-sidebtn").click();
@@ -263,6 +310,7 @@ async function phoneMonth(p) {
     await noCarriedDay(phone, "phone");
     await hideDaySmooth(phone);
     await phoneWeeks(phone);
+    await monthStates(phone, "phone", true);
     await pullTurn(phone);
     await settingsFit(phone);
     await phoneMonth(phone);

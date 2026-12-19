@@ -29,6 +29,17 @@ jobs:
         shell: bash
         run: npm version "${TAG#v}" --no-git-tag-version --allow-same-version
       - run: npm ci && npm test && npm run build
+      # The screen checks, phone and computer, before anything is released (R: a fix shouldn't break something else).
+      # They fail the release, which then publishes nothing (the other jobs wait for this one).
+      - name: Install a browser for the screen checks
+        run: npm i --no-save playwright@1 && npx playwright install --with-deps chromium
+      - name: Screen checks
+        run: |
+          DATA_DIR="$(mktemp -d)" AUTH=off PORT=8099 node server/index.js > server.log 2>&1 &
+          for i in $(seq 30); do curl -fs http://localhost:8099/ >/dev/null && break; sleep 1; done
+          CALENDAR_URL=http://localhost:8099/ node e2e/smoke.cjs
+      - if: failure()
+        run: cat server.log || true
       - run: cd dist && zip -qr "../calendar-web-${TAG#v}.zip" .
       - name: Create the GitHub release, with the web app
         env: { GH_TOKEN: "${{ github.token }}" }
