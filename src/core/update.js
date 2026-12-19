@@ -47,8 +47,16 @@ export async function setReleaseToken(token) {
 export const self = reactive({ can: false, state: "", pct: -1, version: "", error: "", current: false });
 // The apps' own choices (Settings > About): look for a newer version by themselves, and download it by themselves.
 const AUTO = "calendar:update-auto";
-export const auto = reactive({ check: true, download: true, ...(() => { try { return JSON.parse(localStorage.getItem(AUTO)) ?? {}; } catch { return {}; } })() });
-export function setAuto(k, v) { auto[k] = !!v; localStorage.setItem(AUTO, JSON.stringify({ check: auto.check, download: auto.download })); if (k === "check" && v) lookForUpdate(); }
+// check, download: by themselves; data: also on mobile data (off: only on Wi-Fi or another connection that isn't metered)
+export const auto = reactive({ check: true, download: true, data: false, ...(() => { try { return JSON.parse(localStorage.getItem(AUTO)) ?? {}; } catch { return {}; } })() });
+export function setAuto(k, v) { auto[k] = !!v; localStorage.setItem(AUTO, JSON.stringify({ check: auto.check, download: auto.download, data: auto.data })); if ((k === "check" || k === "data") && v) lookForUpdate(); }
+// On mobile data (a metered connection) now? Android says; elsewhere the browser engine may (a phone's hotspot often
+// isn't told apart): when nothing says so, it counts as Wi-Fi.
+export async function onMobileData() {
+  if (droid()) return !!(await droid().metered().catch(() => null))?.metered;
+  const c = navigator.connection;
+  return !!c && (c.type === "cellular" || c.saveData === true);
+}
 const desktopUp = () => (window.calendarApp?.desktop ? window.calendarApp.update ?? null : null);
 const droid = () => (window.calendarApp?.android ? window.Capacitor?.Plugins?.CalendarUpdater ?? null : null);
 const MANIFEST = "https://github.com/userofit123/calendar/releases/latest/download/android-latest.json";
@@ -100,13 +108,14 @@ export async function lookForUpdate(again = false) {
   if (droid() && self.state === "") {
     const r = await droid().staged().catch(() => null);
     if (r?.path && newer(r.version, update.app)) { staged = r.path; Object.assign(self, { state: "ready", version: r.version }); return; }
-    if (!again && (await droid().metered().catch(() => null))?.metered) return; // on mobile data: Settings has Download
   }
   // Download only what is newer than this version. Nothing newer: up to date, and no notice. When the release couldn't
   // be read, the app's own updater checks before it downloads anything.
   const step = updateStep(update.latest, update.app);
   self.current = step === "current";
   if (step === "current" || self.state === "ready") return;
+  // by itself, not on mobile data unless that's allowed (Check now, or Download, always works)
+  if (!again && !auto.data && (await onMobileData())) return;
   if (auto.download || (again && step === "unknown")) await getUpdate(); // (else Download, in Settings or the notice)
 }
 
@@ -129,6 +138,7 @@ export function startUpdateCheck() {
       toast(`Calendar ${update.latest} is out`, { message: `You have ${update.app}.`, action: { label: "Get it", run: openRelease }, life: 15000 });
     }
   };
-  setTimeout(() => auto.check && look(), 8000);
-  setInterval(() => auto.check && look(), 12 * 3600_000);
+  const byItself = async () => auto.check && (auto.data || !(await onMobileData())) && look();
+  setTimeout(byItself, 8000);
+  setInterval(byItself, 12 * 3600_000);
 }

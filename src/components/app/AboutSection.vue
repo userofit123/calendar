@@ -32,12 +32,16 @@ const ERR = { private: "Calendar's releases can't be read without a GitHub token
     <section class="set-sec" aria-labelledby="set-ver">
       <h3 id="set-ver">Updates</h3>
       <template v-if="inApp">
-        <label class="set-row">Look for updates by itself
+        <label class="set-row">Auto check for updates
           <input type="checkbox" class="switch" :checked="auto.check" @change="setAuto('check', $event.target.checked)" />
         </label>
-        <label v-if="self.can" class="set-row">Download updates by itself{{ isAndroid ? " (on Wi-Fi)" : "" }}
+        <label v-if="self.can" class="set-row">Auto download updates
           <input type="checkbox" class="switch" :checked="auto.download" @change="setAuto('download', $event.target.checked)" />
         </label>
+        <label class="set-row">Use mobile data for updates
+          <input type="checkbox" class="switch" :checked="auto.data" @change="setAuto('data', $event.target.checked)" />
+        </label>
+        <p class="muted set-note">Off: Calendar checks and downloads by itself only on Wi-Fi. Check now always works.</p>
       </template>
       <template v-if="!noServer()">
         <template v-if="self.can">
@@ -45,7 +49,7 @@ const ERR = { private: "Calendar's releases can't be read without a GitHub token
           <p v-else-if="self.state === 'downloading'" class="muted set-note">Downloading Calendar {{ self.version }}…{{ pct() }}</p>
           <p v-else-if="self.state === 'checking'" class="muted set-note">Checking for a newer version…</p>
           <p v-else-if="self.state === 'failed'" class="muted set-note">The update didn't download: {{ self.error }}</p>
-          <p v-else-if="appBehind()" class="set-warn"><Icon name="download" :size="16" /><span><b>Calendar {{ update.latest }} is out.</b> It downloads by itself on Wi-Fi, or now with Download.</span></p>
+          <p v-else-if="appBehind()" class="set-warn"><Icon name="download" :size="16" /><span><b>Calendar {{ update.latest }} is out.</b> It downloads automatically, or now with Download.</span></p>
         </template>
         <p v-else-if="appBehind()" class="set-warn"><Icon name="download" :size="16" /><span><b>Calendar {{ update.latest }} is out.</b> Download it from the release page and install it over this one; your settings stay.</span></p>
         <p v-if="serverBehind()" class="muted set-note">The server can be updated to {{ update.latest }}: in its folder, run <code>git pull</code> and <code>docker compose up -d --build</code>.</p>
