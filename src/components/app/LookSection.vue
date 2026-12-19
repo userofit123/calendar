@@ -10,7 +10,7 @@ import { ask } from "../../core/ask.js";
 import { zone2, setZone2, zoneShort } from "../../core/zone2.js";
 import { hebrewDays, setHebrewDays, weekReviewOn, setWeekReviewOn, dimPast, setDimPast } from "../../core/viewPrefs.js";
 import { setClock } from "../../core/clock.js";
-import { areaState, setArea, deviceArea } from "../../core/places.js";
+import { areaState, setArea, deviceArea, canOpenAppSettings, openAppSettings } from "../../core/places.js";
 const HEB = [["", "Off"], ["en", "In English"], ["he", "בעברית"]];
 import { zones, autoWeekStart, weekStartChoice, setWeekStart, clockChoice } from "../../lib/calendar.js";
 
@@ -66,18 +66,21 @@ async function areaTown() {
   } catch { areaErr.value = "The calendar server isn't answering."; }
   finally { areaBusy.value = false; }
 }
+const areaDenied = ref(false);
 async function areaHere() {
-  areaErr.value = "";
-  try { setArea({ ...(await deviceArea()), name: "" }); } catch (e) { areaErr.value = `${e.message} Type your town instead.`; }
+  areaErr.value = ""; areaDenied.value = false;
+  try { setArea({ ...(await deviceArea()), name: "" }); }
+  catch (e) { areaDenied.value = !!e.denied && canOpenAppSettings(); areaErr.value = areaDenied.value ? `${e.message} Turn it on in app settings, or type your town.` : `${e.message} Type your town instead.`; }
 }
 
 // The week's first day: as the device's region has it, or chosen
 const dayName = (n) => new Date(2024, 0, 7 + n).toLocaleDateString(undefined, { weekday: "long" }); // (2024-01-07: a Sunday)
-const WEEK_STARTS = [["auto", `Automatic (${dayName(autoWeekStart)})`], ["0", dayName(0)], ["1", dayName(1)], ["6", dayName(6)]];
+// (short words, the example under them: they fit a phone's width, R)
+const WEEK_STARTS = [["auto", "Auto", dayName(autoWeekStart)], ["0", dayName(0)], ["1", dayName(1)], ["6", dayName(6)]];
 
 // The time's form, for every device of the account (core/clock.js): as the device's language has it, or chosen
 const autoClock = new Date(2000, 0, 1, 14, 30).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
-const CLOCKS = [["auto", `Automatic (${autoClock})`], ["24", "24-hour (14:30)"], ["12", "12-hour (2:30 PM)"]];
+const CLOCKS = [["auto", "Auto", autoClock], ["24", "24-hour", "14:30"], ["12", "12-hour", "2:30 PM"]];
 </script>
 
 <template>
@@ -183,14 +186,14 @@ const CLOCKS = [["auto", `Automatic (${autoClock})`], ["24", "24-hour (14:30)"],
       </div>
       <div class="srow">
         <span class="lbl"><b>Start the week on</b><small class="wrap">Automatic follows your device's region. Calendar restarts to show the change.</small></span>
-        <div class="seg" role="radiogroup" aria-label="Start the week on">
-          <button v-for="[v, l] in WEEK_STARTS" :key="v" role="radio" :class="{ on: weekStartChoice === v }" :aria-checked="weekStartChoice === v" @click="weekStartChoice !== v && setWeekStart(v)">{{ l }}</button>
+        <div class="seg subs" role="radiogroup" aria-label="Start the week on">
+          <button v-for="[v, l, h] in WEEK_STARTS" :key="v" role="radio" :class="{ on: weekStartChoice === v }" :aria-checked="weekStartChoice === v" @click="weekStartChoice !== v && setWeekStart(v)">{{ l }}<small v-if="h" class="seg-sub">{{ h }}</small></button>
         </div>
       </div>
       <div class="srow">
         <span class="lbl"><b>Time</b><small class="wrap">On all your devices, and in reminders. Calendar restarts to show the change.</small></span>
-        <div class="seg" role="radiogroup" aria-label="Time">
-          <button v-for="[v, l] in CLOCKS" :key="v" role="radio" :class="{ on: clockChoice === v }" :aria-checked="clockChoice === v" @click="clockChoice !== v && setClock(v)">{{ l }}</button>
+        <div class="seg subs" role="radiogroup" aria-label="Time">
+          <button v-for="[v, l, h] in CLOCKS" :key="v" role="radio" :class="{ on: clockChoice === v }" :aria-checked="clockChoice === v" @click="clockChoice !== v && setClock(v)">{{ l }}<small class="seg-sub">{{ h }}</small></button>
         </div>
       </div>
       <label class="srow">
@@ -210,9 +213,10 @@ const CLOCKS = [["auto", `Automatic (${autoClock})`], ["24", "24-hour (14:30)"],
           <button v-if="areaState.v" type="button" class="btn ghost sm" @click="setArea(null)">Clear</button>
         </form>
         <small v-if="areaErr" class="area-err" role="alert">{{ areaErr }}</small>
+        <button v-if="areaDenied" type="button" class="btn ghost sm" @click="openAppSettings">Open app settings</button>
       </div>
       <label class="srow">
-        <span class="lbl"><b>Week review on Sundays</b><small class="wrap">The week ahead in a few lines: how much is on, the busiest day, and where events overlap.</small></span>
+        <span class="lbl"><b>Week review at the start of the week</b><small class="wrap">On the first day of your week (Start the week on, above): how much is on, the busiest day, and where events overlap.</small></span>
         <input type="checkbox" class="switch" :checked="weekReviewOn" @change="setWeekReviewOn($event.target.checked)" />
       </label>
     </div>

@@ -92,4 +92,8 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- installing an update the app downloaded: Android still asks the person each time -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- "Use my location" (Settings > Appearance, under a map): Android asks the person first, who may give only the
+         rough area. Both must be named here, or the WebView's ask is refused before Android shows it (R) -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
 </manifest>

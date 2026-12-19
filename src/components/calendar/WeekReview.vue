@@ -7,12 +7,13 @@ import { call } from "../../core/server.js";
 import { useBack } from "../../core/back.js";
 import { weekReview, weekKey, FREE_FROM, FREE_TO } from "../../lib/weekReview.js";
 import { weekReviewOn, dimmed } from "../../core/viewPrefs.js";
-import { addDays, startOfDay, startOfWeek, eventsOn, span, timeOf, colorOf, sameDay } from "../../lib/calendar.js";
+import { addDays, startOfDay, startOfWeek, weekStart, eventsOn, span, timeOf, colorOf, sameDay } from "../../lib/calendar.js";
 
 // A week at a glance, in a popup in the middle of the screen (a full-screen sheet on a phone): how many events, the
 // busiest day, overlaps and free time, then each day's events, overlaps marked; each event opens. The arrows go to the
 // week before or after. Opened from the top bar (every view; beside search on a phone) or the desktop app's icon
-// menu. On Sunday (and Monday, if Calendar wasn't opened on Sunday) a small note at the bottom offers this week's
+// menu. On the week's first day (Settings > Appearance: Start the week on; and the day after, if Calendar wasn't
+// opened that day) a small note at the bottom offers this week's
 // review, once. Off in Settings > Appearance > Calendar view. open: an event; week: show that week in Week view.
 const emit = defineEmits(["open", "week"]);
 const SEEN = "calendar:week-review-seen";
@@ -53,9 +54,9 @@ function seen() { localStorage.setItem(SEEN, weekKey(startOfWeek(Date.now()))); 
 function step(by) { start.value = addDays(start.value, by * 7); r.value = null; events.value = null; load(); }
 useBack(() => open.value, close);
 
-// Sunday's note: this week's review, once
+// the first day's note: this week's review, once (the week starting as Settings says, R)
 onMounted(async () => {
-  if (!weekReviewOn.value || new Date().getDay() > 1 || localStorage.getItem(SEEN) === weekKey(startOfWeek(Date.now()))) return;
+  if (!weekReviewOn.value || (new Date().getDay() - weekStart + 7) % 7 > 1 || localStorage.getItem(SEEN) === weekKey(startOfWeek(Date.now()))) return;
   if (await load()) nudge.value = true;
 });
 function skip() { nudge.value = false; seen(); }
@@ -98,7 +99,7 @@ function pick(e) { emit("open", e); close(); }
 </script>
 
 <template>
-  <!-- Sunday's note -->
+  <!-- the week's first day's note -->
   <Transition name="wr-note">
     <section v-if="nudge && r && !open" class="wr-note glass-pop" role="status" aria-label="Your week ahead">
       <Icon name="list" :size="18" />
@@ -156,7 +157,7 @@ function pick(e) { emit("open", e); close(); }
 </template>
 
 <style>
-/* Sunday's note */
+/* the week's first day's note */
 .wr-note { position: fixed; inset-inline-end: 16px; bottom: calc(var(--sb, 0px) + 16px); z-index: calc(var(--z-toast) - 1); max-width: calc(100vw - 24px);
   display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 14px; border-radius: var(--r-lg); color: var(--acc); }
 .wr-note p { margin: 0; color: var(--tx2); font-size: var(--fs-small); }

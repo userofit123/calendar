@@ -57,10 +57,19 @@ export const nearParam = () => (area.v ? `&near=${area.v.lat},${area.v.lon}` : "
 export const areaAsked = () => !!localStorage.getItem(ASKED) || !!area.v;
 export const areaNotNow = () => { try { localStorage.setItem(ASKED, "1"); } catch {} };
 // the device's own location, when it gives one (the person is asked by the device): { lat, lon } or an error's words
+// The device's place, asked of it: the browser, or Android (which asks the person first; the app names the location
+// permission for that, AndroidManifest.xml), or the desktop app. A refusal says so (denied: true); where Android was
+// told "don't ask again" it refuses at once, so the person is offered Calendar's page in Android's settings
+// (openAppSettings) to turn it on.
 export function deviceArea() {
   return new Promise((res, rej) => {
-    if (!navigator.geolocation) return rej(new Error("This device can't tell its location."));
+    const fail = (m, denied = false) => rej(Object.assign(new Error(m), { denied }));
+    if (!navigator.geolocation) return fail("This device can't tell its location.");
     navigator.geolocation.getCurrentPosition((p) => res({ lat: p.coords.latitude, lon: p.coords.longitude }),
-      (e) => rej(new Error(e.code === 1 ? "Location wasn't allowed." : "This device didn't give a location.")), { timeout: 12000, maximumAge: 3600_000 });
+      (e) => (e.code === 1 ? fail(canOpenAppSettings() ? "Location is off for Calendar." : "Location wasn't allowed.", true) : fail("This device didn't give its location.")),
+      { timeout: 15000, maximumAge: 3600_000 });
   });
 }
+const notify = () => globalThis.window?.Capacitor?.Plugins?.CalendarNotify ?? null;
+export const canOpenAppSettings = () => !!notify()?.appSettings;
+export const openAppSettings = () => notify()?.appSettings?.().catch(() => {});

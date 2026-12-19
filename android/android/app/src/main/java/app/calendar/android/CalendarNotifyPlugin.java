@@ -11,6 +11,8 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.net.Uri;
+import android.provider.Settings;
 import android.os.Build;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
@@ -90,6 +92,15 @@ public class CalendarNotifyPlugin extends Plugin {
 
     @PermissionCallback
     private void asked(PluginCall call) { state(call); }
+
+    // Calendar's page in Android's settings: where a permission refused for good (location, notifications) is turned on
+    @PluginMethod
+    public void appSettings(PluginCall call) {
+        Intent i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getContext().getPackageName()));
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        getContext().startActivity(i);
+        call.resolve();
+    }
 
     // { server, token, device, on }: what the closed app needs to look for reminders itself (device: this phone's id,
     // for its own reminder settings).
