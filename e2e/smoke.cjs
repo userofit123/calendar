@@ -30,6 +30,20 @@ async function views(p, name) {
   await p.keyboard.press("w");
   res(await p.locator(".cal-view.v-week").isVisible(), `${name}: W turns to the week`);
   await p.keyboard.press("m");
+  // on a computer the month is one page of weeks: scrolling it far names another month in the bar
+  // (with calendars to show: a new server's first screen has no month)
+  if (name.startsWith("desktop") && await p.locator(".cal-view .mg").count()) {
+    const was = await p.locator(".cal-title").innerText();
+    const body = p.locator(".cal-view .mg.scroll .mg-body");
+    await body.waitFor({ timeout: 5000 }).catch(() => {});
+    if (await body.count()) {
+      await body.evaluate((b) => b.scrollBy(0, b.clientHeight * 2));
+      await p.waitForTimeout(400);
+      res((await p.locator(".cal-title").innerText()) !== was, `${name}: the month scrolls like a page, and the bar follows it`);
+      await body.evaluate((b) => b.scrollBy(0, -b.clientHeight * 2));
+      await p.waitForTimeout(300);
+    } else res(false, `${name}: the month is one page of weeks`);
+  }
 }
 
 async function settings(p, name) {
