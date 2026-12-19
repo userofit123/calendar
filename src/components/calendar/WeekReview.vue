@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import Icon from "../Icon.vue";
 import { call } from "../../core/server.js";
 import { weekReview, weekKey } from "../../lib/weekReview.js";
@@ -7,25 +7,36 @@ import { weekReviewOn } from "../../core/viewPrefs.js";
 import { timeOf } from "../../lib/calendar.js";
 
 // The week ahead, on Sunday (and Monday, if Calendar wasn't opened on Sunday): how many events and tasks, the busiest
-// day, and where two of your events overlap, each a press away. Said once a week: closed, it waits for the next.
+// day, and where two of your events overlap, each a press away. Said once a week by itself (closed, it waits for the
+// next); any day from the sidebar's "Your week ahead" or the desktop app's icon menu.
 // Off in Settings > Appearance > Calendar view. week: go to the week view on a day.
 const emit = defineEmits(["week", "day"]);
 const SEEN = "calendar:week-review-seen";
 const today = new Date(); today.setHours(0, 0, 0, 0);
-const from = today.getTime();
-const key = weekKey(from - today.getDay() * 86400_000); // the week's Sunday
+const from = ref(today.getTime()); // the review's first day: today on its own, or the week on show when asked for
+const key = weekKey(today.getTime() - today.getDay() * 86400_000); // this week's Sunday
 const r = ref(null);
 const open = ref(false);
-onMounted(async () => {
-  if (!weekReviewOn.value || today.getDay() > 1 || localStorage.getItem(SEEN) === key) return;
+async function load() {
   try {
     const tz = encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone ?? "");
-    const { events } = await call(`calendar/events?from=${from}&to=${from + 7 * 86400_000}&tz=${tz}&wait=9000`);
-    r.value = weekReview(events ?? [], from);
+    const a = from.value, b = new Date(a); b.setDate(b.getDate() + 7);
+    const { events } = await call(`calendar/events?from=${a}&to=${b.getTime()}&tz=${tz}&wait=9000`);
+    r.value = weekReview(events ?? [], a);
     open.value = true;
   } catch {}
-});
-function close() { open.value = false; localStorage.setItem(SEEN, key); }
+}
+onMounted(() => { if (weekReviewOn.value && today.getDay() <= 1 && localStorage.getItem(SEEN) !== key) load(); });
+// any day, from the sidebar's "Week review" (the week on show) or the desktop app's icon menu (the week ahead):
+// seven days from start, or from today
+function show(start) { from.value = start ?? today.getTime(); open.value = false; load(); }
+defineExpose({ show });
+const fromMenu = () => show();
+onMounted(() => addEventListener("calendar:week-review", fromMenu));
+onBeforeUnmount(() => removeEventListener("calendar:week-review", fromMenu));
+function close() { open.value = false; if (from.value === today.getTime()) localStorage.setItem(SEEN, key); }
+const heading = computed(() => (from.value === today.getTime() ? "Your week ahead" : `Week of ${new Date(from.value).toLocaleDateString(undefined, { month: "long", day: "numeric" })}`));
+const hours = (m) => { const h = Math.round(m / 30) / 2; return `${h} ${h === 1 ? "hour" : "hours"}`; };
 const dayName = (t) => new Date(t).toLocaleDateString(undefined, { weekday: "long" });
 const lead = computed(() => {
   const x = r.value;
@@ -38,8 +49,8 @@ function goDay(t) { const d = new Date(t); d.setHours(0, 0, 0, 0); emit("day", d
 
 <template>
   <Transition name="wr">
-    <section v-if="open && r" class="wr glass-pop" role="status" aria-label="Your week ahead">
-      <header><Icon name="calendar" :size="16" /><b>Your week ahead</b>
+    <section v-if="open && r" class="wr glass-pop" role="status" :aria-label="heading">
+      <header><Icon name="calendar" :size="16" /><b>{{ heading }}</b>
         <button type="button" class="ib sm" aria-label="Close the week review" data-tip="Close" @click="close"><Icon name="close" :size="15" /></button></header>
       <p class="wr-lead">{{ lead }}.{{ r.busiest ? ` ${dayName(r.busiest.day)} is the busiest, with ${r.busiest.n}.` : "" }}</p>
       <template v-if="r.clashes.length">
@@ -49,6 +60,7 @@ function goDay(t) { const d = new Date(t); d.setHours(0, 0, 0, 0); emit("day", d
         </button>
       </template>
       <p v-else-if="r.count" class="wr-sub ok">No overlaps.</p>
+      <p class="wr-lead wr-free"><Icon name="clock" :size="14" />{{ hours(r.free.minutes) }} free between 8 and 20<template v-if="r.free.freest">, most on {{ dayName(r.free.freest.day) }}</template>.</p>
       <div class="wr-acts"><button type="button" class="btn tonal sm" @click="emit('week', from); close()">Show the week</button></div>
     </section>
   </Transition>
@@ -67,6 +79,7 @@ function goDay(t) { const d = new Date(t); d.setHours(0, 0, 0, 0); emit("day", d
 .wr-clash b { font-weight: var(--fw-medium); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wr-clash:hover, .wr-clash:focus-visible { background: color-mix(in srgb, var(--tx) 7%, transparent); }
 .wr-acts { display: flex; justify-content: flex-end; }
+.wr-free { display: flex; align-items: center; gap: 6px; color: var(--tx2); }
 html.phone .wr { inset-inline: 10px; width: auto; }
 .wr-enter-active, .wr-leave-active { transition: opacity var(--dur-2) var(--ease-out), transform var(--dur-2) var(--ease-out); }
 .wr-enter-from, .wr-leave-to { opacity: 0; transform: translateY(12px); }

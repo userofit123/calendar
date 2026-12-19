@@ -21,3 +21,10 @@ test("events that only touch don't clash; a quiet week has no busiest day", () =
   assert.equal(r.clashes.length, 0);
   assert.equal(weekReview([ev("A", 1, 9, 10)], from).busiest, null);
 });
+
+test("free time: each day's hours from 8 to 20 that no event takes", () => {
+  const r = weekReview([ev("A", 0, 9, 11), ev("B", 0, 10, 12), ev("C", 1, 7, 9)], from);
+  // day 0: 12h less 9-12 (3h) = 9h; day 1: 12h less 8-9 (1h) = 11h; five free days of 12h
+  assert.equal(r.free.minutes, (9 + 11 + 5 * 12) * 60);
+  assert.equal(r.free.freest.minutes, 12 * 60);
+});

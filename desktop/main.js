@@ -160,6 +160,7 @@ function trayMenu() {
   return [
     { label: `Open ${NAME}`, click: showWindow },
     { label: "New event", click: () => toPage("new", null, true) },
+    { label: "Your week ahead", click: () => toPage("week", null, true) },
     { label: "Settings", click: () => toPage("settings", null, true) },
     { type: "separator" },
     { label: `${NAME} ${u.version || app.getVersion()}${u.latest && !u.behind && !u.state ? " (up to date)" : ""}`, enabled: false },

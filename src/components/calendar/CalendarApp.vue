@@ -854,6 +854,17 @@ onMounted(() => {
   viewRo.observe(viewEl.value); viewRo.observe(root.value);
 });
 onBeforeUnmount(() => viewRo?.disconnect());
+// "New event" in the desktop app's icon menu (src/core/tray.js)
+const fromTray = () => newEvent();
+onMounted(() => addEventListener("calendar:new-event", fromTray));
+onBeforeUnmount(() => removeEventListener("calendar:new-event", fromTray));
+// the week review (WeekReview.vue), opened from the sidebar
+const weekReviewEl = ref(null);
+// the week on show (its first day), or the week ahead from today when that's the week on show
+function reviewWeek() {
+  const s = startOfWeek(win.cview === "week" ? cols.value[0] ?? at.value : at.value), t = startOfDay(Date.now());
+  weekReviewEl.value?.show(t >= s && t < addDays(s, 7) ? t : s);
+}
 const atDay = computed(() => startOfDay(at.value));
 // a finger's sideways swipe over the view: the next or the last month, days, day or stretch of the list (not when it
 // starts on an event that may be dragged; the list's events can't be, so a swipe can start on them)
@@ -1043,6 +1054,8 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
         </template>
         <button class="btn ghost sm" @click="manage"><Icon name="plus" :size="15" />Add or change calendars</button>
         <button v-if="sources?.length" class="btn ghost sm cal-side-refresh" :class="{ spin: refreshing }" :aria-busy="refreshing" @click="refresh"><Icon name="refresh" :size="15" />{{ refreshing ? "Refreshing all calendars…" : "Refresh all calendars" }}</button>
+        <!-- the week review, any day (on Sundays it comes by itself) -->
+        <button v-if="sources?.length" class="btn ghost sm" @click="narrow && (sideOpen = false); reviewWeek()"><Icon name="calendar" :size="15" />Week review</button>
       </section>
       <UpdateNotice @settings="narrow && (sideOpen = false); emit('settings', 'about')" />
       <div class="cal-side-foot">
@@ -1087,7 +1100,7 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
     </header>
     <!-- a newer Calendar, the sidebar shut: a bar along the bottom (in the sidebar, above Settings, when it's open) -->
     <UpdateNotice v-if="narrow ? !sideOpen : !sideShown" bar @settings="emit('settings', 'about')" />
-    <WeekReview v-if="sources?.length" @week="(d) => { at = d; win.cview = 'week'; }" @day="openDay" />
+    <WeekReview v-if="sources?.length" ref="weekReviewEl" @week="(d) => { at = d; win.cview = 'week'; }" @day="openDay" />
     <Teleport to="body"><Transition name="pp" :duration="{ enter: 220, leave: 150 }"><PeriodPicker v-if="picking" :at="at" :anchor="titleEl" @go="pickDay" @close="closePicker" /></Transition></Teleport>
 
     <div class="cal-main" :style="appShift">

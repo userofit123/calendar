@@ -197,9 +197,7 @@ onMounted(() => { load(); loadServers(); loadKeys(); });
         <p class="cs-hint">Every calendar here shows on all your devices.</p>
         <div v-if="!data && !err" class="w-loading"><i class="sk" /><i class="sk" /></div>
         <p v-else-if="!list.length" class="cs-hint">None yet. Add one below.</p>
-        <div v-if="canWrite.length > 1" class="cs-default">
-          <SelectBox v-model="defaultNow" :options="defaultChoices" label="New events go to" />
-        </div>
+
         <div v-for="s in list" :key="s.id" class="cs-row">
           <button class="cs-color" :style="{ '--c': colorOf(s.color) }" :aria-label="`Colour of ${s.name}`" :aria-expanded="swatch === s.id" @click="swatch = swatch === s.id ? null : s.id"></button>
           <span class="cs-name">
@@ -220,6 +218,11 @@ onMounted(() => { load(); loadServers(); loadKeys(); });
             </button>
             <ColorPop v-if="own?.id === s.id" :anchor="own.el" :model-value="typeof s.color === 'string' ? s.color : null" :label="`Any colour for ${s.name}`" @update:model-value="s.color = $event" @close="closeOwn(s, $event)" />
           </div>
+        </div>
+        <!-- where new events go: its own row under the list, named, on this device -->
+        <div v-if="canWrite.length > 1" class="cs-default">
+          <span><b>Default calendar for new events</b><small>New events and Quick add go here on this device. You can still pick another in the form.</small></span>
+          <SelectBox v-model="defaultNow" :options="defaultChoices" label="Default calendar for new events" />
         </div>
       </section>
 
