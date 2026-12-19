@@ -179,7 +179,7 @@
 /* when the month changes size, what the days show (bars or dots) fades in instead of popping in */
 .mg.swap-in :is(.mg-ev, .mg-more, .mg-cnt, .mg-pips) { animation: mg-swap 220ms ease-out both; }
 /* growing back (a day's list closed): the bars wait until the days are nearly full height (their 320ms glide), then fade in */
-.mg.swap-grow :is(.mg-ev, .mg-more, .mg-cnt) { animation: mg-swap 150ms ease-out 190ms both; }
+.mg.swap-grow :is(.mg-ev, .mg-more, .mg-cnt) { animation: mg-swap 150ms ease-out 300ms both; }
 @keyframes mg-swap { from { opacity: 0; } }
 /* the phone's whole-screen month: the six weeks share all the height down to the screen's bottom edge (above the
    gesture bar), and taller rows show more events before "N more" */
@@ -881,8 +881,11 @@ html.cal-dragging .wk-ev:active, html.cal-dragging .mg-ev:active { transform: no
 .wk-ev, .mg-ev { -webkit-touch-callout: none; }
 
 /* the month as one page of weeks that scrolls (a computer; MonthGrid.vue: scroll): a week is a fifth of the page */
-.mg.scroll .mg-body { overflow-y: auto; overscroll-behavior: contain; grid-template-rows: none; grid-auto-rows: var(--mg-row, 120px); scrollbar-width: thin; }
+.mg.scroll .mg-body { overflow-y: auto; overscroll-behavior: contain; overflow-anchor: none; grid-template-rows: none; grid-auto-rows: var(--mg-row, 120px); scrollbar-width: thin; }
 .mg.scroll .mg-n.first { color: var(--acc); }
+/* a phone's day open under the page of weeks: the weeks hold still (Back and Forward, or a swipe, go to another month) */
+.mg.scroll:not(.named) .mg-body { overflow-y: hidden; }
+.cal-view.small.v-month > .mg.scroll:not(.named) .mg-body { height: calc(6 * 44px); }
 /* Dim past events (Settings > Appearance): what has ended, fainter but still readable and pressable */
 :is(.mg-ev, .wk-ev, .ca-ev, .wr-ev).past { opacity: .5; transition: opacity var(--dur-1) ease; }
 @media (hover: hover) and (pointer: fine) { :is(.mg-ev, .wk-ev, .ca-ev, .wr-ev).past:hover { opacity: .85; } }
