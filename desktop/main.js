@@ -312,9 +312,9 @@ app.on("window-all-closed", () => { if (process.platform !== "darwin" && !(setti
 app.on("before-quit", () => local.stop());
 
 app.whenReady().then(async () => {
-  // The event map's tiles (EventMap.vue): OpenStreetMap turns away tile requests that say where they come from by
-  // nothing (this app's page is a file, so it sends no Referer). They name the app's home page.
-  require("electron").session.defaultSession.webRequest.onBeforeSendHeaders({ urls: ["https://tile.openstreetmap.org/*"] }, (d, cb) => {
+  // The event map's tiles (EventMap.vue, core/places.js): map servers may turn away tile requests that say where they
+  // come from by nothing (this app's page is a file, so it sends no Referer). They name the app's home page.
+  require("electron").session.defaultSession.webRequest.onBeforeSendHeaders({ urls: ["https://*.basemaps.cartocdn.com/*", "https://tile.openstreetmap.org/*"] }, (d, cb) => {
     d.requestHeaders.Referer = "https://github.com/userofit123/calendar";
     cb({ requestHeaders: d.requestHeaders });
   });
