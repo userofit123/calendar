@@ -30,7 +30,7 @@ import { isPrioreEvent } from "../../lib/priore.js";
 import { forApp } from "../../lib/appKeys.js";
 import { useBack, useBackTrail } from "../../core/back.js";
 import { animate, movePx, moves, EASE } from "../../core/motion.js";
-import { hourOpts, addDays, addMonths, startOfDay, startOfWeek, monthDays, eventsOn, layoutDay, isLong, span, timeOf, colorOf, sameDay, dayKey, minutesOf, problemText, searchEvents, byPlace, rangePieces, joinPieces, dayOfSpan, openAt } from "../../lib/calendar.js";
+import { hourOpts, addDays, addMonths, startOfDay, startOfWeek, monthDays, dayMap, layoutDay, isLong, span, timeOf, colorOf, sameDay, dayKey, minutesOf, problemText, searchEvents, byPlace, rangePieces, joinPieces, dayOfSpan, openAt } from "../../lib/calendar.js";
 
 // The Calendar app: every calendar the person has (server, holidays, links, Priore tasks, other apps) in one place,
 // as a month, a week, a day or a list of what's coming. CalDAV calendars can be written to.
@@ -202,6 +202,11 @@ let asked = 0, loading = null; // loading: the latest load, which a Refresh wait
 // before shows at once); while some are still coming (`pending`), it asks again, and that ask waits for them.
 // Resolves to false when a newer load took its place before it finished (what is shown is then that one's).
 function load(fresh = false) { return (loading = loadNow(fresh)); }
+// After a change made here (or told by the server): the copies kept on this page are dropped and the list asked for
+// again once. Not every calendar read again from its source (that is Refresh's): the server already waits for the one
+// that changed (audit 2026-12-19: each save read every calendar again, twice).
+let changedAt = 0;
+function reload() { changedAt = Date.now(); cache.length = 0; return load(); }
 // What was read lately, by the days it covers, so a month or week gone to again (or read ahead, prefetch below)
 // shows at once and is then read again quietly. Kept around what's on screen only; a refresh or a change empties it.
 const cache = [];
@@ -237,10 +242,14 @@ function prefetch(from, to) {
     }
   }, { timeout: 2000 });
 }
+// A list put in only when it differs from what is shown: a look that brings back the same (the 2-minute look, coming
+// back to the app, another device's change elsewhere) then draws nothing again (audit 2026-12-19).
+const same = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
+function put(r, v) { if (!same(r.value, v)) r.value = v; }
 async function loadNow(fresh) {
   const [from, to] = wanted.value, n = ++asked;
   if (fresh) cache.length = 0;
-  else { const hit = fromCache(from, to); if (hit) { events.value = hit; if (state.value !== "off") state.value = "ok"; } }
+  else { const hit = fromCache(from, to); if (hit) { put(events, hit); if (state.value !== "off") state.value = "ok"; } }
   if (!events.value.length) state.value = "wait";
   const tz = encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone ?? "");
   for (let round = 0; round < 4; round++) {
@@ -249,9 +258,9 @@ async function loadNow(fresh) {
       const rs = await Promise.all(rangePieces(from, to).map(([a, b]) => call(`calendar/events?from=${a}&to=${b}&tz=${tz}&wait=${round ? 9000 : 700}${fresh && !round ? "&now" : ""}`)));
       if (n !== asked) return false;
       const r = rs[0];
-      events.value = rs.length > 1 ? joinPieces(rs.map((x) => x.events)) : r.events;
-      failed.value = rs.length > 1 ? [...new Map(rs.flatMap((x) => x.failed ?? []).map((f) => [f.id, f])).values()] : r.failed;
-      sources.value = r.sources; pending.value = [...new Set(rs.flatMap((x) => x.pending ?? []))]; state.value = "ok";
+      put(events, rs.length > 1 ? joinPieces(rs.map((x) => x.events)) : r.events);
+      put(failed, rs.length > 1 ? [...new Map(rs.flatMap((x) => x.failed ?? []).map((f) => [f.id, f])).values()] : r.failed);
+      put(sources, r.sources); put(pending, [...new Set(rs.flatMap((x) => x.pending ?? []))]); state.value = "ok";
       if (!pending.value.length) { keep(from, to, events.value); prefetch(from, to); break; }
     } catch { if (n === asked) state.value = "off"; return n === asked; }
   }
@@ -282,7 +291,8 @@ const why = ref(null); // the calendar whose reason is open in the side
 function showWhy() { const f = failed.value[0]; if (!f) return; why.value = f.id; if (narrow.value) sideOpen.value = true; else sideShown.value = true; }
 // Live: a change made through Calendar (here, in a widget, or on another device) shows at once; a change made
 // elsewhere (in Priore, on the phone's calendar) within 2 minutes while the app is on screen, and on coming back to it.
-useChanges(["calendar", "priore"], () => { load(true); forgetPool(); });
+// (the server tells every open page of a change, this one too: a change this page has just made is already in hand)
+useChanges(["calendar", "priore"], () => { if (Date.now() - changedAt < 2500) return; reload(); forgetPool(); });
 let every;
 const again = () => { if (document.visibilityState === "visible") load(); };
 onMounted(() => { every = setInterval(again, 2 * 60_000); document.addEventListener("visibilitychange", again); });
@@ -306,7 +316,7 @@ const srcDrag = useListDrag({
     const next = [...rest.slice(0, index), moved, ...rest.slice(index)];
     if (next.every((x, i) => x === was[i])) return;
     sources.value = next;
-    try { await call("calendar/sources/order", { method: "PUT", body: { ids: next.map((x) => x.id) } }); load(true); forgetPool(); }
+    try { await call("calendar/sources/order", { method: "PUT", body: { ids: next.map((x) => x.id) } }); reload(); forgetPool(); }
     catch { sources.value = was; toast("Couldn't change the order", { message: "The calendar server isn't answering.", level: "warn" }); }
   },
 });
@@ -509,7 +519,7 @@ async function takeIncoming(w) {
   if (!into) return newEvent(); // (says to add a calendar that can be written to)
   if (w.kind === "many") {
     if (!(await ask(`Add ${w.count} events?`, `They go into ${into.name}. Events already there are left as they are.`, "Add them"))) return;
-    try { const r = await call("calendar/import", { method: "POST", body: { src: into.id, ics: w.ics } }); toast(`${r.added} ${r.added === 1 ? "event" : "events"} added`, { message: `To ${into.name}.` }); load(true); forgetPool(); }
+    try { const r = await call("calendar/import", { method: "POST", body: { src: into.id, ics: w.ics } }); toast(`${r.added} ${r.added === 1 ? "event" : "events"} added`, { message: `To ${into.name}.` }); reload(); forgetPool(); }
     catch { toast("Couldn't add them", { message: "The calendar server isn't answering.", level: "warn" }); }
     return;
   }
@@ -535,16 +545,16 @@ async function done(changed, made) {
     at.value = startOfDay(made.at);
     forgetPool();
     await nextTick();
-    load(true);
+    reload();
     // (other reads may start meanwhile: going to its day, the change told back by the server; the last one has it)
     for (let i = 0; i < 6 && !panel.value; i++) {
       const last = loading;
       await last?.catch(() => {});
       const e = events.value.find((x) => x.uid === made.uid);
       if (e) { if (!panel.value) openEvent(e); return; }
-      if (loading === last) { await new Promise((r) => setTimeout(r, 400)); load(true); }
+      if (loading === last) { await new Promise((r) => setTimeout(r, 400)); reload(); }
     }
-  } else if (changed) { load(true); forgetPool(); }
+  } else if (changed) { reload(); forgetPool(); }
   nextTick(() => { if (!root.value?.contains(document.activeElement) || document.activeElement === document.body) root.value?.focus({ preventScroll: true }); });
 }
 
@@ -711,7 +721,7 @@ async function upEv() {
   settled.value = ev; setTimeout(() => { if (settled.value === ev) settled.value = null; }, 450);
   try {
     await putTimes(ev, at2, end2);
-    load(true); forgetPool();
+    reload(); forgetPool();
     const when = `${timeOf(new Date(at2))} – ${timeOf(new Date(end2))}${sameDay(at2, was.at) ? "" : `, ${new Date(at2).toLocaleDateString(undefined, { weekday: "long" })}`}`;
     movedNote(`${x.end ? "Changed" : "Moved"} “${ev.title || "(No title)"}”`, when, () => undoTimes(ev, was));
   } catch (err) {
@@ -737,7 +747,7 @@ function movedNote(title, message, undo) {
 }
 async function undoTimes(ev, was) {
   const now = await fresh(ev);
-  try { await putTimes(now, was.at, was.end); Object.assign(now, was); load(true); forgetPool(); }
+  try { await putTimes(now, was.at, was.end); Object.assign(now, was); reload(); forgetPool(); }
   catch (err) { toast("Couldn't put it back", { message: err.data?.error === "changed" ? "It was changed somewhere else." : "The calendar server isn't answering.", level: "warn" }); }
 }
 function clickEv(ev) { if (Date.now() >= quietUntil) openEvent(ev); }
@@ -746,7 +756,7 @@ function clickEv(ev) { if (Date.now() >= quietUntil) openEvent(ev); }
 const movable = (ev) => canShift(ev, sources.value);
 async function shift(ev, days, undoing = false) {
   try {
-    await shiftEvent(ev, days, sources.value); load(true); forgetPool();
+    await shiftEvent(ev, days, sources.value); reload(); forgetPool();
     if (!undoing) movedNote(`Moved “${ev.title || "(No title)"}”`, `To ${new Date(span(ev).s).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}${ev.task ? " (its due date)" : ""}.`,
       async () => shift(ev.task ? ev : await fresh(ev), -days, true));
   }
@@ -782,7 +792,7 @@ async function planTask(ev, day, minute) {
   try {
     await call("calendar/event", { method: "POST", body: { src: into.id, tz: Intl.DateTimeFormat().resolvedOptions().timeZone, title: ev.title ?? "Task",
       where: "", notes: ev.link ? `Priore task: ${ev.link}` : "Priore task", allDay: false, repeat: "none", at: t(minute), end: t(minute + 60) } });
-    load(true); forgetPool();
+    reload(); forgetPool();
     toast(`Planned “${ev.title ?? "Task"}”`, { message: `${timeOf(new Date(t(minute)))} on ${new Date(day).toLocaleDateString(undefined, { weekday: "long" })}, in ${into.name}.` });
   } catch { toast("Couldn't plan it", { message: "The calendar server isn't answering.", level: "warn" }); }
 }
@@ -841,18 +851,21 @@ function listScroll() {
 // Opening the list: today at the top.
 watch(() => win.cview, (v) => { if (v === "agenda") { listAround(today.value); load().then(() => listGo(today.value, false)); } });
 onMounted(() => { if (win.cview === "agenda") load().then(() => listGo(today.value, false)); });
+// every loaded day's events, found once each time the events change (audit 2026-12-19: each day filtered them all)
+const byDay = computed(() => dayMap(events.value));
+const onThe = (d) => byDay.value.get(startOfDay(d)) ?? [];
 const agenda = computed(() => {
   const out = [];
   for (let d = range.value[0]; d < range.value[1]; d = addDays(d, 1)) {
     // A long event shows on every day it covers, like Month and Week do ("Day 2 of 3" after its first day).
-    const evs = eventsOn(events.value, d);
+    const evs = onThe(d);
     if (evs.length || d === today.value) out.push({ d, list: evs });
   }
   return out;
 });
 const longText = (e, d) => { const [n, of] = dayOfSpan(e, d); return of > 1 ? `Day ${n} of ${of}` : "All day"; };
 // how many things a day holds, for the count beside each day in every view
-const dayCount = (d) => eventsOn(events.value, d).length;
+const dayCount = (d) => onThe(d).length;
 const countText = (n) => (n ? `${n} item${n > 1 ? "s" : ""}` : "Nothing");
 const dayName = (d) => d === today.value ? "Today" : d === addDays(today.value, 1) ? "Tomorrow" : new Date(d).toLocaleDateString(undefined, { weekday: "long" });
 
@@ -1354,7 +1367,7 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
             <button class="ib sm dl-hide" aria-label="Hide the day's events" title="Hide" @click="dayShown = false"><Icon name="chevron" :size="18" /></button>
           </header>
           <div v-if="dayCount(atDay)" class="dl-list">
-            <button v-for="(e, i) in eventsOn(events, atDay)" :key="i" class="dl-ev" :class="{ task: e.task }" :style="{ '--c': colorOf(e.color) }" @click="openEvent(e)">
+            <button v-for="(e, i) in onThe(atDay)" :key="i" class="dl-ev" :class="{ task: e.task }" :style="{ '--c': colorOf(e.color) }" @click="openEvent(e)">
               <span class="ca-n"><b dir="auto"><PrioreMark v-if="isPrioreEvent(e)" :size="14" />{{ e.title || "(No title)" }}</b>
                 <small class="dl-when">{{ isLong(e) ? (e.task ? "Due" : "All day") : `${timeOf(span(e).s)} – ${timeOf(span(e).e)}` }}<template v-if="e.where && !e.place"> · <bdi>{{ e.where }}</bdi></template></small>
                 <PriorePlace v-if="e.place" :place="e.place" /></span>

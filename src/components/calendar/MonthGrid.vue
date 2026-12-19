@@ -6,7 +6,7 @@ import { isPrioreEvent } from "../../lib/priore.js";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useDayDrag } from "../../lib/dayDrag.js";
 import { shiftedDays } from "../../lib/calendarMove.js";
-import { monthDays, eventsOn, isLong, span, timeOf, colorOf, sameDay, startOfDay, startOfWeek, weekStart, addDays, addMonths } from "../../lib/calendar.js";
+import { monthDays, dayMap, isLong, span, timeOf, colorOf, sameDay, startOfDay, startOfWeek, weekStart, addDays, addMonths } from "../../lib/calendar.js";
 
 // A month as six weeks of days, each with as many of its events as fit. Used by the Calendar app and by a calendar
 // widget made big. Days outside the month are quieter; today's number sits in the accent.
@@ -88,8 +88,12 @@ const fitsIn = (r, count) => {
   if (count * r.step <= r.free) return count;
   return Math.max(0, Math.floor((r.free - r.more) / r.step));
 };
+// each drawn day's events, found in one pass over them (not a pass per day: with a few hundred events, hundreds of
+// days made that the slowest part of drawing the month, audit 2026-12-19)
+const byDay = computed(() => { const l = dayList.value; return dayMap(props.events ?? [], l[0], addDays(l[l.length - 1], 1)); });
+const NONE = Object.freeze([]);
 const days = computed(() => dayList.value.map((d) => {
-  const list = eventsOn(props.events ?? [], d);
+  const list = byDay.value.get(d) ?? NONE;
   if (both.value) {
     // both looks: the rows for a closed day's room, the dots for an open one's
     const rc = rooms.value.closed, ro = rooms.value.open, shown = fitsIn(rc, list.length);
@@ -114,6 +118,8 @@ const weeks = computed(() => Array.from({ length: days.value.length / 7 }, (_, i
 const inMonth = (d) => { const a = new Date(d), b = new Date(props.month); return a.getMonth() === b.getMonth() && a.getFullYear() === b.getFullYear(); };
 // the 1st of each month says its month too ("Jan 1"), on the page of weeks
 const monthShort = new Intl.DateTimeFormat(undefined, { month: "short" });
+// (one formatter kept, not one made per day per drawing: audit 2026-12-19, ~20ms a drawing on the desktop's page)
+const addName = new Intl.DateTimeFormat(undefined, { weekday: "long", month: "long", day: "numeric" });
 const dayNum = (d) => { const t = new Date(d); return props.scroll && t.getDate() === 1 ? `${monthShort.format(t)} 1` : t.getDate(); };
 
 const roomOf = (b) => b.clientHeight; // the room the weeks have
@@ -345,7 +351,7 @@ function onKey(e, x) {
   <div ref="root" class="mg" :class="{ compact, dotted: dots, scroll, both }" role="grid" :aria-label="new Date(month).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })">
     <div class="mg-head" role="row"><span v-for="n in names" :key="n.long" role="columnheader" :aria-label="n.long">{{ n.short }}</span></div>
     <div ref="body" class="mg-body" role="rowgroup" @scroll.passive="onScroll" @wheel="onWheel">
-      <div v-for="(w, wi) in weeks" :key="wi" class="mg-week" role="row">
+      <div v-for="w in weeks" :key="w[0].d" class="mg-week" role="row">
       <div v-for="x in w" :key="x.d" v-memo="[x, inMonth(x.d), x.d === today, selected != null && sameDay(x.d, selected), dropOn?.has(x.d), min != null && x.d < min, x.d === tabDay, !both && noMore, both, compact, dots, hebrewDays, dimPast, nowMin, dd.drag.value, canMove]" class="mg-day" role="gridcell" :data-day="x.d" :tabindex="x.d === tabDay ? 0 : -1" :class="{ out: !inMonth(x.d), today: x.d === today, sel: selected != null && sameDay(x.d, selected), drop: dropOn?.has(x.d), off: min != null && x.d < min }"
         :aria-label="label(x)" :aria-selected="selected != null && sameDay(x.d, selected)" :aria-disabled="min != null && x.d < min ? 'true' : null" @click="cellClick($event, x)" @keydown="onKey($event, x)"
         @pointerdown="holdDay($event, x)" @pointermove="dd.move" @pointerup="dd.up" @pointercancel="dd.cancel">
@@ -355,7 +361,7 @@ function onKey(e, x) {
         <!-- how many events the day has, at the end of its number's line (none: nothing) -->
         <span v-else-if="!compact && (both || !noMore) && x.list.length" class="mg-cnt" aria-hidden="true">{{ x.list.length }}</span>
         <!-- pointed at (or the day focused), a + in the count's place: a new event on this day -->
-        <button v-if="!compact && !dots && (both || !noMore)" type="button" class="mg-add" tabindex="-1" :aria-label="`New event on ${new Date(x.d).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}`" data-tip="New event (+)" @click.stop="emit('add', x.d)"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none" /></svg></button>
+        <button v-if="!compact && !dots && (both || !noMore)" type="button" class="mg-add" tabindex="-1" :aria-label="`New event on ${addName.format(x.d)}`" data-tip="New event (+)" @click.stop="emit('add', x.d)"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none" /></svg></button>
         <span v-if="(both || noMore) && x.pips.length" class="mg-pips" aria-hidden="true"><i v-for="(c, i) in x.pips" :key="i" :style="{ background: c }"></i></span>
         <template v-if="!compact && !dots && (both || !noMore)">
           <button v-for="(e, i) in x.list.slice(0, x.shown)" :key="i" type="button" class="mg-ev" :class="{ long: isLong(e), cont: cont(e, x.d), goes: goes(e, x.d), task: e.task, past: dimmed(span(e).e), lifted: dd.drag.value?.ev === e, movable: !compact && canMove?.(e) }"

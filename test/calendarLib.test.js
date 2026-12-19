@@ -37,3 +37,23 @@ test("a day grid never opens with an event cut at the top (D-21)", () => {
   assert.equal(openAt([{ top: 480, height: 600 }], 800, 240), 800); // 8:00-18:00 at 13:20, a 4h screen
   assert.equal(openAt([{ top: 750, height: 60 }, { top: 0, height: 900 }], 800, 600), 750);
 });
+
+// dayMap (every day's events in one pass) gives each day exactly what eventsOn gives it, in the same order:
+// timed, overnight, ending at midnight, zero-length, whole-day and many-day events, across a clock change.
+test("dayMap matches eventsOn day by day", async () => {
+  const { dayMap, eventsOn, addDays, startOfDay, dayKey } = await import("../src/lib/calendar.js");
+  let seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const from = startOfDay(new Date(2026, 2, 1).getTime()), days = 90, list = [];
+  for (let i = 0; i < 400; i++) {
+    const d = addDays(from, Math.floor(rnd() * days) - 10), kind = i % 6;
+    if (kind === 0) list.push({ allDay: true, day: dayKey(d), endDay: dayKey(addDays(d, 1 + (i % 4))), at: d, title: "Whole " + i, so: i % 3, pri: i % 4 });
+    else if (kind === 1) { const at = d + 22 * 3600_000; list.push({ at, end: at + 5 * 3600_000, title: "Night " + i }); }
+    else if (kind === 2) { const at = d + 23 * 3600_000; list.push({ at, end: addDays(d, 1), title: "To midnight " + i }); }
+    else if (kind === 3) { const at = d + 9 * 3600_000; list.push({ at, end: at, title: "Moment " + i }); }
+    else if (kind === 4) { const at = d + 8 * 3600_000; list.push({ at, end: at + 3 * 86_400_000, title: "Trip " + i }); }
+    else { const at = d + Math.floor(rnd() * 20) * 3600_000; list.push({ at, end: at + 3600_000, title: (i % 2 ? "B" : "A") + " meeting" }); }
+  }
+  const to = addDays(from, days), map = dayMap(list, from, to);
+  for (let d = from; d < to; d = addDays(d, 1)) assert.deepEqual((map.get(d) ?? []).map((e) => e.title), eventsOn(list, d).map((e) => e.title), new Date(d).toDateString());
+  assert.equal([...map.keys()].some((d) => d < from || d >= to), false);
+});

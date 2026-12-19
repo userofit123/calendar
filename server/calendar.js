@@ -268,12 +268,9 @@ export function createCalendar(dir, opts = {}) {
 
   // Events grouped by UID, so each shown event knows its notes and whether it repeats.
   // budget: { left, ms } shared by one look at all calendars; only the time spent working out repeats counts.
-  function expand(text, from, to, budget, extra = () => ({})) {
+  function expand(text, from, to, budget, extra = () => ({}), groups = grouped(text)) {
     const t0 = Date.now();
     budget.until = t0 + Math.max(0, budget.ms);
-    const { events } = parseIcs(text);
-    const groups = new Map();
-    for (const e of events) { const k = e.uid ?? newId(); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(e); }
     const out = [];
     for (const [uid, list] of groups) {
       const master = list.find((e) => !e.recurrenceId) ?? list[0];
@@ -283,6 +280,32 @@ export function createCalendar(dir, opts = {}) {
     return out;
   }
   const work = () => ({ left: WORK_STEPS, ms: WORK_MS });
+  function grouped(text) {
+    const { events } = parseIcs(text);
+    const groups = new Map();
+    for (const e of events) { const k = e.uid ?? newId(); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(e); }
+    return groups;
+  }
+  // A web link's or holiday list's text is read once, not on every look: its events grouped when the text is first
+  // seen, and the times worked out for each stretch of days asked for, until the text changes (audit 2026-12-19: 24ms
+  // a look for a big holiday list, three looks a screen, and every minute for reminders; on the phone's own account
+  // that ran on the screen's thread). A stretch cut short by the time limit isn't kept.
+  const texts = new Map(); // text → { groups, spans: Map(`from:to` → events) }
+  function expandKept(text, from, to, budget) {
+    let t = texts.get(text);
+    if (!t) {
+      t = { groups: grouped(text), spans: new Map() };
+      texts.set(text, t);
+      while (texts.size > 24) texts.delete(texts.keys().next().value);
+    } else { texts.delete(text); texts.set(text, t); } // (the newest at the end: the oldest go first)
+    const k = `${from}:${to}`;
+    let out = t.spans.get(k);
+    if (!out) {
+      out = expand(text, from, to, budget, undefined, t.groups);
+      if (budget.left >= 0) { t.spans.set(k, out); while (t.spans.size > 12) t.spans.delete(t.spans.keys().next().value); }
+    }
+    return out;
+  }
 
   // A link's text: an iCalendar file with events in it, or a reason it isn't one.
   async function linkText(src) {
@@ -356,7 +379,7 @@ export function createCalendar(dir, opts = {}) {
     const now = src.kind === "holiday" ? HOLIDAYS.find((h) => h.id === src.holiday)?.url : null;
     return keep(`${u}:${src.id}:`, linkMs, () => linkText(now ? { ...src, url: now } : src), fresh);
   }
-  const listOf = (src, value, from, to, budget) => (typeof value === "string" ? expand(value, from, to, budget)
+  const listOf = (src, value, from, to, budget) => (typeof value === "string" ? expandKept(value, from, to, budget)
     : value.filter((e) => (e.end ?? e.at) >= from - 86400_000 && e.at < to + 86400_000));
 
   // Why a calendar couldn't be read, as a code the browser puts into words.

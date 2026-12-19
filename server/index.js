@@ -4,6 +4,7 @@ import http from "node:http";
 import https from "node:https";
 import fs from "node:fs";
 import crypto from "node:crypto";
+import zlib from "node:zlib";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createAuth } from "./auth.js";
@@ -89,9 +90,44 @@ const fromApp = (req) => !req.headers.origin || APP_ORIGINS.has(req.headers.orig
 // Other apps sending their events (POST /api/calendar/feed) prove who they are with the calendar's own key.
 const byKey = { "POST /api/calendar/feed": (req) => calendar.feedKeyOk(req) };
 
+// Sent smaller when the asker takes it (brotli, else gzip): a list of events is a fifteenth of its size that way, which
+// counts on a phone's mobile data (audit 2026-12-19). A GET answer carries a tag of its content, so a look that would
+// bring back the same (the 2-minute look) is answered "not modified" with nothing in it, and the asker's own copy used.
+// (`at`, the moment it was sent, isn't part of the tag: it differs every time and says nothing new.)
+const packed = (req) => { const a = String(req?.headers["accept-encoding"] ?? ""); return /\bbr\b/.test(a) ? "br" : /\bgzip\b/.test(a) ? "gzip" : null; };
+function pack(how, buf) {
+  return how === "br" ? zlib.brotliCompressSync(buf, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 5, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: buf.length } })
+    : zlib.gzipSync(buf, { level: 6 });
+}
 function send(res, code, data) {
-  res.writeHead(code, { "content-type": "application/json", "cache-control": "no-store", ...CORS });
-  res.end(JSON.stringify(data));
+  const req = res.req, body = Buffer.from(JSON.stringify(data));
+  const head = { "content-type": "application/json", "cache-control": "no-store", vary: "accept-encoding", ...CORS };
+  if (code === 200 && req?.method === "GET" && body.length > 1024) {
+    const plain = data && typeof data === "object" && !Array.isArray(data) && "at" in data ? JSON.stringify({ ...data, at: 0 }) : body;
+    const tag = `"${crypto.createHash("sha1").update(plain).digest("base64url").slice(0, 22)}"`;
+    // (kept by the asker, but asked about each time: no-cache, not no-store, or there is nothing to tag)
+    Object.assign(head, { etag: tag, "cache-control": "private, no-cache" });
+    if (req.headers["if-none-match"] === tag) { delete head["content-type"]; res.writeHead(304, head); return res.end(); }
+  }
+  const how = body.length > 1024 ? packed(req) : null;
+  if (how) { head["content-encoding"] = how; res.writeHead(code, head); return res.end(pack(how, body)); }
+  res.writeHead(code, head);
+  res.end(body);
+}
+// The app's own files, packed once each (by their name and when they last changed) and kept: they are built once and
+// sent many times (the script: 433 KB as it is, 129 KB packed).
+const PACKS = new Set([".html", ".js", ".css", ".svg", ".json", ".webmanifest", ".txt", ".map"]);
+const filePacks = new Map();
+function packedFile(file, how) {
+  const st = fs.statSync(file), k = `${how}:${file}:${st.mtimeMs}:${st.size}`;
+  let buf = filePacks.get(k);
+  if (!buf) {
+    const raw = fs.readFileSync(file);
+    buf = how === "br" ? zlib.brotliCompressSync(raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 11, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: raw.length } }) : zlib.gzipSync(raw, { level: 9 });
+    for (const old of filePacks.keys()) if (old.startsWith(`${how}:${file}:`)) filePacks.delete(old);
+    filePacks.set(k, buf);
+  }
+  return buf;
 }
 
 const routes = {
@@ -164,11 +200,13 @@ const server = (TLS ? (h) => https.createServer({ ...TLS, minVersion: "TLSv1.2" 
     return res.end("The app isn't built yet. Run `npm run build` (or use `npm run dev` while working on it).");
   }
   const html = file.endsWith(".html");
-  res.writeHead(200, { "content-type": TYPES[path.extname(file)] ?? "application/octet-stream", "x-content-type-options": "nosniff",
+  const how = PACKS.has(path.extname(file)) && fs.statSync(file).size > 1024 ? packed(req) : null;
+  res.writeHead(200, { ...(how ? { "content-encoding": how, vary: "accept-encoding" } : {}), "content-type": TYPES[path.extname(file)] ?? "application/octet-stream", "x-content-type-options": "nosniff",
     ...(html ? { "content-security-policy": CSP + "; frame-ancestors 'none'", "referrer-policy": "same-origin" } : {}),
     ...(TLS ? { "strict-transport-security": "max-age=31536000" } : {}),
     // the page itself must never be cached, or a new version never arrives; built files have hashed names
     "cache-control": html || file.endsWith("sw.js") ? "no-cache" : url.pathname.includes("/assets/") ? "public, max-age=31536000, immutable" : "public, max-age=3600" });
+  if (how) { try { return res.end(packedFile(file, how)); } catch { return res.destroy(); } }
   fs.createReadStream(file).on("error", () => res.destroy()).pipe(res);
 });
 // LISTEN_HOST: the desktop app keeps its own server to this computer (127.0.0.1). Unset: every address.

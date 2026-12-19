@@ -167,6 +167,30 @@ export const isLong = (ev) => ev.allDay || span(ev).e - span(ev).s >= DAY;
 // A day's events: whole-day ones first, in the order of their calendars (as dragged in the sidebar; so), a Priore task
 // by its priority (pri) within its calendar; then the rest by time.
 export const byPlace = (a, b) => (a.so ?? 99) - (b.so ?? 99) || (a.pri ?? 4) - (b.pri ?? 4);
+// Every day's events at once, for a view of many days: a Map from a day's start to its list, in eventsOn's order.
+// One pass over the events (a long one goes in each day it covers), instead of a pass per day; each event's times
+// are worked out once. from, to: only the days in [from, to) (a long event that runs for years stays cheap).
+export function dayMap(list, from = -Infinity, to = Infinity) {
+  const by = new Map(), info = new Map();
+  for (const ev of list) {
+    const { s, e } = span(ev), long = ev.allDay || e - s >= DAY;
+    info.set(ev, { s, long, title: ev.title ?? "" });
+    // the days onDay would say yes to: its first day always, then each day it hasn't ended by
+    let d = startOfDay(s);
+    if (d < from) d = from > e ? d : startOfDay(from);
+    for (; d < to && (d === startOfDay(s) || d < e); d = addDays(d, 1)) {
+      if (d < from) continue;
+      const day = by.get(d);
+      if (day) day.push(ev); else by.set(d, [ev]);
+    }
+  }
+  const order = (a, b) => {
+    const x = info.get(a), y = info.get(b);
+    return (y.long - x.long) || (x.long ? byPlace(a, b) : 0) || x.s - y.s || x.title.localeCompare(y.title);
+  };
+  for (const day of by.values()) if (day.length > 1) day.sort(order);
+  return by;
+}
 export const eventsOn = (list, d) => list.filter((e) => onDay(e, d)).sort((a, b) => (isLong(b) - isLong(a)) || (isLong(a) ? byPlace(a, b) : 0) || span(a).s - span(b).s || (a.title ?? "").localeCompare(b.title ?? ""));
 
 // Which day of a long event d is, and how many days it covers: [n, of] (whole days, so a clock change doesn't count).
