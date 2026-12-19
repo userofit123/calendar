@@ -24,8 +24,8 @@ if (!fs.existsSync("/data/calendar.json")) {
   const day = (n) => { const d = new Date(monday); d.setDate(monday.getDate() + n); return d; };
   const at = (n, h, m = 0) => { const d = day(n); d.setHours(h, m); return d.getTime(); };
   const ymd = (n) => { const d = day(n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
-  const add = (cal, e, repeat = "none") => {
-    const uid = `${crypto.randomUUID?.() ?? Math.random().toString(36).slice(2)}@calendar-app`;
+  const add = (cal, e, repeat = "none", own = null) => {
+    const uid = own ?? `${crypto.randomUUID?.() ?? Math.random().toString(36).slice(2)}@calendar-app`;
     seed(`${cal.url}${uid.replace(/@/, "-")}.ics`, newEvent(uid, { where: "", notes: "", ...e }, { repeat, tz }));
   };
   add(work, { title: "Team meeting", at: at(0, 10), end: at(0, 10, 45) }, "weekly");
@@ -37,6 +37,9 @@ if (!fs.existsSync("/data/calendar.json")) {
   add(personal, { title: "Lunch with a friend", at: at(4, 12, 30), end: at(4, 13, 30) });
   add(personal, { title: "Weekend trip", notes: "Pack the night before.", allDay: true, day: ymd(12), endDay: ymd(14) });
   add(personal, { title: "Dentist", at: at(10, 9), end: at(10, 9, 30) });
+  // as a Motus calendar link sends them (EventPanel.vue shows them as tiles)
+  add(personal, { title: "Morning walk", notes: "42 min · 5210 steps", at: at(5, 8), end: at(5, 8, 42) }, "none", "activity-demo1@motus");
+  add(personal, { title: "Upper body", notes: "50 min · 14 sets", at: at(6, 17), end: at(6, 17, 50) }, "none", "workout-demo1@motus");
 }
 
 const json = (status, data) => new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json" } });

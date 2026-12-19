@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onMounted, ref } from "vue";
+import { computed, nextTick, onMounted, ref, watch } from "vue";
 import Icon from "../Icon.vue";
 import { addDays, addMonths, monthDays, startOfDay, weekStart } from "../../lib/calendar.js";
 import { useBack } from "../../core/back.js";
@@ -37,6 +37,14 @@ function outside() {
 
 const MONTHS = Array.from({ length: 12 }, (_, i) => new Date(2023, i, 1).toLocaleDateString(undefined, { month: "short" }));
 const monthIs = (i) => new Date(month.value).getMonth() === i;
+const yearText = ref("");
+watch(year, (y) => (yearText.value = String(y)), { immediate: true });
+// a typed year, 1900 to 2200: that year's same month; anything else puts the year back
+function typedYear() {
+  const y = Number(yearText.value);
+  if (!/^\d{4}$/.test(yearText.value) || y < 1900 || y > 2200 || y === year.value) { yearText.value = String(year.value); return; }
+  setYear(y - year.value);
+}
 function setYear(n) { const d = new Date(month.value); d.setFullYear(d.getFullYear() + n); month.value = d.getTime(); emit("go", startOfDay(d.getTime()), "month"); }
 function setMonth(i) { const d = new Date(month.value); d.setDate(1); d.setMonth(i); month.value = d.getTime(); focusDay.value = d.getTime(); emit("go", d.getTime(), "month"); }
 function shift(n) { month.value = addMonths(month.value, n); focusDay.value = addMonths(focusDay.value, n); }
@@ -66,7 +74,8 @@ function keys(e) {
       <div ref="pop" class="pdp pp glass-pop" role="dialog" aria-label="Go to a date" :style="pos" @keydown="keys">
         <div class="pdp-head pp-year">
           <button type="button" class="pdp-nav" aria-label="Previous year" @click="setYear(-1)"><Icon name="chevronl" :size="14" /></button>
-          <b>{{ year }}</b>
+          <!-- the year can be typed: Enter or leaving it goes there, Esc puts it back, ↑ ↓ step a year -->
+          <input class="pp-yin" :value="yearText" inputmode="numeric" pattern="[0-9]*" maxlength="4" aria-label="Year" @input="yearText = $event.target.value.replace(/\D/g, '')" @keydown.enter.prevent="typedYear($event)" @keydown.esc.stop.prevent="yearText = String(year); $event.target.blur()" @keydown.up.prevent="setYear(1)" @keydown.down.prevent="setYear(-1)" @blur="typedYear" @focus="$event.target.select()" />
           <button type="button" class="pdp-nav" aria-label="Next year" @click="setYear(1)"><Icon name="chevron" :size="14" /></button>
         </div>
         <div class="pp-months" role="group" :aria-label="`Months of ${year}`">
@@ -88,7 +97,10 @@ function keys(e) {
 /* (the look is the due date picker's, PrioreDue.vue: .pdp-*) */
 .pp-catch { position: fixed; inset: 0; z-index: calc(var(--z-ask) + 1); }
 .pp-catch.pp-leave-active { pointer-events: none; }
-.pp-year b { text-align: center; }
+/* the year: looks like the heading until it has the focus, then a field */
+.pp-yin { all: unset; box-sizing: border-box; width: 6ch; justify-self: center; padding: 2px 6px; border-radius: var(--r-sm); text-align: center; font: inherit; font-weight: var(--fw-bold); color: var(--tx); cursor: text; font-variant-numeric: tabular-nums; }
+@media (hover: hover) and (pointer: fine) { .pp-yin:hover { box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--tx) 30%, transparent); } }
+.pp-yin:focus { box-shadow: 0 0 0 1px var(--acc), 0 0 0 4px color-mix(in srgb, var(--acc) 22%, transparent); background: var(--fill); }
 .pp-months { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; padding-bottom: 10px; border-bottom: 1px solid var(--ol); }
 .pp-months .pdp-chip { text-align: center; }
 .pp-foot { display: flex; justify-content: center; padding-top: 2px; }
