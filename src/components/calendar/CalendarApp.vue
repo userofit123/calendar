@@ -200,14 +200,21 @@ let every;
 const again = () => { if (document.visibilityState === "visible") load(); };
 onMounted(() => { every = setInterval(again, 2 * 60_000); document.addEventListener("visibilitychange", again); });
 onBeforeUnmount(() => { clearInterval(every); document.removeEventListener("visibilitychange", again); });
-const shownSources = computed(() => (sources.value ?? []));
+// The calendars in groups by where they come from, in the order of the tabs that add them (Settings > Calendars:
+// a calendar server, holidays, a web link, Priore, other apps), each group in the order its calendars were put in.
+const GROUPS = [["dav", "Calendar server"], ["holiday", "Holidays"], ["ics", "Web links"], ["focus", "Priore"], ["feed", "Other apps"]];
+const groupOf = (s) => { const i = GROUPS.findIndex(([k]) => k === s.kind); return i < 0 ? GROUPS.length : i; };
+const shownSources = computed(() => (sources.value ?? []).map((s, i) => [s, i]).sort((a, b) => groupOf(a[0]) - groupOf(b[0]) || a[1] - b[1]).map(([s]) => s));
 // The calendars' order (a day's whole-day events show in it): rows dragged into place in the sidebar.
 const listEl = ref(null);
 const srcDrag = useListDrag({
   rows: () => [...(listEl.value?.querySelectorAll(".cal-src[data-id]") ?? [])],
   drop: async (id, index) => {
-    const was = sources.value, rest = was.filter((x) => x.id !== id), moved = was.find((x) => x.id === id);
+    const was = sources.value, shown = shownSources.value, rest = shown.filter((x) => x.id !== id), moved = shown.find((x) => x.id === id);
     if (!moved) return;
+    // (a calendar moves within its own group)
+    const g = groupOf(moved), first = rest.findIndex((x) => groupOf(x) === g), after = rest.filter((x) => groupOf(x) <= g).length;
+    index = Math.max(first < 0 ? after : first, Math.min(index, after));
     const next = [...rest.slice(0, index), moved, ...rest.slice(index)];
     if (next.every((x, i) => x === was[i])) return;
     sources.value = next;
@@ -217,15 +224,14 @@ const srcDrag = useListDrag({
 });
 // the rows as shown while dragging: the dragged one hidden in its place, a slot where it would go
 const srcRows = computed(() => {
-  const list = shownSources.value, x = srcDrag.drag.value;
-  if (!x) return list.map((s) => ({ s }));
-  const out = [];
-  let n = 0;
+  const list = shownSources.value, x = srcDrag.drag.value, out = [];
+  let n = 0, g = -1;
   for (const s of list) {
-    if (s.id !== x.id && n++ === x.index) out.push({ slot: true });
-    out.push({ s, lifted: s.id === x.id });
+    if (groupOf(s) !== g) { g = groupOf(s); out.push({ head: GROUPS[g]?.[1] ?? "Other", key: "h" + g }); }
+    if (x && s.id !== x.id && n++ === x.index) out.push({ slot: true });
+    out.push({ s, lifted: x && s.id === x.id });
   }
-  if (x.index >= n) out.push({ slot: true });
+  if (x && x.index >= n) out.push({ slot: true });
   return out;
 });
 const noToggle = (e) => { if (srcDrag.quiet()) { e.preventDefault(); e.stopPropagation(); } };
@@ -846,8 +852,9 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
       <section ref="listEl" class="cal-list" aria-labelledby="cal-yours">
         <h3 id="cal-yours">Calendars</h3>
         <p v-if="!sources" class="w-loading"><i class="sk" /><i class="sk" /></p>
-        <template v-for="{ s, slot, lifted } in srcRows" :key="slot ? 'slot' : s.id">
-          <div v-if="slot" class="cal-slot" data-list-slot aria-hidden="true"></div>
+        <template v-for="{ s, slot, lifted, head, key } in srcRows" :key="slot ? 'slot' : head ? key : s.id">
+          <h4 v-if="head" class="cal-group">{{ head }}</h4>
+          <div v-else-if="slot" class="cal-slot" data-list-slot aria-hidden="true"></div>
           <template v-else>
           <div class="cal-src" :data-id="s.id" :class="{ off: s.hidden, lifted }" title="Drag to change the order" @pointerdown="srcDrag.down(s.id, $event)" @click.capture="noToggle">
             <label>
