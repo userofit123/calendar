@@ -145,18 +145,21 @@ function fitBar() {
     nowNeeds = hi - lo; // with this view's name (its box is as wide as the view's longest: it doesn't change from page to page)
     bar.style.width = "";
   }
-  const bs = getComputedStyle(bar), two = grid || oneNeeds > bar.clientWidth - parseFloat(bs.paddingLeft) - parseFloat(bs.paddingRight) + 0.5;
+  const bs = getComputedStyle(bar), pl = parseFloat(bs.paddingLeft), pr = parseFloat(bs.paddingRight);
+  const rtl = bs.direction === "rtl", [l0, r0] = rtl ? [sides[1], sides[0]] : sides, l = l0 + Math.max(0, pl - pr), r = r0 + Math.max(0, pr - pl);
+  // one line only where the period can still sit in the bar's middle (the shorter side made up to the longer, R);
+  // otherwise two lines, where it does
+  const two = grid || oneNeeds + Math.abs(r - l) > bar.clientWidth - pl - pr + 0.5;
   bar.classList.toggle("two", two);
   barTwo.value = two;
   // The period in the bar's middle (calendar.css: the arrows' auto margins share out the free room either side of it):
   // the shorter side gets the difference as a margin, as far as the room allows. (Left and right on the screen: in
   // right-to-left the start is on the right.)
   if (!grid && !two) {
-    const room = bar.clientWidth - parseFloat(bs.paddingLeft) - parseFloat(bs.paddingRight) - nowNeeds;
+    const room = bar.clientWidth - pl - pr - nowNeeds;
     // (the bar's own padding counts too where it's wider on one side: the desktop app's window buttons sit in it, and
     // the name is in the middle of the whole bar, not of what's left beside them, R)
-    const pl = parseFloat(bs.paddingLeft), pr = parseFloat(bs.paddingRight);
-    const rtl = bs.direction === "rtl", [l0, r0] = rtl ? [sides[1], sides[0]] : sides, l = l0 + Math.max(0, pl - pr), r = r0 + Math.max(0, pr - pl), d = Math.min(Math.abs(r - l), Math.max(0, room));
+    const d = Math.min(Math.abs(r - l), Math.max(0, room));
     bar.style.setProperty("--bal-l", `${r > l ? d : 0}px`); bar.style.setProperty("--bal-r", `${l > r ? d : 0}px`);
   } else if (!searching.value) { bar.style.setProperty("--bal-l", "0px"); bar.style.setProperty("--bal-r", "0px"); }
   // in two lines, the first line's middle: as much room after Forward (calendar.css, .cal-bar.two::after) as the
