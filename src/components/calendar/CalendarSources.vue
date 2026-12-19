@@ -1,6 +1,7 @@
 <script setup>
 import { defaultCal, setDefaultCal } from "../../core/defaultCal.js";
 import SelectBox from "../fields/SelectBox.vue";
+import { candlesUrl, CANDLE_MINUTES } from "../../lib/candles.js";
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { call, api, serverBase } from "../../core/server.js";
 import Icon from "../Icon.vue";
@@ -148,6 +149,20 @@ async function add(body) {
   }
   finally { busy.value = false; }
 }
+// Candle-lighting for a place: found on the map service (server/geo.js), then Hebcal's link for it (lib/candles.js),
+// in your own time zone
+const candles = reactive({ place: "", minutes: 18, err: "" });
+async function addCandles() {
+  candles.err = "";
+  const place = candles.place.trim();
+  if (!place) return;
+  let found = null;
+  try { found = (await call(`geo?q=${encodeURIComponent(place)}`)).found; } catch {}
+  if (!found) { candles.err = `Couldn't find “${place}”. Try the city's name, or the city and country.`; return; }
+  const tzid = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const url = candlesUrl({ lat: found.lat, lon: found.lon, tzid, minutes: candles.minutes });
+  if (await add({ kind: "ics", name: `Candle-lighting · ${place}`.slice(0, 60), url })) candles.place = "";
+}
 async function addLink() { if (await add({ kind: "ics", name: link.name, url: link.url.trim() })) Object.assign(link, { name: "", url: "" }); }
 async function addFocus() { if (await add({ kind: "focus", url: focus.url.trim(), key: focus.key.trim() })) { focus.key = ""; loadKeys(); } }
 // Priore keys typed before: one press adds that account's tasks. Several accounts are fine.
@@ -273,6 +288,14 @@ onMounted(() => { load(); loadServers(); loadKeys(); });
           </div>
           <p v-if="allCountries && !shownHolidays.length" class="cs-hint">No country by that name.</p>
           <button v-if="!allCountries" class="btn ghost sm" @click="allCountries = true"><Icon name="plus" :size="14" />Other countries</button>
+          <form class="cs-candles cs-form" @submit.prevent="addCandles">
+            <b>Shabbat and holiday candle-lighting</b>
+            <p class="cs-hint">Candle-lighting and Havdalah times for a city, in your time zone. Times from Hebcal.com.</p>
+            <label><span>City</span><input v-model="candles.place" placeholder="Like Jerusalem" maxlength="80" autocomplete="off" /></label>
+            <label><span>Minutes before sunset</span><SelectBox v-model="candles.minutes" :options="CANDLE_MINUTES.map((m) => [m, `${m} minutes`])" label="Minutes before sunset" /></label>
+            <p v-if="candles.err" class="srv-err" role="alert">{{ candles.err }}</p>
+            <button class="btn filled sm" :disabled="busy || !candles.place.trim()">Add</button>
+          </form>
         </div>
 
         <form v-else-if="tab === 'link'" class="cs-pane cs-form" @submit.prevent="addLink">
