@@ -80,7 +80,7 @@
 /* search, Refresh and the calendars' button sit on the right, beside the views: search takes the free room before it,
    so the views after them don't share it (the second line's break sits between them, so not a "+" here) */
 .cal-bar > :is(.cal-find, .cal-refresh, .cal-set) ~ .cal-views { margin-inline-start: 0; }
-.cal-set, .cal-cals, .cal-refresh { flex: none; }
+.cal-set, .cal-cals, .cal-refresh, .cal-wrev { flex: none; }
 .cal-q { flex: 1 1 200px; min-width: 0; display: flex; align-items: center; gap: 8px; height: 36px; margin-inline-start: 4px; padding: 0 2px 0 12px; border-radius: 999px; background: var(--fill); color: var(--tx2); }
 .cal-q { transition: box-shadow var(--dur-1) ease; }
 /* Search. On a wide bar the box takes the period's place; on a narrow one it takes the search button's (below) */
@@ -129,7 +129,7 @@
 .cal-minihead { display: flex; align-items: center; gap: 2px; min-height: 32px; }
 .cal-minihead b { flex: 1; min-width: 0; text-align: center; font-size: var(--fs-small); font-weight: var(--fw-medium); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cal-minihead .ib { width: 30px; height: 30px; flex: none; color: var(--tx2); }
-.cal-list { display: grid; gap: 2px; }
+.cal-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; } /* (a long calendar name ends in "…" inside the sidebar, not past its edge) */
 /* the calendars' groups (CalendarApp.vue, GROUPS): a quiet name over each */
 .cal-group { margin: 10px 0 2px; padding-inline: 4px; font-size: var(--fs-label); font-weight: var(--fw-medium); color: var(--tx3); }
 .cal-list h3 + .cal-group { margin-top: 0; }
@@ -137,7 +137,7 @@
 .cal-list .btn { justify-self: start; margin-top: 8px; margin-inline-start: -8px; padding-inline-start: 8px; }
 .cal-list .btn + .btn { margin-top: 0; }
 .cal-list .w-loading .sk { display: block; height: 18px; margin: 11px 0; border-radius: var(--r-xs); }
-.cal-src { display: flex; align-items: center; gap: 4px; min-height: 40px; padding: 0 2px 0 8px; margin: 0 -8px; border-radius: var(--r-sm); font-size: var(--fs-body); transition: background-color var(--dur-1) var(--ease-out); }
+.cal-src { min-width: 0; display: flex; align-items: center; gap: 4px; min-height: 40px; padding: 0 2px 0 8px; margin: 0 -8px; border-radius: var(--r-sm); font-size: var(--fs-body); transition: background-color var(--dur-1) var(--ease-out); }
 .cal-src label { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; min-height: 40px; cursor: pointer; }
 .cal-src span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cal-src.off span { color: var(--tx2); }
@@ -724,7 +724,7 @@ html.phone .cw-login > * { flex: 1 1 100%; }
 .cal-bar:where(.two):has(.cal-q) .cal-views { display: none; }
 :where(.cal-bar.two) .cal-views { order: 2; flex: 1 1 200px; display: flex; min-width: 0; margin: 0; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
 :where(.cal-bar.two) .cal-q { order: 3; margin: 0; }
-:where(.cal-bar.two) :is(.cal-find, .cal-refresh) { order: 3; margin-inline-start: 0; }
+:where(.cal-bar.two) :is(.cal-find, .cal-wrev, .cal-refresh) { order: 3; margin-inline-start: 0; }
 :where(.cal-bar.two) :is(.cal-cals, .cal-set) { order: 4; }
 :where(.cal-bar.two) .cal-new { order: 5; width: 36px; height: 36px; padding: 0; justify-content: center; }
 :where(.cal-bar.two) .cal-new span { display: none; }
@@ -794,7 +794,7 @@ html.frameless .cal-bar:dir(rtl) { padding-inline-end: 14px; padding-left: calc(
   /* Search at the end of the period's line, as far into the edge as the sidebar's button at its start; Today just
      before it (its place kept: the arrows stay put). No refresh button: a pull down on the view refreshes (CalendarApp.vue:
      pullMove), and the sidebar has its Refresh */
-  .cal-refresh { display: none; }
+  .cal-refresh, .cal-wrev { display: none; } /* (the week review is in the sidebar here) */
   .cal-find { grid-area: today; justify-self: end; margin: 0; margin-inline-end: -8px; }
   .cal-today { grid-area: today; justify-self: end; margin-inline-end: calc(36px - 8px + 4px); }
   /* the list widget (no views): its period is a two-month range, too long to leave Today room at the end of the first

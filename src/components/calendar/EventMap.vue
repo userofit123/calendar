@@ -3,55 +3,71 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import Icon from "../Icon.vue";
 import { call } from "../../core/server.js";
 import { useBack } from "../../core/back.js";
+import { placeOf, rememberPlace, loadLeaflet, tilesFor } from "../../core/places.js";
 
 // An event's place on a small map, under the place in the event panel (EventPanel.vue). The place's words become a
-// point once, on the Calendar server (server/geo.js: OpenStreetMap's Nominatim). Enlarge opens it over the whole app;
+// point once, on the Calendar server (server/geo.js: OpenStreetMap's Nominatim), and the point is kept here too
+// (core/places.js), so a place seen before shows its map at once. Enlarge opens it in a popup over the app;
 // Navigate hands it to a map app: on Android the phone asks which (Google Maps, Waze...), elsewhere a choice of three
 // sites. A place that isn't found keeps its words and Navigate, with no map.
 const props = defineProps({ place: { type: String, required: true } });
-const point = ref(null); // { lat, lon, label }
+const point = ref(null); // { lat, lon, label, approx }
 const state = ref("wait"); // wait | ok | none | off (the map service didn't answer)
 const small = ref(null), big = ref(null), full = ref(null);
 const large = ref(false), choosing = ref(false);
-let L = null, maps = [];
+let mini = null, wide = null;
 
+const zoom = () => (point.value?.approx ? 14 : 15);
 async function draw(el, interactive) {
-  if (!el || !point.value) return;
-  L ??= (await Promise.all([import("leaflet"), import("leaflet/dist/leaflet.css")]))[0].default;
+  if (!el || !point.value) return null;
+  const L = await loadLeaflet();
+  if (!el.isConnected) return null;
   const { lat, lon } = point.value;
+  // the big map opens at the small one's zoom, so the tiles it already has show at once
   const m = L.map(el, { zoomControl: interactive, dragging: interactive, scrollWheelZoom: interactive, touchZoom: interactive, doubleClickZoom: interactive,
-    boxZoom: false, keyboard: interactive, attributionControl: true }).setView([lat, lon], point.value.approx ? (interactive ? 15 : 14) : interactive ? 16 : 15);
+    boxZoom: false, keyboard: interactive, attributionControl: true, fadeAnimation: false }).setView([lat, lon], zoom());
   m.attributionControl.setPrefix(false);
-  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap" }).addTo(m);
+  const t = tilesFor(document.documentElement.dataset.mode === "dark");
+  L.tileLayer(t.url, { ...t.opts, keepBuffer: interactive ? 4 : 1 }).addTo(m);
   L.circleMarker([lat, lon], { radius: 8, weight: 3, color: "#fff", fillColor: getComputedStyle(el).getPropertyValue("--acc").trim() || "#2a8f8a", fillOpacity: 1 }).addTo(m);
-  maps.push(m);
   return m;
 }
+function drop() { mini?.remove(); mini = null; wide?.remove(); wide = null; }
 async function find() {
-  state.value = "wait"; point.value = null;
-  maps.forEach((m) => m.remove()); maps = [];
+  drop();
+  loadLeaflet(); // the map's code loads while the place is looked up, not after
+  const known = placeOf(props.place);
+  point.value = known?.found ?? null;
+  state.value = known ? (point.value ? "ok" : "none") : "wait";
+  if (known) { await nextTick(); mini = await draw(small.value, false); if (known.fresh) return; }
+  const asked = props.place;
   try {
-    const r = await call(`geo?q=${encodeURIComponent(props.place)}`);
-    point.value = r?.found ?? null;
-    state.value = point.value ? "ok" : r?.error ? "off" : "none";
-  } catch { point.value = null; state.value = "off"; }
+    const r = await call(`geo?q=${encodeURIComponent(asked)}`);
+    if (asked !== props.place) return;
+    if (r?.error) { if (!known) { point.value = null; state.value = "off"; } return; }
+    const found = r?.found ?? null;
+    rememberPlace(asked, found);
+    const same = known && JSON.stringify(known.found) === JSON.stringify(found);
+    if (same) return;
+    point.value = found; state.value = found ? "ok" : "none";
+  } catch { if (!known && asked === props.place) { point.value = null; state.value = "off"; } return; }
+  drop();
   await nextTick();
-  draw(small.value, false);
+  mini = await draw(small.value, false);
 }
 onMounted(find);
 watch(() => props.place, find);
-onBeforeUnmount(() => maps.forEach((m) => m.remove()));
+onBeforeUnmount(drop);
 
 async function enlarge() {
   large.value = true;
   await nextTick();
   full.value?.focus({ preventScroll: true });
-  draw(big.value, true);
+  wide = await draw(big.value, true);
 }
 function shrink() {
-  const m = maps.pop();
-  if (maps.length) m?.remove(); else maps.push(m); // (the small one stays)
-  large.value = false;
+  wide?.remove(); wide = null;
+  large.value = false; choosing.value = false;
 }
 useBack(() => large.value, shrink);
 
@@ -95,17 +111,19 @@ function go(href) {
       </div>
     </div>
     <Teleport to="body">
-      <Transition name="fade">
-        <div v-if="large" ref="full" class="em-full" role="dialog" tabindex="-1" :aria-label="`Map of ${place}`" @keydown.esc.stop.prevent="shrink">
-          <header class="em-full-top">
-            <b dir="auto">{{ place }}</b>
-            <button type="button" class="btn tonal sm" @click="navigate"><Icon name="navigate" :size="15" />Navigate</button>
-            <button type="button" class="ib sm" aria-label="Close the map" data-tip="Close (Esc)" @click="shrink"><Icon name="close" :size="18" /></button>
-          </header>
-          <div v-if="choosing" class="em-ways em-full-ways" role="menu">
-            <button v-for="w in ways" :key="w.name" type="button" role="menuitem" class="btn tonal sm" @click="go(w.href)">{{ w.name }}<Icon name="external" :size="13" /></button>
+      <Transition name="em-pop">
+        <div v-if="large" class="em-scrim" @pointerdown.self="shrink">
+          <div ref="full" class="em-full" role="dialog" aria-modal="true" tabindex="-1" :aria-label="`Map of ${place}`" @keydown.esc.stop.prevent="shrink">
+            <header class="em-full-top">
+              <button type="button" class="ib sm" aria-label="Close the map" data-tip="Close (Esc)" @click="shrink"><Icon name="close" :size="18" /></button>
+              <b dir="auto">{{ place }}</b>
+              <button type="button" class="btn tonal sm" :aria-expanded="phone ? null : choosing" @click="navigate"><Icon name="navigate" :size="15" />Navigate</button>
+            </header>
+            <div v-if="choosing" class="em-ways em-full-ways" role="menu">
+              <button v-for="w in ways" :key="w.name" type="button" role="menuitem" class="btn tonal sm" @click="go(w.href)">{{ w.name }}<Icon name="external" :size="13" /></button>
+            </div>
+            <div ref="big" class="em-full-map"></div>
           </div>
-          <div ref="big" class="em-full-map"></div>
         </div>
       </Transition>
     </Teleport>
@@ -126,11 +144,21 @@ function go(href) {
 .em-acts { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .em-note { margin: 0; color: var(--tx2); font-size: var(--fs-small); }
 .em-ways { display: flex; flex-wrap: wrap; gap: 4px; }
-.em-full { position: fixed; inset: 0; z-index: calc(var(--z-ask) + 2); display: grid; grid-template-rows: auto auto 1fr; background: var(--bg); }
-.em-full-top { display: flex; align-items: center; gap: 10px; padding: calc(var(--st, 0px) + 10px) 14px 10px; border-block-end: 1px solid var(--ol); }
+/* the big map: a popup over the whole app, its close at its own top left, well away from the window's buttons */
+.em-scrim { position: fixed; inset: 0; z-index: calc(var(--z-ask) + 2); display: grid; padding: 24px; background: color-mix(in srgb, #000 45%, transparent); }
+html.frameless .em-scrim { padding-top: 56px; }
+.em-full { display: flex; flex-direction: column; min-height: 0; overflow: hidden; border-radius: var(--r-lg); background: var(--bg); box-shadow: 0 18px 60px #0006; outline: none; }
+.em-full-top { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-block-end: 1px solid var(--ol); }
 .em-full-top b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-html.frameless .em-full-top { padding-inline-end: calc(14px + var(--winbtns-w, 0px)); -webkit-app-region: drag; }
-html.frameless .em-full-top > * { -webkit-app-region: no-drag; }
-.em-full-ways { padding: 8px 14px; border-block-end: 1px solid var(--ol); }
-.em-full > .em-full-map { position: relative; inset: auto; padding-bottom: var(--sb, 0px); }
+.em-full-ways { padding: 8px 12px; border-block-end: 1px solid var(--ol); }
+.em-full > .em-full-map { position: relative; inset: auto; flex: 1; min-height: 0; }
+html.phone .em-scrim { padding: 0; }
+html.phone .em-full { border-radius: 0; }
+html.phone .em-full-top { padding-top: calc(var(--st, 0px) + 8px); }
+html.phone .em-full > .em-full-map { margin-bottom: var(--sb, 0px); }
+.em-pop-enter-active, .em-pop-leave-active { transition: opacity var(--dur-2) var(--ease-out); }
+.em-pop-enter-active .em-full, .em-pop-leave-active .em-full { transition: transform var(--dur-2) var(--ease-out); }
+.em-pop-enter-from, .em-pop-leave-to { opacity: 0; }
+.em-pop-enter-from .em-full, .em-pop-leave-to .em-full { transform: scale(.97); }
+@media (prefers-reduced-motion: reduce) { .em-pop-enter-from .em-full, .em-pop-leave-to .em-full { transform: none; } }
 </style>

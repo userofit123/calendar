@@ -860,11 +860,8 @@ onMounted(() => addEventListener("calendar:new-event", fromTray));
 onBeforeUnmount(() => removeEventListener("calendar:new-event", fromTray));
 // the week review (WeekReview.vue), opened from the sidebar
 const weekReviewEl = ref(null);
-// the week on show (its first day), or the week ahead from today when that's the week on show
-function reviewWeek() {
-  const s = startOfWeek(win.cview === "week" ? cols.value[0] ?? at.value : at.value), t = startOfDay(Date.now());
-  weekReviewEl.value?.show(t >= s && t < addDays(s, 7) ? t : s);
-}
+// the week on show
+function reviewWeek() { weekReviewEl.value?.show(win.cview === "week" ? cols.value[0] ?? at.value : at.value); }
 const atDay = computed(() => startOfDay(at.value));
 // a finger's sideways swipe over the view: the next or the last month, days, day or stretch of the list (not when it
 // starts on an event that may be dragged; the list's events can't be, so a swipe can start on them)
@@ -992,7 +989,7 @@ onBeforeUnmount(() => sideRo?.disconnect());
 // would only ask again.
 let barRo, barMo;
 onMounted(() => {
-  const bar = barEl.value, items = () => bar.querySelectorAll(":scope > :is(.cal-sidebtn, .cal-today, .cal-prev, .cal-next, .cal-find, .cal-refresh, .cal-cals, .cal-set)").forEach((e) => barRo.observe(e));
+  const bar = barEl.value, items = () => bar.querySelectorAll(":scope > :is(.cal-sidebtn, .cal-today, .cal-prev, .cal-next, .cal-wrev, .cal-find, .cal-refresh, .cal-cals, .cal-set)").forEach((e) => barRo.observe(e));
   barRo = new ResizeObserver(() => { fitBar(); if (searching.value) placeSearch(); });
   [root.value, bar, nowEl.value, allEl.value].forEach((e) => barRo.observe(e)); // (the bar: it narrows when the side opens)
   items();
@@ -1081,6 +1078,8 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
         <span class="cal-names" aria-hidden="true"><span ref="nowEl" class="cal-name-two">{{ title }}</span><span ref="allEl" class="cal-name-one"><template v-for="t in allNames" :key="t">{{ t }}<br /></template></span></span></h2>
       <button class="ib sm cal-next" aria-label="Forward" data-tip="→" @click="step(1)"><Icon name="chevron" :size="18" /></button>
       <button class="ib sm cal-find" :class="{ under: searching }" :tabindex="searching ? -1 : 0" aria-label="Search your events" data-tip="Search (/)" @click="openSearch"><Icon name="search" :size="17" /></button>
+      <!-- the week review, in Week view (also in the sidebar) -->
+      <button v-if="sources?.length && win.cview === 'week'" class="ib sm cal-wrev" aria-label="Review this week" data-tip="Week review" @click="reviewWeek"><Icon name="list" :size="17" /></button>
       <Transition name="q">
       <label v-if="searching" class="cal-q">
         <Icon name="search" :size="16" />
@@ -1100,7 +1099,7 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
     </header>
     <!-- a newer Calendar, the sidebar shut: a bar along the bottom (in the sidebar, above Settings, when it's open) -->
     <UpdateNotice v-if="narrow ? !sideOpen : !sideShown" bar @settings="emit('settings', 'about')" />
-    <WeekReview v-if="sources?.length" ref="weekReviewEl" @week="(d) => { at = d; win.cview = 'week'; }" @day="openDay" />
+    <WeekReview v-if="sources?.length" ref="weekReviewEl" @week="(d) => { at = d; win.cview = 'week'; }" @open="openFound" />
     <Teleport to="body"><Transition name="pp" :duration="{ enter: 220, leave: 150 }"><PeriodPicker v-if="picking" :at="at" :anchor="titleEl" @go="pickDay" @close="closePicker" /></Transition></Teleport>
 
     <div class="cal-main" :style="appShift">
