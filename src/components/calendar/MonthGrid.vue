@@ -343,7 +343,7 @@ function morphStart() {
       if (!rows.length && !dots.length) continue;
       const rb = rows.map((r) => r.getBoundingClientRect()), mb = more?.getBoundingClientRect();
       plan.push({ d, rows, rb, more, past: rows.map((r) => r.classList.contains("past")), dots: dots.map((x, i) => {
-        const o = x.getBoundingClientRect(), r = rb[i], to = r ? { x: rtl ? r.right - o.width : r.left, y: r.top + (r.height - o.height) / 2 }
+        const o = x.getBoundingClientRect(), r = rb[i], to = r ? { x: r.left + (r.width - o.width) / 2, y: r.top + (r.height - o.height) / 2 }
           : mb ? { x: mb.left + (mb.width - o.width) / 2, y: mb.top + (mb.height - o.height) / 2 } : { x: o.left, y: o.top };
         return { x, dx: to.x - o.left, dy: to.y - o.top, w: o.width, h: o.height, row: !!r };
       }) });
@@ -355,7 +355,8 @@ function morphStart() {
     d.classList.add("mm");
     const pw = dots[0]?.w || 5, ph = dots[0]?.h || 5;
     for (const o of dots) {
-      // the dot moves to where its row starts (by .35), then gives way to the row (.3 to .4); a dot with no row of its
+      // the dot moves to the middle of its row (by .35, all of a day's dots in a stack down its middle, R), then gives
+      // way to the row (.3 to .4); a dot with no row of its
       // own goes to the "more" line and fades on its way
       const at = (k) => `translate(${(o.dx * k).toFixed(2)}px, ${(o.dy * k).toFixed(2)}px)`;
       run(o.x, o.row
@@ -363,10 +364,10 @@ function morphStart() {
         : [{ offset: 0, transform: at(0), opacity: 1 }, { offset: 0.35, transform: at(1), opacity: 0 }, { offset: 1, transform: at(1), opacity: 0 }]);
     }
     rows.forEach((r, i) => {
-      // the row grows out of the dot at its start (.3 to .68), seen from .3 to .4; its name comes in at the end
+      // the row grows out of the dot at its middle, to both sides (.3 to .68), seen from .3 to .4; its name comes in last
       const sx = pw / Math.max(1, rb[i].width), sy = ph / Math.max(1, rb[i].height), o = past[i] ? 0.5 : 1;
       const sc = (k) => `scale(${(sx + (1 - sx) * k).toFixed(4)}, ${(sy + (1 - sy) * k).toFixed(4)})`;
-      r.style.transformOrigin = rtl ? "100% 50%" : "0 50%";
+      r.style.transformOrigin = "50% 50%";
       run(r, [{ offset: 0, transform: sc(0), opacity: 0 }, { offset: 0.3, transform: sc(0), opacity: 0 }, { offset: 0.4, transform: sc(0.1 / 0.38), opacity: o }, { offset: 0.68, transform: sc(1), opacity: o }, { offset: 1, transform: sc(1), opacity: o }]);
       const n = r.querySelector("b");
       if (n) run(n, [{ offset: 0, opacity: 0 }, { offset: 0.64, opacity: 0 }, { offset: 1, opacity: 1 }]);
