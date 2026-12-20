@@ -259,7 +259,7 @@
 .day-ghost b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--fw-medium); }
 .day-ghost .mg-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--c); flex: none; }
 .wk-drop { grid-row: 1 / -1; pointer-events: none; }
-.mg-head { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.mg-head { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); padding-block-end: var(--head-fix, 0px); } /* MonthGrid snapHead */
 .mg-head span { padding: 8px 9px 6px; font-size: var(--fs-label); font-weight: var(--fw-bold); letter-spacing: .06em; text-transform: uppercase; color: var(--tx2); }
 /* --ev-h and --ev-gap: an event's height and the space between; MonthGrid.vue reads them to show as many as fit */
 .mg-body { --ev-h: 24px; --ev-gap: 2px; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); grid-template-rows: repeat(6, minmax(0, 1fr)); border-block-start: 1px solid var(--ol); transition: opacity var(--dur-1) var(--ease-out); }
@@ -845,10 +845,11 @@ html.frameless .cal-bar:dir(rtl) { padding-inline-end: 14px; padding-left: calc(
   /* the month's days in lines, whole or with a day open under it: a line under the weekday names too, as on a
      computer (R). It is the weekday names' own, not the weeks': a phone's page can rest a part of a pixel short of a
      week (at 2.625 a week is 43.8px and the page stops on whole ones), and the week above's line would peek out next
-     to it, a double line. So the weeks start under the line (a pixel up, under the weekday names): what peeks there is
-     under it. (Cutting that pixel off instead, 0.4.16, showed what's behind the weeks there: a lighter line, R.) */
-  .cal-view.small .mg:not(.dotted) .mg-head { position: relative; z-index: 1; border-block-end: 1px solid var(--ol); }
-  .cal-view.small .mg:not(.dotted) .mg-body { margin-block-start: -1px; }
+     to it, a double line. So the line is laid over the weeks' top pixel, from the weekday names above them: what
+     peeks there is under it, and the line is drawn over the days as every other line is. (Cutting that pixel off,
+     0.4.16, showed what's behind the weeks: a lighter line; starting the weeks a pixel up under the names, 0.4.17, let
+     a sliver of them show above the line wherever a pixel is not a whole number of the screen's dots, R.) */
+  .cal-view.small .mg:not(.dotted) .mg-head { border-block-end: 1px solid var(--ol); }
 }
 
 /* a phone's month (MonthGrid dots): roomy rows of numbers, a dot per calendar under each; the picked day a soft
@@ -923,6 +924,7 @@ html.cal-dragging .wk-ev:active, html.cal-dragging .mg-ev:active { transform: no
 .mg.scroll .mg-n.first { color: var(--acc); }
 /* days out of sight aren't laid out or drawn (the page holds many weeks; a phone's day opening or closing resizes them
    all each frame, and that stays smooth) */
+.mg.scroll .mg-week.edge > .mg-day { border-block-end-color: transparent; } /* MonthGrid markEdge */
 .mg.scroll .mg-day { content-visibility: auto; contain-intrinsic-size: auto 44px auto 44px; }
 /* a phone's page of weeks has both looks drawn (MonthGrid.vue: both): the event rows while no day is open, the dots
    while one is; switched here, by style alone */
@@ -931,6 +933,10 @@ html.cal-dragging .wk-ev:active, html.cal-dragging .mg-ev:active { transform: no
 .mg.both .mg-pips { position: absolute; inset: var(--pips-top, 29px) 0 0; }
 .mg.both.day-open :is(.mg-ev, .mg-more, .mg-cnt, .mg-add) { visibility: hidden; }
 .mg.both:not(.day-open) .mg-pips { visibility: hidden; }
+/* a day's list opening or closing: the dots become the rows and back (MonthGrid morphStart animates them): both are
+   drawn meanwhile, as they are, with nothing of their own fading */
+.mg.both.morph .mm :is(.mg-ev, .mg-more), .mg.both.morph .mm .mg-pips { visibility: visible; animation: none; transition: none; }
+.mg.both.morph .mm .mg-pips { opacity: 1; }
 /* the weeks snap into place: a scroll always comes to rest with a whole week at the top (R). A phone's finger: the
    page's own snap, which ends the fling on a week; a computer's wheel and touchpad glide there themselves (MonthGrid.vue) */
 html.phone .mg.scroll .mg-body { scroll-snap-type: y mandatory; }

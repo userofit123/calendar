@@ -43,6 +43,20 @@ const roomFrom = (m, cellH) => {
 };
 const same = (a, b) => !!a && !!b && a.free === b.free && a.step === b.step && a.more === b.more && a.pips === b.pips;
 // cellH: the height the days will have (see sized), instead of the height they have now
+// The line under the weekday names (R, three times): the weekday names end on a whole dot of the screen, so the line
+// and the weeks under it do too, wherever the month sits and however the screen scales. Ending part way through a dot,
+// the weeks' first part-dot showed as a sliver along the line, a second, darker line.
+function snapHead() {
+  const h = root.value?.querySelector(":scope > .mg-head");
+  if (!h) return;
+  const was = parseFloat(h.style.getPropertyValue("--head-fix")) || 0, r = devicePixelRatio || 1;
+  // (a tenth of a dot past the whole one: positions are kept to 1/64 of a CSS pixel, and landing just short of a dot
+  // the weeks were cut at the dot before the line's, 0.4.19 checks)
+  const end = (h.getBoundingClientRect().bottom - was) * r;
+  let to = Math.ceil(end) + 0.1; if (to - 1 >= end) to -= 1;
+  const fix = (to - end) / r;
+  if (Math.abs(fix - was) > 0.005) h.style.setProperty("--head-fix", `${fix.toFixed(4)}px`);
+}
 function measure(cellH) {
   if (held != null && cellH == null) return;
   if ((props.held || keyHeld) && cellH == null) return; // (not while a phone's day opens or closes: see sized)
@@ -113,7 +127,7 @@ const days = computed(() => dayList.value.map((d) => {
 let ro;
 onMounted(() => {
   if (props.compact || typeof ResizeObserver === "undefined") return;
-  ro = new ResizeObserver(() => measure());
+  ro = new ResizeObserver(() => { snapHead(); measure(); });
   ro.observe(body.value);
 });
 onBeforeUnmount(() => ro?.disconnect());
@@ -139,9 +153,10 @@ const ratio = () => globalThis.devicePixelRatio || 1;
 const evenStep = (r) => { for (let q = 1; q <= 12; q++) if (Math.abs(q * r - Math.round(q * r)) < 0.01) return q; return 1; };
 const rowFor = (room) => {
   const r = ratio();
-  // (a phone: its weeks share the room exactly, on its own screen pixels; where the page rests a part of a pixel off,
-  // the line above the weeks hides what peeks: calendar.css, .cal-view.small)
-  if (narrow) return Math.round((room / WEEKS) * r) / r;
+  // (a phone: its weeks share the room, each a whole number of CSS pixels. The page only rests on whole CSS pixels, so
+  // then every week comes to the top exactly where the weekday names end (snapHead), and nothing of the week before
+  // shows by the line there, R. Weeks on the screen's own pixels instead, 2.625 or 3 a CSS pixel, rested a part of one off.)
+  if (narrow) return Math.max(1, Math.round(room / WEEKS));
   const q = evenStep(r);
   return Math.max(Math.ceil(96 / q) * q, Math.round(room / WEEKS / q) * q);
 };
@@ -163,6 +178,7 @@ function sizeRows(keepTop) {
 // what's in sight: the month (the one the middle of the page is in) and the days to read, in 4-week blocks
 function looked() {
   frame = 0;
+  markEdge();
   if (held != null) return; // (a phone's day opening or closing: nothing to tell until it's over, see held)
   const b = body.value;
   if (!props.scroll || !b || !rowH.value) return;
@@ -209,6 +225,16 @@ function grow(side) {
   nextTick(() => { b.scrollTop = top * rowH.value; }); // (once they are drawn: the weeks in sight stay put)
 }
 function onScroll() { if (!frame) frame = requestAnimationFrame(looked); }
+// At rest on a week, the week above's own line sits right at the top of the page, by the line under the weekday names:
+// it's left out there, so the two never show together as one thicker or brighter line (R). Only its colour changes.
+let edgeEl = null;
+function markEdge() {
+  const b = body.value;
+  if (!props.scroll || !b || !rowH.value) return;
+  const k = b.scrollTop / rowH.value, n = Math.round(k), w = n > 0 && Math.abs(k - n) * rowH.value < 1.5 ? b.children[n - 1] : null;
+  if (w === edgeEl) return;
+  edgeEl?.classList.remove("edge"); w?.classList.add("edge"); edgeEl = w;
+}
 // ---- The wheel and the touchpad (a computer) ----
 // The page comes to rest on a whole week in one smooth glide, never past it and back (R). A mouse wheel's notch glides
 // a week on (more notches, more weeks, from where the glide is headed); a touchpad's two fingers move the page as they
@@ -293,7 +319,87 @@ function sized(bodyPx) {
   }
   measure(rh);
 }
-defineExpose({ goTo, sized, settle });
+// A phone's day list opening or closing (R): each day's dots move into a stack, one where each of its event rows goes,
+// widen into those rows, and the names come in last, all while the days grow; the other way round as they shrink.
+// Measured once as it starts (where each dot and row is in its day), then each dot, row and name gets its own
+// animation of how it's drawn (place, size, see-through), held still and set to how far along the change is
+// (morphSet, 0 the dots, 1 the rows) by whoever moves the days: nothing is laid out again for it, and nothing else on
+// the page is restyled each frame (a page-wide CSS variable did that, choppy on a slow phone).
+let morphs = [], morphed = [];
+const MORPH_MS = 1000; // (an animation's own length: morphSet places it along it)
+function morphStart() {
+  const g = root.value, b = body.value;
+  if (!both.value || !g || !b) return false;
+  if (morphs.length) return true;
+  const box = b.getBoundingClientRect(), low = box.top + Math.max(box.height, innerHeight);
+  const rtl = getComputedStyle(g).direction === "rtl", plan = [];
+  // (reads first, for every day in sight, then the writes: one layout, not one per day)
+  for (const w of b.children) {
+    // (a week is no box of its own, calendar.css: its first day says where it is)
+    const wb = w.firstElementChild?.getBoundingClientRect();
+    if (!wb || wb.bottom < box.top || wb.top > low) continue;
+    for (const d of w.children) {
+      const rows = [...d.querySelectorAll(".mg-ev")], dots = [...d.querySelectorAll(".mg-pips > i")], more = d.querySelector(".mg-more");
+      if (!rows.length && !dots.length) continue;
+      const rb = rows.map((r) => r.getBoundingClientRect()), mb = more?.getBoundingClientRect();
+      plan.push({ d, rows, rb, more, past: rows.map((r) => r.classList.contains("past")), dots: dots.map((x, i) => {
+        const o = x.getBoundingClientRect(), r = rb[i], to = r ? { x: rtl ? r.right - o.width : r.left, y: r.top + (r.height - o.height) / 2 }
+          : mb ? { x: mb.left + (mb.width - o.width) / 2, y: mb.top + (mb.height - o.height) / 2 } : { x: o.left, y: o.top };
+        return { x, dx: to.x - o.left, dy: to.y - o.top, w: o.width, h: o.height, row: !!r };
+      }) });
+    }
+  }
+  const opt = { duration: MORPH_MS, fill: "both" };
+  const run = (el, kf) => { const a = el.animate(kf, opt); a.pause(); morphs.push(a); };
+  for (const { d, rows, rb, more, past, dots } of plan) {
+    d.classList.add("mm");
+    const pw = dots[0]?.w || 5, ph = dots[0]?.h || 5;
+    for (const o of dots) {
+      // the dot moves to where its row starts (by .35), then gives way to the row (.3 to .4); a dot with no row of its
+      // own goes to the "more" line and fades on its way
+      const at = (k) => `translate(${(o.dx * k).toFixed(2)}px, ${(o.dy * k).toFixed(2)}px)`;
+      run(o.x, o.row
+        ? [{ offset: 0, transform: at(0), opacity: 1 }, { offset: 0.3, transform: at(0.3 / 0.35), opacity: 1 }, { offset: 0.35, transform: at(1), opacity: 0.5 }, { offset: 0.4, transform: at(1), opacity: 0 }, { offset: 1, transform: at(1), opacity: 0 }]
+        : [{ offset: 0, transform: at(0), opacity: 1 }, { offset: 0.35, transform: at(1), opacity: 0 }, { offset: 1, transform: at(1), opacity: 0 }]);
+    }
+    rows.forEach((r, i) => {
+      // the row grows out of the dot at its start (.3 to .68), seen from .3 to .4; its name comes in at the end
+      const sx = pw / Math.max(1, rb[i].width), sy = ph / Math.max(1, rb[i].height), o = past[i] ? 0.5 : 1;
+      const sc = (k) => `scale(${(sx + (1 - sx) * k).toFixed(4)}, ${(sy + (1 - sy) * k).toFixed(4)})`;
+      r.style.transformOrigin = rtl ? "100% 50%" : "0 50%";
+      run(r, [{ offset: 0, transform: sc(0), opacity: 0 }, { offset: 0.3, transform: sc(0), opacity: 0 }, { offset: 0.4, transform: sc(0.1 / 0.38), opacity: o }, { offset: 0.68, transform: sc(1), opacity: o }, { offset: 1, transform: sc(1), opacity: o }]);
+      const n = r.querySelector("b");
+      if (n) run(n, [{ offset: 0, opacity: 0 }, { offset: 0.64, opacity: 0 }, { offset: 1, opacity: 1 }]);
+    });
+    if (more) run(more, [{ offset: 0, opacity: 0 }, { offset: 0.64, opacity: 0 }, { offset: 1, opacity: 1 }]);
+    morphed.push(d);
+  }
+  g.classList.add("morph");
+  return true;
+}
+let played = false;
+function morphSet(k) {
+  if (played) { for (const a of morphs) { a.pause(); a.playbackRate = 1; a.effect.updateTiming({ duration: MORPH_MS, easing: "linear" }); } played = false; }
+  const t = Math.max(0, Math.min(1, k)) * MORPH_MS;
+  for (const a of morphs) a.currentTime = t;
+}
+// The whole change at once, over ms, along the days' own curve (EASE.drawer): run by the browser itself, with no work
+// each frame. to 1: dots to rows; to 0: rows to dots, the same curve turned about, so it keeps step with the days.
+function morphPlay(to, ms) {
+  played = true;
+  for (const a of morphs) {
+    a.effect.updateTiming({ duration: ms, easing: to ? "cubic-bezier(.32, .72, 0, 1)" : "cubic-bezier(1, 0, .68, .28)" });
+    a.playbackRate = to ? 1 : -1; a.currentTime = to ? 0 : ms; a.play();
+  }
+}
+function morphEnd() {
+  for (const a of morphs) a.cancel();
+  played = false;
+  for (const d of morphed) { d.classList.remove("mm"); for (const r of d.querySelectorAll(".mg-ev")) r.style.transformOrigin = ""; }
+  morphs = []; morphed = [];
+  root.value?.classList.remove("morph");
+}
+defineExpose({ goTo, sized, settle, morphStart, morphSet, morphPlay, morphEnd });
 // (let go once the page has its height back: the form closes a moment before the phone's keyboard goes down, and the
 // days would shrink for that moment as the form slides away; at most 900ms)
 let keyHeld = false, heldH = 0, keyT = 0;

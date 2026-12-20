@@ -59,24 +59,31 @@ async function settingsFit(p) {
   await p.setViewportSize(was);
 }
 
-// Phone: hiding a day's list, the month's days grow back first; their event bars show only once they're nearly full height (R)
+// Phone: hiding a day's list, each day's dots turn into its event rows as the days grow (R): the rows widen out of the
+// dots while the days are still growing, the names come in last, and all is done as the days are, nothing after
 async function hideDaySmooth(p) {
   const days = p.locator(".cal-view .mg-day:not(.out)");
   if (!(await days.count())) return;
   await days.nth(10).click(); await p.waitForTimeout(800);
   if (!(await p.locator(".dl-hide").count())) return;
-  const probe = () => p.evaluate(() => {
-    const d = [...document.querySelectorAll(".cal-view .mg-day")].find((x) => x.querySelector(".mg-ev")), ev = d?.querySelector(".mg-ev");
-    // (a bar not shown yet is hidden, or see-through)
-    return d && ev ? [d.getBoundingClientRect().height, getComputedStyle(ev).visibility === "hidden" ? 0 : +getComputedStyle(ev).opacity] : null;
-  });
-  await p.locator(".dl-hide").click();
-  const f = [];
-  for (let i = 0; i < 30; i++) { f.push(await probe()); await p.waitForTimeout(16); }
-  if (!f.some(Boolean)) { console.log("SKIP phone: hiding a day's list, the bars come in late (no events to see)"); return; }
-  const full = Math.max(...f.filter(Boolean).map((x) => x[0]));
-  const early = f.filter((x) => x && x[0] < full * 0.9 && x[1] > 0.05).length;
-  res(full > 0 && early === 0, `phone: hiding a day's list, the bars come in only once the days have grown (${early} frames early)`);
+  const f = await p.evaluate(() => new Promise((done) => {
+    const d = [...document.querySelectorAll(".cal-view .mg-day")].find((x) => x.querySelector(".mg-ev") && x.getBoundingClientRect().height > 0);
+    if (!d) return done(null);
+    const ev = d.querySelector(".mg-ev"), b = ev.querySelector("b"), out = [];
+    const read = () => { const c = getComputedStyle(ev), t = c.transform === "none" ? 1 : new DOMMatrix(c.transform).a;
+      out.push([d.getBoundingClientRect().height, c.visibility === "hidden" ? 0 : +c.opacity, t, c.visibility === "hidden" ? 0 : +c.opacity * +getComputedStyle(b).opacity]); };
+    read(); document.querySelector(".dl-hide").click();
+    const step = () => { read(); if (out.length < 45) requestAnimationFrame(step); else done(out); };
+    requestAnimationFrame(step);
+  }));
+  if (!f) { console.log("SKIP phone: hiding a day's list, the dots turn into rows (no events to see)"); return; }
+  const h0 = f[0][0], full = Math.max(...f.map((x) => x[0])), k = (h) => (h - h0) / Math.max(1, full - h0);
+  const growing = f.filter((x) => k(x[0]) > 0.05 && k(x[0]) < 0.9);
+  const widening = growing.some((x) => x[1] > 0.05 && x[2] < 0.95);
+  const namesEarly = f.filter((x) => k(x[0]) < 0.5 && x[3] > 0.05).length;
+  const doneAt = f.findIndex((x) => k(x[0]) >= 0.99), late = doneAt < 0 ? -1 : f.slice(doneAt + 1).filter((x) => x[1] < 0.95 || x[3] < 0.95).length;
+  res(widening && namesEarly === 0 && late === 0, `phone: hiding a day's list, the dots turn into the rows as the days grow (${widening ? "rows widen as they grow" : "no rows while growing"}, ${namesEarly} frames of names early, ${late} frames late)`);
+  await p.waitForTimeout(400);
 }
 
 // Phone: a finger drags the day's list down and lets go: the month carries on from where it was, at the finger's
@@ -252,21 +259,38 @@ async function oneLineUnderNames(p, name) {
     await p.emulateMedia({ colorScheme: scheme });
     await p.waitForTimeout(500);
     const look = async (when) => {
-      const head = await p.locator(".cal-view .mg-head").boundingBox(), vw = p.viewportSize().width;
-      const img = pngPixels(await p.screenshot({ clip: { x: 0, y: head.y + head.height - 4, width: vw, height: 12 } }));
+      // (the whole screen, read at its own dots: a part of a picture cut at a part of a dot comes out blurred)
+      // (down the days of the other months in the first week when it has some: their shade is what showed above the
+      // line, R; the month's own days are clear, the same as the weekday names behind)
+      const g = await p.evaluate(() => { const r = devicePixelRatio, h = document.querySelector(".cal-view .mg-head").getBoundingClientRect();
+        const first = [...document.querySelectorAll(".cal-view .mg-day")].map((d) => [d, d.getBoundingClientRect()]).filter(([, b]) => b.height > 0 && Math.abs(b.top - h.bottom) < 3);
+        const out = first.filter(([d]) => d.classList.contains("out")).map(([, b]) => Math.round((b.left + b.width * 0.6 - h.left) * r));
+        return { r, y: Math.round(h.bottom * r), x0: h.left * r, w: h.width * r, out }; });
+      const shot = pngPixels(await p.screenshot());
+      const y0 = g.y - 10, img = { w: Math.round(g.w), h: 24, at: (x, y) => shot.at(Math.round(g.x0) + x, y0 + y) };
       // down the middle of each day column, away from the day numbers (they sit lower)
-      const xs = Array.from({ length: 7 }, (_, i) => Math.floor((img.w * (i + 0.5)) / 7) + Math.floor(img.w / 20));
+      const xs = g.out.length ? g.out : Array.from({ length: 7 }, (_, i) => Math.floor((img.w * (i + 0.5)) / 7) + Math.floor(img.w / 20));
       const lum = Array.from({ length: img.h }, (_, y) => xs.reduce((t, x) => t + img.at(x, y).reduce((a, b) => a + b) / 3, 0) / xs.length);
-      const top = lum.slice(0, Math.ceil(img.h / 2)), line = scheme === "light" ? Math.min(...top) : Math.max(...top), at = lum.indexOf(line);
+      const mid = lum.slice(4, 16), line = scheme === "light" ? Math.min(...mid) : Math.max(...mid), at = lum.indexOf(line, 4);
       let end = at; while (end + 1 < lum.length && Math.abs(lum[end + 1] - line) < 8) end++;
+      let start = at; while (start - 1 > 0 && Math.abs(lum[start - 1] - line) < 8) start--;
       const days = lum.slice(end + 6, end + 12), ref = days.reduce((a, b) => a + b, 0) / days.length;
       const band = Math.max(...lum.slice(end + 2, end + 5).map((v) => Math.abs(v - ref)));
-      res(days.length > 2 && band < 1.5, `${name}, ${scheme}, ${when}: one line under the weekday names, the days right under it (${band.toFixed(1)} off the days' own)`);
+      // above it: the weekday names' own colour, or on its way to the line's, never a sliver of the days (R, 0.4.18)
+      const names = (lum[start - 4] + lum[start - 5]) / 2, edge = lum[start - 1], away = scheme === "light" ? edge - names : names - edge;
+      res(days.length > 2 && band < 1.5 && away < 1.5, `${name}, ${scheme}, ${when}: one line under the weekday names, the names right over it and the days right under it (${away.toFixed(1)} and ${band.toFixed(1)} off)`);
     };
-    await look("whole month");
-    await p.locator(".cal-view .mg-day:not(.out)").nth(10).click(); await p.waitForTimeout(1000);
-    await look("a day open");
-    if (await p.locator(".dl-hide").count()) { await p.locator(".dl-hide").click(); await p.waitForTimeout(800); }
+    // (at a few screen sizes too: where the line falls between the screen's dots depends on everything above it)
+    const was = p.viewportSize();
+    for (const [w, h] of [[was.width, was.height], [412, 844], [400, 860]]) {
+      await p.setViewportSize({ width: w, height: h }); await p.waitForTimeout(600);
+      const size = w === was.width && h === was.height ? "" : ` (${w} by ${h})`;
+      await look("whole month" + size);
+      await p.locator(".cal-view .mg-day:not(.out)").nth(10).click(); await p.waitForTimeout(1000);
+      await look("a day open" + size);
+      if (await p.locator(".dl-hide").count()) { await p.locator(".dl-hide").click(); await p.waitForTimeout(800); }
+    }
+    await p.setViewportSize(was); await p.waitForTimeout(400);
   }
   await p.emulateMedia({ colorScheme: null });
 }

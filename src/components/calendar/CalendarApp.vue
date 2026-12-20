@@ -419,19 +419,24 @@ function followDay(dy, how, speed) {
   const grid = el.parentElement;
   if (how === "move") {
     if (!el.style.height) {
+      stopMorph();
       listFrom = el.getBoundingClientRect().height;
       listTo = Math.max(listFrom, grid.parentElement.getBoundingClientRect().bottom - 2 - el.getBoundingClientRect().top);
+      // (each day's dots turn into its event rows as the month grows, R: MonthGrid morphStart)
+      morphing = !!monthRef.value?.morphStart?.();
     }
-    const h = Math.min(listTo, listFrom + Math.max(0, dy));
+    const h = Math.min(listTo, listFrom + Math.max(0, dy)), k = (h - listFrom) / Math.max(1, listTo - listFrom);
     el.style.height = `${h}px`;
-    // the days' dots fade as the month grows, so the event bars that take their place come in without a jump
-    grid.style.setProperty("--pip-o", Math.max(0, 1 - (h - listFrom) / Math.max(1, (listTo - listFrom) * 0.6)).toFixed(3));
+    if (morphing) monthRef.value.morphSet(k); // (each frame with the days' own height: they keep step exactly)
+    // (no turning into rows here: the days' dots fade as the month grows, so the rows come in without a jump)
+    else grid.style.setProperty("--pip-o", Math.max(0, 1 - k / 0.6).toFixed(3));
     return;
   }
   const now = el.getBoundingClientRect().height;
   el.style.height = "";
   grid.style.removeProperty("--pip-o");
   if (how === "close") {
+    if (morphing) monthRef.value?.morphSet?.(1);
     // the list is already dragged out of sight: it goes at once, not with its own fade from where it last stood
     const list = dayListEl.value;
     if (list) list.style.visibility = "hidden";
@@ -439,6 +444,22 @@ function followDay(dy, how, speed) {
     return;
   }
   if (moves()) animate(el, [{ height: `${now}px` }, { height: `${listFrom}px` }], { duration: 220, easing: EASE.drawer });
+  // (let go too soon: the rows turn back into dots as the month goes back)
+  if (morphing) runMorph((now - listFrom) / Math.max(1, listTo - listFrom), 0, moves() ? 220 : 0);
+}
+// The days' dots and rows changing into each other (MonthGrid morphStart) on a timer, from k0 to k1 over ms, along the
+// same curve as the month's height (EASE.drawer), then back to how each look is drawn by itself
+let morphing = false, morphRaf = 0, morphT = 0;
+function stopMorph() { cancelAnimationFrame(morphRaf); morphRaf = 0; clearTimeout(morphT); if (morphing) monthRef.value?.morphEnd?.(); morphing = false; }
+function runMorph(k0, k1, ms) {
+  cancelAnimationFrame(morphRaf);
+  const t0 = performance.now(), m = monthRef.value;
+  const frame = (now) => {
+    const t = ms ? Math.min(1, (now - t0) / ms) : 1;
+    m?.morphSet?.(k0 + (k1 - k0) * drawerEase(t));
+    if (t < 1) morphRaf = requestAnimationFrame(frame); else stopMorph();
+  };
+  frame(t0);
 }
 const dayListSwipe = useSheetSwipe(() => dayListEl.value, () => (dayShown.value = false), { handle: "header", handOff: true, follow: followDay });
 // The same drag, started on the month above the list (R: a swipe down there closed the list in another way, out of step)
@@ -498,10 +519,18 @@ watch(dayShown, async () => {
   const el = monthBody();
   if (!el) return settle();
   const to = el.getBoundingClientRect().height;
-  if (Math.abs(to - monthFrom) < 2) { if (!dayShown.value) swapOn(["swap-in"]); return settle(); }
-  // (growing back: the bars come in only once the days are nearly their full height, not while they still grow, R)
-  swapOn(to > monthFrom ? ["swap-in", "swap-grow"] : ["swap-in"]);
+  if (Math.abs(to - monthFrom) < 2) {
+    // (grown by a finger or the Hide button, its dots already turned into the rows on the way: nothing comes in late)
+    if (morphing) stopMorph(); else if (!dayShown.value) swapOn(["swap-in"]);
+    return settle();
+  }
   monthRef.value?.sized?.(to);
+  // the rows turn into each day's dots as it shrinks, and back as it grows (MonthGrid morphStart); where that can't be
+  // done, they fade in once the days are nearly their full height (R)
+  stopMorph();
+  morphing = !!monthRef.value?.morphStart?.();
+  if (morphing) { monthRef.value.morphPlay(to > monthFrom ? 1 : 0, 320); clearTimeout(morphT); morphT = setTimeout(stopMorph, 340); }
+  else swapOn(to > monthFrom ? ["swap-in", "swap-grow"] : ["swap-in"]);
   el.style.height = `${monthFrom}px`; // (held at its old size while the days are filled for the new one, then the glide)
   await nextTick(); el.style.height = "";
   // the same grid, its weeks sharing the height as it changes (calendar.css: .mg.dotted rows are 1fr)
