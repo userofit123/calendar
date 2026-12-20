@@ -1,5 +1,9 @@
 * { box-sizing: border-box; }
 html { color: var(--tx); font-family: var(--font); font-size: var(--fs-body); line-height: 1.4; -webkit-font-smoothing: antialiased; }
+/* the text the size it is set to: a phone's browser may make text bigger by itself after the page is laid out ("text
+   autosizing", on in some Android web views, like the one Homedash shows apps in), and the boxes laid out for the
+   smaller text then overlapped (R: the day's task cards) */
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 body { margin: 0; min-height: 100dvh; }
 /* The browser's own parts (scroll bars, the text cursor) follow the light or dark mode. */
 html { color-scheme: light; }

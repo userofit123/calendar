@@ -703,9 +703,15 @@ html.phone .cw-login > * { flex: 1 1 100%; }
   [dir=rtl] .cal-side.open { box-shadow: -24px 0 48px -16px #0008; clip-path: inset(0 0 0 -80px); }
   /* the side is cut out of the same wallpaper the top and bottom bars are on, at the same size and place, not its own
      squeezed copy or a frost of the calendar under it (R: "the sidebar is just cut off"): the wallpaper and its texture
-     drawn the size of the whole screen from the side's corner, which is the screen's corner */
+     drawn the size of the whole screen from the screen's corner */
   .cal-side { background: none; -webkit-backdrop-filter: none; backdrop-filter: none; isolation: isolate; }
-  .cal-side::before, .cal-side::after { content: ""; position: absolute; top: 0; inset-inline-start: 0; width: 100vw; height: 100dvh; z-index: -1; pointer-events: none; }
+  /* (the side runs under the phone's status and navigation bars too, to the screen's own edges: where it stopped at
+     them its edge fell between two of the screen's pixels and showed as a line, R) */
+  .cal-side { top: calc(-1 * var(--st, 0px)); bottom: calc(-1 * var(--sb, 0px)); inset-inline-start: calc(-1 * var(--sl, 0px));
+    padding-top: calc(6px + var(--st, 0px)); padding-bottom: calc(12px + var(--sb, 0px)); padding-inline-start: calc(14px + var(--sl, 0px)); }
+  [dir=rtl] .cal-side { inset-inline-start: calc(-1 * var(--sr, 0px)); padding-inline-start: calc(14px + var(--sr, 0px)); }
+  .cal-scrim.side-scrim { top: calc(-1 * var(--st, 0px)); bottom: calc(-1 * var(--sb, 0px)); }
+  .cal-side::before, .cal-side::after { content: ""; position: absolute; top: 0; inset-inline-start: 0; width: 100vw; height: 100vh; z-index: -1; pointer-events: none; }
   .cal-side::before { background: var(--wall); }
   html:is([data-tex="dots"],[data-tex="stripes"],[data-tex="grid"],[data-tex="static"]) .cal-side::after { background-image: var(--texi); background-size: var(--texs); background-position: 0 0; }
   html[data-tex="static"] .cal-side::after { opacity: min(1, calc(var(--grain) * var(--toa))); }
@@ -839,9 +845,10 @@ html.frameless .cal-bar:dir(rtl) { padding-inline-end: 14px; padding-left: calc(
   /* the month's days in lines, whole or with a day open under it: a line under the weekday names too, as on a
      computer (R). It is the weekday names' own, not the weeks': a phone's page can rest a part of a pixel short of a
      week (at 2.625 a week is 43.8px and the page stops on whole ones), and the week above's line would peek out next
-     to it, a double line; the weeks' first pixel is kept out of sight, so whatever peeks there never shows. */
-  .cal-view.small .mg:not(.dotted) .mg-head { border-block-end: 1px solid var(--ol); }
-  .cal-view.small .mg:not(.dotted) .mg-body { clip-path: inset(1px 0 0 0); }
+     to it, a double line. So the weeks start under the line (a pixel up, under the weekday names): what peeks there is
+     under it. (Cutting that pixel off instead, 0.4.16, showed what's behind the weeks there: a lighter line, R.) */
+  .cal-view.small .mg:not(.dotted) .mg-head { position: relative; z-index: 1; border-block-end: 1px solid var(--ol); }
+  .cal-view.small .mg:not(.dotted) .mg-body { margin-block-start: -1px; }
 }
 
 /* a phone's month (MonthGrid dots): roomy rows of numbers, a dot per calendar under each; the picked day a soft

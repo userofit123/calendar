@@ -213,6 +213,57 @@ async function roomAfterShort(p, name) {
   res(now.bars === was.bars && now.more === was.more, `${name}: after New event and a short page (a keyboard), the days show their events as before (${was.bars} then ${now.bars}, "more" ${was.more} then ${now.more})`);
 }
 
+// A screenshot's pixels (8-bit RGB or RGBA PNG, as the browser writes them), with Node's own zlib: { w, h, at(x, y) → [r, g, b] }
+function pngPixels(buf) {
+  const zlib = require("zlib");
+  let i = 8, w = 0, h = 0, type = 0; const idat = [];
+  while (i < buf.length) {
+    const len = buf.readUInt32BE(i), kind = buf.toString("ascii", i + 4, i + 8), d = buf.subarray(i + 8, i + 8 + len);
+    if (kind === "IHDR") { w = d.readUInt32BE(0); h = d.readUInt32BE(4); type = d[9]; }
+    if (kind === "IDAT") idat.push(d);
+    i += 12 + len;
+  }
+  const bpp = type === 6 ? 4 : 3, stride = w * bpp, raw = zlib.inflateSync(Buffer.concat(idat)), px = Buffer.alloc(h * stride);
+  for (let y = 0; y < h; y++) {
+    const f = raw[y * (stride + 1)], src = raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1)), row = px.subarray(y * stride, (y + 1) * stride), up = y ? px.subarray((y - 1) * stride, y * stride) : null;
+    for (let x = 0; x < stride; x++) {
+      const a = x >= bpp ? row[x - bpp] : 0, b = up ? up[x] : 0, c = up && x >= bpp ? up[x - bpp] : 0;
+      const p = a + b - c, pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
+      const pred = f === 1 ? a : f === 2 ? b : f === 3 ? (a + b) >> 1 : f === 4 ? (pa <= pb && pa <= pc ? a : pb <= pc ? b : c) : 0;
+      row[x] = (src[x] + pred) & 255;
+    }
+  }
+  return { w, h, at: (x, y) => [px[y * stride + x * bpp], px[y * stride + x * bpp + 1], px[y * stride + x * bpp + 2]] };
+}
+
+// R (0.4.16, a 412-wide phone at 2.625, light, a texture): under the weekday names a dark line and a lighter one under
+// it. Read from the screen's real pixels: down the middle of each day column, the line is one dark band, and right under
+// it the days begin, as light as the days are lower down (no lighter or darker band of its own).
+async function oneLineUnderNames(p, name) {
+  // (no texture: its grain is louder than the 3 levels the lighter line was off by; R saw it with one and without)
+  for (const scheme of ["light", "dark"]) {
+    await p.emulateMedia({ colorScheme: scheme });
+    await p.waitForTimeout(500);
+    const look = async (when) => {
+      const head = await p.locator(".cal-view .mg-head").boundingBox(), vw = p.viewportSize().width;
+      const img = pngPixels(await p.screenshot({ clip: { x: 0, y: head.y + head.height - 4, width: vw, height: 12 } }));
+      // down the middle of each day column, away from the day numbers (they sit lower)
+      const xs = Array.from({ length: 7 }, (_, i) => Math.floor((img.w * (i + 0.5)) / 7) + Math.floor(img.w / 20));
+      const lum = Array.from({ length: img.h }, (_, y) => xs.reduce((t, x) => t + img.at(x, y).reduce((a, b) => a + b) / 3, 0) / xs.length);
+      const top = lum.slice(0, Math.ceil(img.h / 2)), line = scheme === "light" ? Math.min(...top) : Math.max(...top), at = lum.indexOf(line);
+      let end = at; while (end + 1 < lum.length && Math.abs(lum[end + 1] - line) < 8) end++;
+      const days = lum.slice(end + 6, end + 12), ref = days.reduce((a, b) => a + b, 0) / days.length;
+      const band = Math.max(...lum.slice(end + 2, end + 5).map((v) => Math.abs(v - ref)));
+      res(days.length > 2 && band < 1.5, `${name}, ${scheme}, ${when}: one line under the weekday names, the days right under it (${band.toFixed(1)} off the days' own)`);
+    };
+    await look("whole month");
+    await p.locator(".cal-view .mg-day:not(.out)").nth(10).click(); await p.waitForTimeout(1000);
+    await look("a day open");
+    if (await p.locator(".dl-hide").count()) { await p.locator(".dl-hide").click(); await p.waitForTimeout(800); }
+  }
+  await p.emulateMedia({ colorScheme: null });
+}
+
 // Phone: the month scrolls up and down by weeks (a finger), left and right still go a month; a day opened and hidden
 // again leaves the same weeks in view (R)
 async function phoneWeeks(p) {
@@ -466,6 +517,7 @@ async function phoneMonth(p) {
     await sideFoot(phone, "phone", true);
     await editKeepsOpen(phone, "phone", true);
     await roomAfterShort(phone, "phone");
+    await oneLineUnderNames(phone, "phone (412 wide at 2.625)");
     // R: the phone's month had no line under the weekday names (a computer's has one)
     const headLine = async () => phone.evaluate(() => { const h = document.querySelector(".cal-view .mg .mg-head"); return h ? getComputedStyle(h).borderBottomWidth : null; });
     const whole = await headLine();
