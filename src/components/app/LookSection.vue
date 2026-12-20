@@ -10,7 +10,7 @@ import { ask } from "../../core/ask.js";
 import { zone2, setZone2, zoneShort } from "../../core/zone2.js";
 import { hebrewDays, setHebrewDays, weekReviewOn, setWeekReviewOn, dimPast, setDimPast } from "../../core/viewPrefs.js";
 import { setClock } from "../../core/clock.js";
-import { areaState, setArea, deviceArea, canOpenAppSettings, openAppSettings } from "../../core/places.js";
+import { areaState, setArea, deviceArea, canOpenAppSettings, openAppSettings, openLocationSettings } from "../../core/places.js";
 const HEB = [["", "Off"], ["en", "In English"], ["he", "בעברית"]];
 import { zones, autoWeekStart, weekStartChoice, setWeekStart, clockChoice } from "../../lib/calendar.js";
 
@@ -66,11 +66,11 @@ async function areaTown() {
   } catch { areaErr.value = "The calendar server isn't answering."; }
   finally { areaBusy.value = false; }
 }
-const areaDenied = ref(false);
+const areaDenied = ref(false), areaOff = ref(false);
 async function areaHere() {
-  areaErr.value = ""; areaDenied.value = false;
-  try { setArea({ ...(await deviceArea()), name: "" }); }
-  catch (e) { areaDenied.value = !!e.denied && canOpenAppSettings(); areaErr.value = areaDenied.value ? `${e.message} Turn it on in app settings, or type your town.` : `${e.message} Type your town instead.`; }
+  areaErr.value = ""; areaDenied.value = false; areaOff.value = false;
+  try { const d = await deviceArea(); setArea({ lat: d.lat, lon: d.lon, name: d.approx ? "your internet connection's town" : "" }); }
+  catch (e) { areaOff.value = !!e.off; areaDenied.value = !!e.denied && canOpenAppSettings(); areaErr.value = areaDenied.value ? `${e.message} Turn it on in app settings, or type your town.` : `${e.message} Type your town instead.`; }
 }
 
 // The week's first day: as the device's region has it, or chosen
@@ -214,6 +214,7 @@ const CLOCKS = [["auto", "Auto", autoClock], ["24", "24-hour", "14:30"], ["12", 
         </form>
         <small v-if="areaErr" class="area-err" role="alert">{{ areaErr }}</small>
         <button v-if="areaDenied" type="button" class="btn ghost sm" @click="openAppSettings">Open app settings</button>
+        <button v-if="areaOff" type="button" class="btn ghost sm" @click="openLocationSettings">Turn on location</button>
       </div>
       <label class="srow">
         <span class="lbl"><b>Week review at the start of the week</b><small class="wrap">On the first day of your week (Start the week on, above): how much is on, the busiest day, and where events overlap.</small></span>

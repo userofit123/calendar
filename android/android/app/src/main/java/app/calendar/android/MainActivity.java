@@ -16,6 +16,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(CalendarHttpPlugin.class);
         registerPlugin(CalendarUpdaterPlugin.class);
         registerPlugin(CalendarIncomingPlugin.class);
+        registerPlugin(CalendarWherePlugin.class);
         super.onCreate(savedInstanceState);
         fastestRefresh();
         CalendarIncomingPlugin.deliver(this, getIntent());

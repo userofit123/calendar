@@ -56,20 +56,42 @@ export const nearParam = () => (area.v ? `&near=${area.v.lat},${area.v.lon}` : "
 // asked once (the note under a map): set, or "not now"
 export const areaAsked = () => !!localStorage.getItem(ASKED) || !!area.v;
 export const areaNotNow = () => { try { localStorage.setItem(ASKED, "1"); } catch {} };
-// the device's own location, when it gives one (the person is asked by the device): { lat, lon } or an error's words
-// The device's place, asked of it: the browser, or Android (which asks the person first; the app names the location
-// permission for that, AndroidManifest.xml), or the desktop app. A refusal says so (denied: true); where Android was
-// told "don't ask again" it refuses at once, so the person is offered Calendar's page in Android's settings
-// (openAppSettings) to turn it on.
-export function deviceArea() {
-  return new Promise((res, rej) => {
-    const fail = (m, denied = false) => rej(Object.assign(new Error(m), { denied }));
-    if (!navigator.geolocation) return fail("This device can't tell its location.");
+// The device's place: { lat, lon, approx? } (approx: only the internet connection's town), or an error with its words.
+// Android: the app's own CalendarWhere (Android's location service, after asking the person); the web page's
+// geolocation asks Android only for a network fix, which many phones don't give. A refusal says so (denied: true),
+// and where Android was told "don't ask again" the person is offered Calendar's page in Android's settings.
+// Desktop app: the page's geolocation first (it works on a Mac), then the system's own location service or the
+// connection's town (desktop/where.js), since Electron's geolocation can't work on Linux or Windows.
+// A browser: its geolocation, which asks the person.
+const whereNative = () => globalThis.window?.Capacitor?.Plugins?.CalendarWhere ?? null;
+export async function deviceArea() {
+  const fail = (m, extra = {}) => Object.assign(new Error(m), { denied: false, ...extra });
+  const w = whereNative();
+  if (w) {
+    try { const r = await w.where(); return { lat: r.lat, lon: r.lon }; }
+    catch (e) {
+      if (e?.code === "denied") throw fail(canOpenAppSettings() ? "Location is off for Calendar." : "Location wasn't allowed.", { denied: true });
+      if (e?.code === "off") throw fail("Location is turned off on this phone.", { off: true });
+      throw fail("This phone didn't find its location.");
+    }
+  }
+  const desk = globalThis.window?.calendarApp?.where;
+  const web = await new Promise((res) => {
+    if (!navigator.geolocation) return res({ code: 2 });
     navigator.geolocation.getCurrentPosition((p) => res({ lat: p.coords.latitude, lon: p.coords.longitude }),
-      (e) => (e.code === 1 ? fail(canOpenAppSettings() ? "Location is off for Calendar." : "Location wasn't allowed.", true) : fail("This device didn't give its location.")),
-      { timeout: 15000, maximumAge: 3600_000 });
+      (e) => res({ code: e.code }), { timeout: desk ? 6000 : 15000, maximumAge: 3600_000 });
   });
+  if (web.lat != null) return web;
+  if (desk) {
+    const r = await desk().catch(() => null);
+    if (r?.lat != null) return r.approx ? { lat: r.lat, lon: r.lon, approx: true } : { lat: r.lat, lon: r.lon };
+    throw fail(r?.error ?? "This computer didn't give its location.");
+  }
+  if (web.code === 1) throw fail("Location wasn't allowed.", { denied: true });
+  throw fail("This device didn't give its location.");
 }
+// Android's location settings, where location is turned on for the whole phone
+export const openLocationSettings = () => whereNative()?.settings?.().catch(() => {});
 const notify = () => globalThis.window?.Capacitor?.Plugins?.CalendarNotify ?? null;
 export const canOpenAppSettings = () => !!notify()?.appSettings;
 export const openAppSettings = () => notify()?.appSettings?.().catch(() => {});

@@ -20,6 +20,8 @@ if (window === window.top && location.protocol === "file:") contextBridge.expose
   theme: (t) => ipcRenderer.send("theme", t),
   autostart: (on) => ipcRenderer.invoke("autostart", on),
   version: () => ipcRenderer.invoke("version"),
+  // the computer's place from the system's location service, or the internet connection's town: { lat, lon, approx? } or { error }
+  where: () => ipcRenderer.invoke("where"),
   // A reminder as the system's own notification: { id, title, body }. Pressed, the window comes forward.
   notify: (n) => ipcRenderer.send("notify", n),
   // Closing the window leaves the app running by the clock (true/false); with nothing, whether it does.

@@ -34,6 +34,7 @@
       "preload.js",
       "local-server.js",
       "linux-install.js",
+      "where.js",
       "icon.png",
       "package.json"
     ],
@@ -80,6 +81,10 @@
         "zip"
       ],
       "category": "public.app-category.productivity",
+      "extendInfo": {
+        "NSLocationUsageDescription": "Calendar uses your location to show places near you first.",
+        "NSLocationWhenInUseUsageDescription": "Calendar uses your location to show places near you first."
+      },
       "icon": "icon.png"
     },
     "rpm": {

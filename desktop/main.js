@@ -8,6 +8,7 @@ const os = require("os");
 const { spawn } = require("child_process");
 const local = require("./local-server.js");
 const linuxInstall = require("./linux-install.js");
+const { where } = require("./where.js");
 
 const NAME = "Calendar";
 app.setName(NAME);
@@ -218,6 +219,8 @@ ipcMain.handle("local-signin", async (e) => { if (!fromApp(e)) return null; try 
 ipcMain.on("theme", (e, t) => { if (fromApp(e) && ["dark", "light", "system"].includes(t)) nativeTheme.themeSource = t; });
 ipcMain.handle("autostart", (e, on) => (!fromApp(e) ? false : on === undefined ? getAutostart() : setAutostart(!!on)));
 ipcMain.handle("version", () => app.getVersion());
+// the computer's place, when the page's own geolocation failed (desktop/where.js)
+ipcMain.handle("where", (e) => (fromApp(e) ? where() : null));
 ipcMain.on("notify", (e, n) => { if (fromApp(e)) notify(n); });
 ipcMain.handle("keep-running", (e, on) => {
   if (!fromApp(e)) return false;
