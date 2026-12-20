@@ -35,9 +35,34 @@ function commandFor(file, look = find) {
   return null;
 }
 
+// The kernel's no_new_privs flag on this app: set, nothing it starts can gain rights, so the password prompt (pkexec,
+// which needs its setuid bit) refuses with "pkexec must be setuid root". Electron's app.relaunch() starts the app again
+// with the flag set (Chromium's way of starting programs), so every update after one installed and restarted in the app
+// failed and went to the software installer (R). A fresh start from the menu doesn't have it.
+function noNewPrivs(read = () => fs.readFileSync("/proc/self/status", "utf8")) {
+  try { return /^NoNewPrivs:\s*1\s*$/m.test(read()); } catch { return false; }
+}
+// The desktop session's settings a program started by the user's service manager needs to show its window and talk
+// to the desktop (it doesn't start with this app's)
+const SESSION_ENV = ["DISPLAY", "WAYLAND_DISPLAY", "XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "DESKTOP_SESSION", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "LANG", "XAUTHORITY"];
+const sessionEnv = (env = process.env) => SESSION_ENV.filter((k) => env[k]).map((k) => `--setenv=${k}=${env[k]}`);
+// Through the user's service manager (systemd-run --user): what it starts isn't this app's child, so it doesn't carry
+// the flag. The same way the desktop itself starts apps (GNOME puts each app it opens under the user's service manager).
+function outside(prog, args, { look = find, wait = true, env = process.env } = {}) {
+  const sr = look("systemd-run");
+  if (!sr) return null;
+  return [sr, ["--user", "--collect", "--quiet", ...(wait ? ["--wait", "--pipe"] : sessionEnv(env)), "--", prog, ...args]];
+}
+// Starting the app again once this one has gone (not app.relaunch(): see noNewPrivs). From a copy that has the flag,
+// through the user's service manager, so the new one doesn't have it.
+function relaunchCmd({ exe, args = [], pid, nnp = noNewPrivs(), look = find, env = process.env }) {
+  const sh = ["-c", 'while kill -0 "$0" 2>/dev/null; do sleep 0.2; done; exec "$@"', String(pid), exe, ...args];
+  return (nnp && outside("/bin/sh", sh, { look, wait: false, env })) || ["/bin/sh", sh];
+}
+
 // Installs it. Resolves { ok: true } when installed; { ok: false, cancelled: true } when the person closed the
 // password prompt (pkexec's 126); { ok: false, error, code } otherwise, with what the system said.
-function install(file, { look = find, log = () => {} } = {}) {
+function install(file, { look = find, log = () => {}, read } = {}) {
   return new Promise((resolve) => {
     if (!file || !fs.existsSync(file)) return resolve({ ok: false, error: "The downloaded update is gone. Download it again." });
     const pkexec = look("pkexec");
@@ -45,10 +70,14 @@ function install(file, { look = find, log = () => {} } = {}) {
     if (!pkexec) return resolve({ ok: false, error: "This system has no password prompt for installing (pkexec)." });
     if (!cmd) return resolve({ ok: false, error: "No package manager found to install it." });
     const args = ["--disable-internal-agent", cmd[0], ...cmd[1]];
-    log(`installing: ${pkexec} ${args.join(" ")}`);
+    // a copy restarted with the flag: the password prompt started through the user's service manager instead
+    const nnp = noNewPrivs(read);
+    const run = (nnp && outside(pkexec, args, { look })) || [pkexec, args];
+    if (nnp && run[0] === pkexec) log("no_new_privs is set and systemd-run isn't here: the password prompt will refuse");
+    log(`installing${nnp ? " (no_new_privs set: through systemd-run)" : ""}: ${run[0]} ${run[1].join(" ")}`);
     let out = "";
     let child;
-    try { child = spawn(pkexec, args, { stdio: ["ignore", "pipe", "pipe"] }); }
+    try { child = spawn(run[0], run[1], { stdio: ["ignore", "pipe", "pipe"] }); }
     catch (e) { return resolve({ ok: false, error: String(e?.message ?? e) }); }
     const keep = (b) => { out = (out + b.toString()).slice(-4000); };
     child.stdout.on("data", keep);
@@ -59,9 +88,11 @@ function install(file, { look = find, log = () => {} } = {}) {
       if (code === 0) return resolve({ ok: true });
       if (code === 126) return resolve({ ok: false, cancelled: true });
       const last = out.trim().split("\n").filter(Boolean).pop() ?? "";
+      // the flag, still: only a fresh start of the app can install (the software installer isn't needed for that)
+      if (/must be setuid root/i.test(out)) return resolve({ ok: false, code, restart: true, error: "Close Calendar (also from its icon by the clock), open it again, then press Install." });
       resolve({ ok: false, code, error: (last || `The installer stopped (code ${code}).`).slice(0, 200) });
     });
   });
 }
 
-module.exports = { install, commandFor, find };
+module.exports = { install, commandFor, find, noNewPrivs, relaunchCmd };

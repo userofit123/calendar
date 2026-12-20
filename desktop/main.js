@@ -296,11 +296,16 @@ ipcMain.handle("update-install", async (e) => {
       quitting = true;
       app.releaseSingleInstanceLock();
       setTray(false);
-      app.relaunch();
+      // (not app.relaunch(): it starts the app with no_new_privs, and the next update's password prompt then refuses,
+      // linux-install.js: noNewPrivs)
+      const [prog, args] = linuxInstall.relaunchCmd({ exe: process.execPath, args: process.argv.slice(1), pid: process.pid });
+      updateLog(`starting the new version: ${prog} ${args.join(" ")}`);
+      try { spawn(prog, args, { detached: true, stdio: "ignore" }).unref(); } catch (err) { updateLog(`couldn't start it again: ${err?.message ?? err}`); }
       setTimeout(() => { for (const w of BrowserWindow.getAllWindows()) w.destroy(); app.exit(0); }, 100);
       return { ok: true };
     }
     if (r.cancelled) { updateLog("install cancelled at the password prompt"); return { ok: false, cancelled: true }; }
+    if (r.restart) { updateLog(`install refused: ${r.error}`); return { ok: false, error: r.error }; }
     updateLog(`install failed: ${r.error}`);
     const opened = fs.existsSync(pkg) ? await shell.openPath(pkg).catch((err) => String(err?.message ?? err)) : "gone";
     if (!opened) { updateLog(`handed to the software installer: ${pkg}`); return { ok: false, handed: true, error: r.error }; }
