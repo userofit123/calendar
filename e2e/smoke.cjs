@@ -160,7 +160,11 @@ async function editKeepsOpen(p, name, phone) {
   if (phone) {
     await p.locator(".cal-view .mg-day:not(.out)").nth(13).click(); await p.waitForTimeout(800);
     const ev = p.locator(".cal-daylist .dl-ev:not(.task)").first();
-    if (!(await ev.count())) { console.log(`SKIP ${name}: Save keeps the event open (no event)`); return; }
+    if (!(await ev.count())) {
+      console.log(`SKIP ${name}: Save keeps the event open (no event)`);
+      if (await p.locator(".dl-hide").count()) { await p.locator(".dl-hide").click(); await p.waitForTimeout(800); }
+      return;
+    }
     await ev.click();
   } else {
     const ev = p.locator(".cal-view .mg-ev").first();
