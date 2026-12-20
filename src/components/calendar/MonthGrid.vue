@@ -131,12 +131,13 @@ const WEEKS = narrow ? 6 : 5;
 // the weekday names every other snap). With the display scaled (125%, 150%), a week of 130px is 162.5 of the screen's
 // pixels, and the page only rests on whole CSS pixels, so every other week the line above it fell half a screen pixel
 // off and the line of the week before showed beside it. A computer: a week a whole number of CSS pixels that is also a
-// whole number of the screen's (130px at 125% is 162.5: 128 or 132 are whole both ways). A phone: its own pixels
-// (its weeks share the room exactly; its page rests where the phone's snap puts it, on the screen's pixels).
+// whole number of the screen's (130px at 125% is 162.5: 128 or 132 are whole both ways). A phone: its own pixels.
 const ratio = () => globalThis.devicePixelRatio || 1;
 const evenStep = (r) => { for (let q = 1; q <= 12; q++) if (Math.abs(q * r - Math.round(q * r)) < 0.01) return q; return 1; };
 const rowFor = (room) => {
   const r = ratio();
+  // (a phone: its weeks share the room exactly, on its own screen pixels; where the page rests a part of a pixel off,
+  // the line above the weeks hides what peeks: calendar.css, .cal-view.small)
   if (narrow) return Math.round((room / WEEKS) * r) / r;
   const q = evenStep(r);
   return Math.max(Math.ceil(96 / q) * q, Math.round(room / WEEKS / q) * q);

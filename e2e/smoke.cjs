@@ -448,8 +448,12 @@ async function phoneMonth(p) {
     await sideFoot(phone, "phone", true);
     await editKeepsOpen(phone, "phone", true);
     // R: the phone's month had no line under the weekday names (a computer's has one)
-    const headLine = await phone.evaluate(() => { const b = document.querySelector(".cal-view .mg:not(.day-open) .mg-body"); return b ? getComputedStyle(b).borderTopWidth : null; });
-    res(headLine === "1px", `phone: a line under the weekday names (${headLine})`);
+    const headLine = async () => phone.evaluate(() => { const h = document.querySelector(".cal-view .mg .mg-head"); return h ? getComputedStyle(h).borderBottomWidth : null; });
+    const whole = await headLine();
+    await phone.locator(".cal-view .mg-day:not(.out)").nth(10).click(); await phone.waitForTimeout(900);
+    const open = await headLine(); // (R: with a day open the days are in lines too)
+    res(whole === "1px" && open === "1px", `phone: a line under the weekday names, whole month and with a day open (${whole}, ${open})`);
+    if (await phone.locator(".dl-hide").count()) { await phone.locator(".dl-hide").click(); await phone.waitForTimeout(800); }
     await settingsFit(phone);
     await phoneMonth(phone);
     res(errors.length === 0, `no errors in the page${errors.length ? ": " + errors.join(" | ") : ""}`);
