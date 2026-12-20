@@ -881,7 +881,9 @@ html.cal-dragging .wk-ev:active, html.cal-dragging .mg-ev:active { transform: no
 .wk-ev, .mg-ev { -webkit-touch-callout: none; }
 
 /* the month as one page of weeks that scrolls (a computer; MonthGrid.vue: scroll): a week is a fifth of the page */
-.mg.scroll .mg-body { overflow-y: auto; overscroll-behavior: contain; overflow-anchor: none; grid-template-rows: none; grid-auto-rows: var(--mg-row, 120px); scrollbar-width: thin; }
+/* (no scrollbar-width here: in Chromium it switches off the app's own thin scrollbar, shared.css, for the system's wide
+   one with arrows, R: "what happened to the scrollbar?") */
+.mg.scroll .mg-body { overflow-y: auto; overscroll-behavior: contain; overflow-anchor: none; grid-template-rows: none; grid-auto-rows: var(--mg-row, 120px); }
 .mg.scroll .mg-n.first { color: var(--acc); }
 /* days out of sight aren't laid out or drawn (the page holds many weeks; a phone's day opening or closing resizes them
    all each frame, and that stays smooth) */

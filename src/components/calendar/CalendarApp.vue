@@ -29,7 +29,7 @@ import PriorePlace from "../priore/PriorePlace.vue";
 import { isPrioreEvent } from "../../lib/priore.js";
 import { forApp } from "../../lib/appKeys.js";
 import { useBack, useBackTrail } from "../../core/back.js";
-import { animate, movePx, moves, EASE } from "../../core/motion.js";
+import { animate, movePx, moves, motionMs, EASE } from "../../core/motion.js";
 import { hourOpts, addDays, addMonths, startOfDay, startOfWeek, monthDays, dayMap, layoutDay, isLong, span, timeOf, colorOf, sameDay, dayKey, minutesOf, problemText, searchEvents, byPlace, rangePieces, joinPieces, dayOfSpan, openAt } from "../../lib/calendar.js";
 
 // The Calendar app: every calendar the person has (server, holidays, links, Priore tasks, other apps) in one place,
@@ -430,6 +430,36 @@ function followDay(dy, how) {
   if (moves()) animate(el, [{ height: `${now}px` }, { height: `${listFrom}px` }], { duration: 220, easing: EASE.drawer });
 }
 const dayListSwipe = useSheetSwipe(() => dayListEl.value, () => (dayShown.value = false), { handle: "header", handOff: true, follow: followDay });
+// The same drag, started on the month above the list (R: a swipe down there closed the list in another way, out of step)
+const monthSwipe = useSheetSwipe(() => (small.value && dayShown.value && win.cview === "month" ? dayListEl.value : null), () => (dayShown.value = false), { handle: ".mg", handOff: true, follow: followDay });
+// Hide (and Back): the list closes exactly as a finger's drag down on it does, the drag played by itself: the month grows
+// down over the list, its dots fade as it grows, then the bars come in. Before, Hide took the list away and grew the
+// month with two timings of their own, the month's bigger box first, so the days filled in ahead of their own growing
+// (R: "something in the calendar opens or extends before the calendar even extended").
+const drawerEase = (() => {
+  // EASE.drawer, cubic-bezier(.32, .72, 0, 1): x(t) solved for t, then y(t)
+  const [x1, y1, x2, y2] = [0.32, 0.72, 0, 1];
+  const at = (a, b, t) => 3 * a * t * (1 - t) ** 2 + 3 * b * t * t * (1 - t) + t ** 3;
+  return (x) => { let lo = 0, hi = 1; for (let i = 0; i < 24; i++) { const m = (lo + hi) / 2; if (at(x1, x2, m) < x) lo = m; else hi = m; } return at(y1, y2, (lo + hi) / 2); };
+})();
+let closing = 0;
+function closeDay() {
+  if (!dayShown.value) return;
+  const ms = motionMs(320), el = monthBody();
+  if (!small.value || win.cview !== "month" || !dayListEl.value || !el || !ms) { dayShown.value = false; return; }
+  cancelAnimationFrame(closing);
+  followDay(0, "move"); // (where the drag starts and how far the month can grow)
+  const span = Math.max(0, listTo - listFrom), t0 = performance.now();
+  const frame = (now) => {
+    const k = Math.min(1, (now - t0) / ms), dy = span * drawerEase(k);
+    if (!dayShown.value) return;
+    followDay(dy, "move");
+    if (k < 1) { closing = requestAnimationFrame(frame); return; }
+    followDay(dy, "close");
+    dayShown.value = false;
+  };
+  closing = requestAnimationFrame(frame);
+}
 // On a phone, the whole-screen month shrinks to make room for the picked day's list (which slides up, see .dl-* in
 // calendar.css), and grows back when the list closes: its height glides from the old size to the new one.
 const monthRef = ref(null);
@@ -449,7 +479,7 @@ watch(dayShown, async () => {
   const el = monthBody();
   if (!el) return settle();
   const to = el.getBoundingClientRect().height;
-  if (Math.abs(to - monthFrom) < 2) return settle();
+  if (Math.abs(to - monthFrom) < 2) { if (!dayShown.value) swapOn(["swap-in"]); return settle(); }
   // (growing back: the bars come in only once the days are nearly their full height, not while they still grow, R)
   swapOn(to > monthFrom ? ["swap-in", "swap-grow"] : ["swap-in"]);
   monthRef.value?.sized?.(to);
@@ -966,7 +996,7 @@ watch(sideOpen, (o) => { if (o) { mini.value = at.value; miniSel.value = miniPic
 // months, weeks or days you were on. Picking another day inside the month on screen isn't a step.
 useBack(() => !!panel.value, () => done(false));
 useBack(() => sideOpen.value, () => (sideOpen.value = false));
-useBack(() => small.value && dayShown.value && win.cview === "month", () => (dayShown.value = false));
+useBack(() => small.value && dayShown.value && win.cview === "month", () => closeDay());
 // A swipe toward the edge closes the side on a narrow window; it follows the finger until then.
 const sideEl = ref(null);
 const sideSwipe = (() => {
@@ -1039,8 +1069,8 @@ function swipeEnd(e) {
   if (holding()) { swipe = null; return; }
   const t = e.changedTouches[0], dx = t.clientX - swipe.x, dy = t.clientY - swipe.y;
   swipe = null;
-  // a swipe down on the smaller month (a day's list under it) closes the list, and the month takes the whole screen again
-  if (dy > 60 && dy > Math.abs(dx) * 1.5 && small.value && dayShown.value && win.cview === "month") { dayShown.value = false; return; }
+  // (a drag down on the smaller month, a day's list under it, is monthSwipe's: the list closes as the finger goes)
+  if (dy > 0 && dy > Math.abs(dx) && small.value && dayShown.value && win.cview === "month") return;
   if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
   const rtl = document.documentElement.dir === "rtl";
   step((dx < 0) !== rtl ? 1 : -1);
@@ -1272,7 +1302,7 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
     <div class="cal-main" :style="appShift">
 
       <section ref="viewEl" class="cal-view" :class="['v-' + win.cview, { small }]"
-        @touchstart.passive="swipeStart($event); pullStart($event)" @touchmove="pullMove" @touchend="swipeEnd($event); pullEnd()" @touchcancel="pullEnd" @wheel="wheel">
+        @touchstart.passive="swipeStart($event); pullStart($event); monthSwipe.onStart($event)" @touchmove="pullMove($event); holding() || monthSwipe.onMove($event)" @touchend="swipeEnd($event); pullEnd(); monthSwipe.onEnd()" @touchcancel="pullEnd(); monthSwipe.onEnd()" @wheel="wheel">
         <p v-if="state === 'off'" class="cal-note bad"><Icon name="server" :size="16" />Can't reach the calendar server, so your calendars can't load.</p>
         <p v-else-if="failed.length" class="cal-note"><Icon name="info" :size="16" class="cal-warn" />
           <span>Couldn't read {{ failed.map((f) => f.name).join(", ") }}.</span>
@@ -1364,7 +1394,7 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
           <header>
             <h3>{{ dayCaption(atDay) }}<small>{{ countText(dayCount(atDay)) }}</small></h3>
             <button v-if="writable.length" class="btn plain sm dl-new" aria-label="New event on this day" @click="newEvent(atDay)"><Icon name="plus" :size="16" />New</button>
-            <button class="ib sm dl-hide" aria-label="Hide the day's events" title="Hide" @click="dayShown = false"><Icon name="chevron" :size="18" /></button>
+            <button class="ib sm dl-hide" aria-label="Hide the day's events" title="Hide" @click="closeDay"><Icon name="chevron" :size="18" /></button>
           </header>
           <div v-if="dayCount(atDay)" class="dl-list">
             <button v-for="(e, i) in onThe(atDay)" :key="i" class="dl-ev" :class="{ task: e.task }" :style="{ '--c': colorOf(e.color) }" @click="openEvent(e)">

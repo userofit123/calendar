@@ -67,7 +67,8 @@ async function hideDaySmooth(p) {
   if (!(await p.locator(".dl-hide").count())) return;
   const probe = () => p.evaluate(() => {
     const d = [...document.querySelectorAll(".cal-view .mg-day")].find((x) => x.querySelector(".mg-ev")), ev = d?.querySelector(".mg-ev");
-    return d && ev ? [d.getBoundingClientRect().height, +getComputedStyle(ev).opacity] : null;
+    // (a bar not shown yet is hidden, or see-through)
+    return d && ev ? [d.getBoundingClientRect().height, getComputedStyle(ev).visibility === "hidden" ? 0 : +getComputedStyle(ev).opacity] : null;
   });
   await p.locator(".dl-hide").click();
   const f = [];
@@ -85,11 +86,13 @@ async function phoneWeeks(p) {
   if (!(await body.count())) { res(false, "phone: the month is a page of weeks"); return; }
   const c = await p.context().newCDPSession(p);
   const t = (type, x, y) => c.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y }] });
-  const top = () => body.evaluate((b) => b.scrollTop);
+  // (the day at the top, not the page's place: weeks drawn above or taken away as it scrolls move that place)
+  const top = () => body.evaluate((b) => { const y = b.getBoundingClientRect().top; return Number([...b.querySelectorAll(".mg-day")].find((d) => d.getBoundingClientRect().bottom > y + 2)?.dataset.day); });
   const was = await top();
   await t("touchStart", 200, 650); for (let y = 630; y >= 300; y -= 20) { await t("touchMove", 200, y); await p.waitForTimeout(16); } await t("touchEnd");
   await p.waitForTimeout(900);
-  res((await top()) > was + 50, "phone: a finger scrolls the month's weeks up and down");
+  const now = await top();
+  res(now > was, `phone: a finger scrolls the month's weeks up and down (${Math.round((now - was) / 86400000)} days on)`);
   const snapped = await body.evaluate((b) => { const r = b.scrollTop / parseFloat(b.dataset.row); return Math.abs(r - Math.round(r)); });
   res(snapped < 0.02, `phone: the weeks snap into place (${snapped.toFixed(2)} off)`);
   const title = await p.locator(".cal-title").innerText();
@@ -123,6 +126,10 @@ async function monthStates(p, name, phone) {
     res(Math.abs(l.weeks - want) < 0.05 && l.off < 0.02, `${name}: the month shows ${Math.round(want)} whole weeks ${when} (${l.weeks} weeks, ${l.off.toFixed(2)} of a week off)`);
   };
   await check("at first");
+  // the app's own thin scrollbar everywhere (shared.css): a scrollbar-width on a part turns it into the system's wide
+  // one with arrows in Chromium (R: the month's scrollbar on Linux)
+  const wide = await p.evaluate(() => [...document.querySelectorAll("*")].filter((e) => getComputedStyle(e).scrollbarWidth === "thin").map((e) => e.className?.baseVal ?? e.className).slice(0, 3));
+  res(!wide.length, `${name}: every scrollbar is the app's own thin one${wide.length ? " (not on: " + wide.join(", ") + ")" : ""}`);
   const bb = await body.boundingBox();
   if (phone) {
     const c = await p.context().newCDPSession(p);
@@ -272,7 +279,7 @@ async function phoneMonth(p) {
   await p.locator(".cal-view .mg-day").nth(10).click();
   res(await p.locator(".cal-daylist").isVisible(), "phone: a tapped day shows its list");
   await p.goBack();
-  await p.waitForTimeout(300);
+  await p.waitForTimeout(800); // (it closes as a drag down would: the month grows, then the list is gone)
   res(await p.locator(".cal-view > .mg:not(.day-open)").isVisible(), "phone: Back goes to the whole month");
   await p.locator(".cal-sidebtn").click();
   await p.waitForTimeout(500);
