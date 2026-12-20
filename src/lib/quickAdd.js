@@ -3,8 +3,12 @@
 //   day:   today, tomorrow, the day after tomorrow, in 3 days, in 2 weeks, a weekday (fri, next fri), a date (24 dec,
 //          dec 24, 24/12 in your own date order, 24/12/2027)
 //   time:  19:00, 7pm, 7:30 pm, at 19, from 9 to 11, 9-11am, 19:00-20:30; for 2h, for 90 min (how long)
-//   all day, #calendar (the calendar whose name starts with or holds it), and a place after "at" (at Cafe Luna)
+//   all day, #calendar (the calendar whose name starts with or holds it), or else a word of the name that is a
+//   calendar's name (an appointment: Appointments); a place after "at" (at Cafe Luna) or "in the" / "in" and a name
+//   (in the mall, in Leeds); who it's with (with Alex: into the notes)
 // The rest is the event's name. Nothing found: just the name.
+// Commas can split the parts too, when a sentence is unclear: "Hair appointment, the mall, with Alex, tomorrow 10am".
+// A few typing slips are taken: "tomorow", "tommorow"; a calendar's name with a letter or two off ("appointemnt").
 
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 const DAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
@@ -38,9 +42,43 @@ export function dateOrder(locale) {
 
 // text → { title, day, from, to, allDay, where, cal } (day: a day's start in ms, from/to "HH:MM"; each null when not
 // said). now: the time now. calendars: [{ id, name }] for #. order: dateOrder().
-export function quickAdd(text, { now = Date.now(), calendars = [], order = "dmy" } = {}) {
+export function quickAdd(text, opts = {}) {
+  const t = String(text ?? "").replace(/\s+/g, " ").trim();
+  if (!/,\s/.test(t)) return parse(t, opts);
+  // with commas: the first part is the name (and whatever it says itself); each other part is read on its own
+  const [head, ...rest] = t.split(/\s*,\s+/);
+  const out = parse(head, opts);
+  for (const part of rest) {
+    if (!part) continue;
+    const r = parse(part, opts);
+    for (const k of ["day", "endDay", "from", "to", "with", "where", "cal"]) if (r[k] != null && out[k] == null) out[k] = r[k];
+    if (r.allDay) out.allDay = true;
+    const left = r.title;
+    if (!left) continue;
+    if (/^with\s+\S/i.test(left) && out.with == null) out.with = left.replace(/^with\s+/i, "");
+    else if (out.where == null) out.where = left.replace(/^(?:at|in|@)\s+/i, ""); // a part that is only words: the place
+    else out.title = `${out.title}, ${left}`;
+  }
+  if (out.allDay) out.from = out.to = null;
+  if (out.from && !out.day) out.day = dayStart(opts.now ?? Date.now());
+  out.endDay = out.day == null ? null : out.from && out.to && out.to <= out.from ? plusDays(out.day, 1) : out.day;
+  return out;
+}
+// a word within a letter or two of another (typing slips): the edit distance, cut off past `most`
+function near(a, b, most) {
+  if (Math.abs(a.length - b.length) > most) return false;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const row = [i];
+    for (let j = 1; j <= b.length; j++) row[j] = Math.min(prev[j] + 1, row[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    if (Math.min(...row) > most) return false;
+    prev = row;
+  }
+  return prev[b.length] <= most;
+}
+function parse(text, { now = Date.now(), calendars = [], order = "dmy" } = {}) {
   let s = ` ${String(text ?? "").replace(/\s+/g, " ").trim()} `;
-  const out = { title: "", day: null, endDay: null, from: null, to: null, allDay: false, where: null, cal: null };
+  const out = { title: "", day: null, endDay: null, from: null, to: null, allDay: false, where: null, cal: null, with: null };
   const take = (re, fn) => { const m = s.match(re); if (!m) return false; if (fn(m) === false) return false; s = s.slice(0, m.index) + " " + s.slice(m.index + m[0].length); return true; };
   const today = dayStart(now);
 
@@ -56,7 +94,7 @@ export function quickAdd(text, { now = Date.now(), calendars = [], order = "dmy"
   // the day
   const dayWords = [
     [/\s(?:on\s)?the\sday\safter\stomorrow(?=\s)/i, () => plusDays(today, 2)],
-    [/\s(?:tomorrow|tmrw|tmr)(?=\s)/i, () => plusDays(today, 1)],
+    [/\s(?:tomm?orr?ow|tomorow|tmrw|tmr|tmw)(?=\s)/i, () => plusDays(today, 1)],
     [/\s(?:today|tonight)(?=\s)/i, () => today],
     [/\sin\s(\d{1,3})\s(day|days|week|weeks)(?=\s)/i, (m) => plusDays(today, Number(m[1]) * (/week/i.test(m[2]) ? 7 : 1))],
     [new RegExp(`\\s(?:on\\s)?(next\\s)?${WEEKDAY}(?=\\s)`, "i"), (m) => {
@@ -110,11 +148,22 @@ export function quickAdd(text, { now = Date.now(), calendars = [], order = "dmy"
     out.to = hm(H * 60 + M + len);
   });
 
-  // a place after the last "at" (what's left of it once the time is taken)
-  take(/\s(?:at|@)\s(.+?)\s*$/i, (m) => { const w = m[1].trim(); if (!w) return false; out.where = w; });
+  // who it's with, up to a place or the end ("with Alex", "with Casey and Jordan")
+  take(/\swith\s(\S.{0,60}?)(?=\s(?:at|@)\s|\sin\s(?:the\s|\p{Lu})|\s*$)/iu, (m) => { out.with = m[1].trim(); });
+  // a place: after the last "at" (what's left of it once the time is taken), or "in the …" / "in" and a name (R: "in
+  // the mall"; not "in" alone, which is often part of a name: "check in")
+  take(/\s(?:at|@)\s(.+?)\s*$/i, (m) => { const w = m[1].trim(); if (!w) return false; out.where = w; })
+    || take(/\sin\s((?:the\s)?\S.*?)\s*$/u, (m) => { const w = m[1].trim(); if (!/^the\s\S/i.test(w) && !/^\p{Lu}/u.test(w)) return false; out.where = w; });
 
   // what's left is the name, without a dangling "on", "at" or "from"
-  out.title = s.replace(/\s+/g, " ").trim().replace(/^(?:on|at|from)\s+|\s+(?:on|at|from|for)$/i, "").trim();
+  out.title = s.replace(/\s+/g, " ").trim().replace(/^(?:on|at|from)\s+|\s+(?:on|at|from|for|with|in)$/i, "").trim();
+  // no #calendar: a word of the name that is a calendar's name picks it ("Hair appointment": Appointment)
+  if (!out.cal && calendars.length > 1) {
+    const words = out.title.split(/\s+/).map(norm).filter((w) => w.length > 2);
+    const fits = (n, w) => n === w || n === `${w}s` || `${n}s` === w || (w.length >= 6 && near(w, n, w.length >= 9 ? 2 : 1));
+    const c = calendars.find((x) => { const n = norm(x.name); return words.some((w) => fits(n, w)); });
+    if (c) out.cal = c.id;
+  }
   if (out.from && !out.day) out.day = today;
   if (out.from && !out.to) { const [H, M] = out.from.split(":").map(Number); out.to = hm(H * 60 + M + 60); }
   if (out.allDay) { out.from = out.to = null; }

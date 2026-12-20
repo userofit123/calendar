@@ -40,7 +40,7 @@ test("days: weekdays, next, in N days, dates in your order", () => {
 
 test("#calendar, a place after at, all day", () => {
   const r = q("dinner with Casey tomorrow at 8pm at Cafe Luna #fam");
-  assert.equal(r.cal, "f"); assert.equal(r.where, "Cafe Luna"); assert.equal(r.title, "dinner with Casey"); assert.equal(r.from, "20:00");
+  assert.equal(r.cal, "f"); assert.equal(r.where, "Cafe Luna"); assert.equal(r.title, "dinner"); assert.equal(r.with, "Casey"); assert.equal(r.from, "20:00");
   assert.equal(q("plan #stuff").cal, "w");
   assert.equal(q("plan #nothing").cal, null);
   assert.equal(q("plan #nothing").title, "plan #nothing");
@@ -58,7 +58,7 @@ test("a number that isn't a time stays in the name; a time with no day is today"
 });
 
 test("nothing found: just the name", () => {
-  assert.deepEqual(q("Call mom"), { title: "Call mom", day: null, endDay: null, from: null, to: null, allDay: false, where: null, cal: null });
+  assert.deepEqual(q("Call mom"), { title: "Call mom", day: null, endDay: null, from: null, to: null, allDay: false, where: null, cal: null, with: null });
 });
 
 test("the date order comes from the language", () => {
@@ -74,4 +74,37 @@ test("the examples asked about: tomorrow at 9am, at 19:00, #calendar", () => {
   assert.equal(b.title, "dentist"); assert.equal(new Date(b.day).getDate(), 19); assert.equal(b.from, "19:00");
   const c = quickAdd("dinner tomorrow at 20:00 #fam", { now, calendars: cals });
   assert.equal(c.title, "dinner"); assert.equal(c.cal, "f"); assert.equal(c.from, "20:00");
+});
+
+// R: "Hair appointment in the mall with Alex" stayed the whole name
+test("a place after 'in the', who it's with, and a calendar named by a word", () => {
+  const cals = [{ id: "w", name: "Work" }, { id: "a", name: "Appointment" }];
+  const r = quickAdd("Hair appointment in the mall with Alex", { calendars: cals });
+  assert.deepEqual([r.title, r.where, r.with, r.cal], ["Hair appointment", "the mall", "Alex", "a"]);
+  const s = quickAdd("Hair appointment with Alex in the mall tomorrow at 10am", { calendars: cals, now: new Date(2026, 11, 20, 9).getTime() });
+  assert.deepEqual([s.title, s.where, s.with, s.cal, s.from], ["Hair appointment", "the mall", "Alex", "a", "10:00"]);
+  assert.equal(quickAdd("meeting in Leeds").where, "Leeds");
+  // "in" that isn't a place stays in the name
+  assert.deepEqual([quickAdd("check in call").title, quickAdd("check in call").where], ["check in call", null]);
+  assert.equal(quickAdd("plug in charger").where, null);
+  // a calendar's name in plural matches too; with one calendar there's nothing to pick
+  assert.equal(quickAdd("dentist appointments", { calendars: cals }).cal, "a");
+  assert.equal(quickAdd("work lunch", { calendars: [{ id: "w", name: "Work" }] }).cal, null);
+});
+
+// R's own sentences, and the same with commas (R: "it should work without commas, and with them too")
+test("R's sentences: the name, the place, who it's with, typos", () => {
+  const cals = [{ id: "w", name: "Work" }, { id: "a", name: "Appointment" }], now = new Date(2026, 11, 20, 9).getTime(), tmw = new Date(2026, 11, 21).getTime();
+  const r = quickAdd("doctros appointemnt tomorrow at 11:00 at the mall with david", { calendars: cals, now });
+  assert.deepEqual([r.title, r.where, r.with, r.day, r.from, r.to, r.cal], ["doctros appointemnt", "the mall", "david", tmw, "11:00", "12:00", "a"]);
+  const t = quickAdd("Dentist tomorow at 9am in the mall with Casey", { calendars: cals, now });
+  assert.deepEqual([t.title, t.where, t.with, t.day, t.from], ["Dentist", "the mall", "Casey", tmw, "09:00"]);
+  assert.equal(quickAdd("Dentist tommorow 9am", { now }).day, tmw);
+  // commas: each part read on its own
+  const c = quickAdd("Hair appointment, the mall, with Alex, tomorrow 10am", { calendars: cals, now });
+  assert.deepEqual([c.title, c.where, c.with, c.day, c.from, c.cal], ["Hair appointment", "the mall", "Alex", tmw, "10:00", "a"]);
+  const d = quickAdd("Lunch, with Casey and Jordan, at Cafe Luna, fri 1pm", { now });
+  assert.deepEqual([d.title, d.where, d.with, d.from], ["Lunch", "Cafe Luna", "Casey and Jordan", "13:00"]);
+  // a comma in a plain sentence's name doesn't break it
+  assert.equal(quickAdd("Pick up milk, eggs", { now }).title, "Pick up milk");
 });
