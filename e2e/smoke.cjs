@@ -154,6 +154,44 @@ async function sameLineEachWeek(b) {
   }
 }
 
+// R: after changing an event and pressing Save, the event stays open, showing it as it is now (it closed before)
+async function editKeepsOpen(p, name, phone) {
+  const note = p.locator(".wr-note [aria-label='Not now']"); if (await note.count()) await note.first().click();
+  if (phone) {
+    await p.locator(".cal-view .mg-day:not(.out)").nth(13).click(); await p.waitForTimeout(800);
+    const ev = p.locator(".cal-daylist .dl-ev:not(.task)").first();
+    if (!(await ev.count())) { console.log(`SKIP ${name}: Save keeps the event open (no event)`); return; }
+    await ev.click();
+  } else {
+    const ev = p.locator(".cal-view .mg-ev").first();
+    if (!(await ev.count())) { console.log(`SKIP ${name}: Save keeps the event open (no event)`); return; }
+    await ev.click();
+  }
+  await p.waitForTimeout(700);
+  const change = p.locator(".cal-panel .cp-main");
+  if (!(await change.count()) || !/Change/.test(await change.innerText())) { console.log(`SKIP ${name}: Save keeps the event open (read only)`); await p.keyboard.press("Escape"); return; }
+  await change.click(); await p.waitForTimeout(500);
+  const title = p.locator(".cal-panel input").first();
+  const was = await title.inputValue(), now = `${was} (moved)`;
+  await title.fill(now);
+  await p.locator(".cal-panel button", { hasText: /^Save$/ }).first().click();
+  await p.waitForTimeout(400);
+  const which = p.locator(".cp-which button").first(); if (await which.count()) { await which.click(); }
+  await p.waitForTimeout(1500);
+  const open = await p.locator(".cal-panel").count(), text = open ? await p.locator(".cal-panel").innerText() : "";
+  res(open > 0 && text.includes(now) && !(await p.locator(".cal-panel input").count()), `${name}: after Save the changed event stays open, as it is now`);
+  // (put it back)
+  if (open) {
+    await p.locator(".cal-panel .cp-main").click(); await p.waitForTimeout(400);
+    await p.locator(".cal-panel input").first().fill(was);
+    await p.locator(".cal-panel button", { hasText: /^Save$/ }).first().click(); await p.waitForTimeout(400);
+    if (await which.count()) await which.click();
+    await p.waitForTimeout(1200);
+  }
+  for (let i = 0; i < 3 && (await p.locator(".cal-panel").count()); i++) { await p.keyboard.press("Escape"); await p.waitForTimeout(500); }
+  if (phone && (await p.locator(".cal-daylist").count())) { await p.locator(".dl-hide").click(); await p.waitForTimeout(700); }
+}
+
 // Phone: the month scrolls up and down by weeks (a finger), left and right still go a month; a day opened and hidden
 // again leaves the same weeks in view (R)
 async function phoneWeeks(p) {
@@ -381,6 +419,7 @@ async function phoneMonth(p) {
     await desk.setViewportSize({ width: 1280, height: 480 });
     await sideFoot(desk, "desktop, a short window");
     await desk.setViewportSize({ width: 1280, height: 800 });
+    await editKeepsOpen(desk, "desktop");
     await desk.locator(".cal-sidebtn").click();
     await arrows(desk, "desktop, sidebar shut");
     await desk.locator(".cal-sidebtn").click();
@@ -403,6 +442,7 @@ async function phoneMonth(p) {
     await monthStates(phone, "phone", true);
     await pullTurn(phone);
     await sideFoot(phone, "phone", true);
+    await editKeepsOpen(phone, "phone", true);
     await settingsFit(phone);
     await phoneMonth(phone);
     res(errors.length === 0, `no errors in the page${errors.length ? ": " + errors.join(" | ") : ""}`);

@@ -587,20 +587,24 @@ function copyEvent(ev) {
   const src = writable.value.some((s) => s.id === ev.src) ? ev.src : writable.value[0].id;
   panel.value = { mode: "new", ev: { src, title: ev.title ?? "", where: ev.where ?? "", notes: ev.notes ?? "", allDay: !!ev.allDay, at: ev.at, end: ev.end, day: ev.day, endDay: ev.endDay } };
 }
-// made: a new event's { uid, at }: the calendar goes to its day and opens it, so you see where it landed
+// made: a new event's { uid, at }: the calendar goes to its day and opens it, so you see where it landed. A changed
+// event's ({ kept: true, ev, src }) stays open, as it is now (R: Save closed it): shown at once from the form, then as
+// the calendar reads it back (the same time of a repeating event: the one nearest where it now starts).
 async function done(changed, made) {
-  panel.value = null;
+  panel.value = made?.kept && made.ev ? { mode: "show", ev: made.ev } : null;
   if (made?.uid && made.at) {
     at.value = startOfDay(made.at);
     forgetPool();
     await nextTick();
     reload();
+    const shown = panel.value;
+    const fits = (x) => x.uid === made.uid && (!made.src || x.src === made.src);
     // (other reads may start meanwhile: going to its day, the change told back by the server; the last one has it)
-    for (let i = 0; i < 6 && !panel.value; i++) {
+    for (let i = 0; i < 6 && panel.value === shown; i++) {
       const last = loading;
       await last?.catch(() => {});
-      const e = events.value.find((x) => x.uid === made.uid);
-      if (e) { if (!panel.value) openEvent(e); return; }
+      const e = events.value.filter(fits).sort((a, b) => Math.abs(a.at - made.at) - Math.abs(b.at - made.at))[0];
+      if (e) { if (panel.value === shown) panel.value = { mode: "show", ev: e }; return; }
       if (loading === last) { await new Promise((r) => setTimeout(r, 400)); reload(); }
     }
   } else if (changed) { reload(); forgetPool(); }

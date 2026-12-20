@@ -226,7 +226,12 @@ async function save(scope) {
   busy.value = true; err.value = "";
   try {
     const r = await call("calendar/event", { method: props.mode === "edit" ? "PUT" : "POST", body });
-    emit("close", true, props.mode === "new" && r?.uid ? { uid: r.uid, at: body.at ?? fromKey(body.day) } : null);
+    const start = body.at ?? fromKey(body.day);
+    if (props.mode === "new") emit("close", true, r?.uid ? { uid: r.uid, at: start } : null);
+    // a change: the event stays open, as it is now (R), right away from the form, then as the calendar reads it back
+    else emit("close", true, { uid: r?.uid ?? props.ev.uid, at: start, src: body.to ?? x.src, kept: true,
+      ev: { ...props.ev, title: x.title, where: x.where, notes: x.notes, allDay: x.allDay, src: body.to ?? x.src, at: start,
+        end: body.end ?? fromKey(body.endDay), color: x.color || props.ev.color } });
   }
   catch (e) { err.value = MSG[e.data?.error] ?? "Couldn't save it. Try again."; }
   finally { busy.value = false; }
