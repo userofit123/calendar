@@ -196,6 +196,23 @@ async function editKeepsOpen(p, name, phone) {
   if (phone && (await p.locator(".cal-daylist").count())) { await p.locator(".dl-hide").click(); await p.waitForTimeout(700); }
 }
 
+// R: on a phone, after opening New event and closing it, days showed "3 more" or no events at all. The phone's
+// keyboard (for Quick add) made the page short; when it grew back, the days kept the short page's room. Here the page
+// is made short while the form is open (as a keyboard does), then the form closed and the page given its height back.
+async function roomAfterShort(p, name) {
+  const note = p.locator(".wr-note [aria-label='Not now']"); if (await note.count()) await note.first().click();
+  const vp = p.viewportSize();
+  const look = () => p.evaluate(() => ({ bars: document.querySelectorAll(".cal-view .mg-ev").length, more: document.querySelectorAll(".cal-view .mg-more").length }));
+  const was = await look();
+  if (!was.bars) { console.log(`SKIP ${name}: the days' events after a short page (no events)`); return; }
+  await p.locator(".cal-new").first().click(); await p.waitForTimeout(300);
+  await p.setViewportSize({ width: vp.width, height: Math.round(vp.height / 2) }); await p.waitForTimeout(500);
+  await p.keyboard.press("Escape"); await p.waitForTimeout(150);
+  await p.setViewportSize(vp); await p.waitForTimeout(1000);
+  const now = await look();
+  res(now.bars === was.bars && now.more === was.more, `${name}: after New event and a short page (a keyboard), the days show their events as before (${was.bars} then ${now.bars}, "more" ${was.more} then ${now.more})`);
+}
+
 // Phone: the month scrolls up and down by weeks (a finger), left and right still go a month; a day opened and hidden
 // again leaves the same weeks in view (R)
 async function phoneWeeks(p) {
@@ -424,6 +441,7 @@ async function phoneMonth(p) {
     await sideFoot(desk, "desktop, a short window");
     await desk.setViewportSize({ width: 1280, height: 800 });
     await editKeepsOpen(desk, "desktop");
+    await roomAfterShort(desk, "desktop");
     await desk.locator(".cal-sidebtn").click();
     await arrows(desk, "desktop, sidebar shut");
     await desk.locator(".cal-sidebtn").click();
@@ -447,6 +465,7 @@ async function phoneMonth(p) {
     await pullTurn(phone);
     await sideFoot(phone, "phone", true);
     await editKeepsOpen(phone, "phone", true);
+    await roomAfterShort(phone, "phone");
     // R: the phone's month had no line under the weekday names (a computer's has one)
     const headLine = async () => phone.evaluate(() => { const h = document.querySelector(".cal-view .mg .mg-head"); return h ? getComputedStyle(h).borderBottomWidth : null; });
     const whole = await headLine();

@@ -294,7 +294,9 @@ defineExpose({ goTo, sized, settle });
 let rowRo;
 onMounted(() => {
   if (!props.scroll) return;
-  rowRo = new ResizeObserver(() => { sizeRows(); onScroll(); });
+  // (then the days' room again: the other observer reads it before the weeks have their new height, so a page grown
+  // back to its size, after a phone's keyboard went down, kept the room of the short one: "3 more", or no events, R)
+  rowRo = new ResizeObserver(() => { sizeRows(); onScroll(); measure(); });
   rowRo.observe(body.value);
   sizeRows();
   lastView = firstOf(props.month);

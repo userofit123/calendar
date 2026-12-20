@@ -147,7 +147,17 @@
 /* the order (dragged): the row lifts off (lib/listDrag.js) and a dashed slot opens where it would go */
 .cal-src.lifted { display: none; }
 .cal-slot { height: 40px; margin: 0 -8px; border-radius: var(--r-sm); background: color-mix(in srgb, var(--acc) 14%, transparent); border: 1.5px dashed var(--acc); box-sizing: border-box; }
-.cal-src input { flex: none; width: 18px; height: 18px; min-height: 0; margin: 0; accent-color: var(--c); }
+/* a calendar's box in its colour, with a white tick on every colour (R: the browser's own box chose white or black for
+   each). The box is the colour made deep enough for white to read on it: no lighter than a set lightness, its hue and
+   strength kept (a calendar's own pick too) */
+.cal-src input { flex: none; box-sizing: border-box; width: 18px; height: 18px; min-width: 0; min-height: 0; padding: 0; margin: 0; appearance: none; -webkit-appearance: none; display: grid; place-items: center;
+  --box: color-mix(in oklch, var(--c) 72%, #000); --box: oklch(from var(--c) min(l, 0.56) c h);
+  border: 2px solid var(--box); border-radius: 4px; background: transparent; cursor: pointer; transition: background-color var(--dur-1) var(--ease-out); }
+.cal-src input:checked { background: var(--box); }
+.cal-src input::after { content: ""; width: 12px; height: 12px; background: #fff; opacity: 0; transition: opacity var(--dur-1) var(--ease-out);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.2 6.3l2.4 2.4 5.2-5.4' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.2 6.3l2.4 2.4 5.2-5.4' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat; }
+.cal-src input:checked::after { opacity: 1; }
 .cal-warn { color: var(--soon); flex: none; }
 .cal-src .cal-warn { width: 36px; height: 36px; }
 .cal-src .cal-warn[aria-expanded="true"] { background: color-mix(in srgb, var(--soon) 16%, transparent); }
@@ -687,7 +697,18 @@ html.phone .cw-login > * { flex: 1 1 100%; }
   .cal-side { position: absolute; inset-block: 0; inset-inline-start: 0; z-index: 6; width: min(320px, 86%); padding-top: 6px; background: var(--pop); -webkit-backdrop-filter: var(--pop-fx); backdrop-filter: var(--pop-fx);
     border-inline-end: 1px solid var(--ol); transform: translateX(-104%); visibility: hidden; transition: transform var(--dur-3) var(--ease-drawer), visibility 0s var(--dur-3); }
   [dir=rtl] .cal-side:not(.open) { transform: translateX(104%); }
-  .cal-side.open { transform: none; visibility: visible; transition: transform var(--dur-3) var(--ease-drawer); box-shadow: 0 24px 60px -18px #0008; }
+  /* its shadow falls beside it only, toward the calendar: a shadow below (it was 24px down) fell over the phone's bottom
+     bar, where the page goes under it (R) */
+  .cal-side.open { transform: none; visibility: visible; transition: transform var(--dur-3) var(--ease-drawer); box-shadow: 24px 0 48px -16px #0008; clip-path: inset(0 -80px 0 0); }
+  [dir=rtl] .cal-side.open { box-shadow: -24px 0 48px -16px #0008; clip-path: inset(0 0 0 -80px); }
+  /* the side is cut out of the same wallpaper the top and bottom bars are on, at the same size and place, not its own
+     squeezed copy or a frost of the calendar under it (R: "the sidebar is just cut off"): the wallpaper and its texture
+     drawn the size of the whole screen from the side's corner, which is the screen's corner */
+  .cal-side { background: none; -webkit-backdrop-filter: none; backdrop-filter: none; isolation: isolate; }
+  .cal-side::before, .cal-side::after { content: ""; position: absolute; top: 0; inset-inline-start: 0; width: 100vw; height: 100dvh; z-index: -1; pointer-events: none; }
+  .cal-side::before { background: var(--wall); }
+  html:is([data-tex="dots"],[data-tex="stripes"],[data-tex="grid"],[data-tex="static"]) .cal-side::after { background-image: var(--texi); background-size: var(--texs); background-position: 0 0; }
+  html[data-tex="static"] .cal-side::after { opacity: min(1, calc(var(--grain) * var(--toa))); }
   .cal-scrim { display: block; position: absolute; inset: 0; z-index: 5; background: color-mix(in srgb, #000 32%, transparent); touch-action: none; overscroll-behavior: contain; }
   .cal-side.dragging { transition: none; }
   /* the side's dimmed backdrop fades in and out as the side slides */
