@@ -447,6 +447,9 @@ async function phoneMonth(p) {
     await pullTurn(phone);
     await sideFoot(phone, "phone", true);
     await editKeepsOpen(phone, "phone", true);
+    // R: the phone's month had no line under the weekday names (a computer's has one)
+    const headLine = await phone.evaluate(() => { const b = document.querySelector(".cal-view .mg:not(.day-open) .mg-body"); return b ? getComputedStyle(b).borderTopWidth : null; });
+    res(headLine === "1px", `phone: a line under the weekday names (${headLine})`);
     await settingsFit(phone);
     await phoneMonth(phone);
     res(errors.length === 0, `no errors in the page${errors.length ? ": " + errors.join(" | ") : ""}`);
