@@ -40,6 +40,7 @@ function quickFill() {
   const b = quickBase;
   Object.assign(f.value, {
     title: r.title, src: r.cal ?? b.src, where: r.where ?? b.where, allDay: r.allDay || b.allDay,
+    notes: r.with ? `With ${r.with}${b.notes ? `\n${b.notes}` : ""}` : b.notes,
     day: r.day != null ? dayKey(r.day) : b.day, endDay: r.endDay != null ? dayKey(r.endDay) : b.endDay,
     from: r.from ?? b.from, to: r.to ?? b.to,
   });
@@ -94,6 +95,8 @@ const repeats = computed(() => {
 });
 const repeatChanged = computed(() => f.value && f.value.repeat !== (props.ev.repeat?.kind ?? "none"));
 // The times a change can apply to: one time can't stop or change how the series repeats.
+// a change that also puts it in another calendar (the whole event moves: every time of a series)
+const moving = computed(() => props.mode === "edit" && !!f.value && f.value.src !== props.ev.src);
 const scopes = computed(() => {
   const all = [["one", "This event"], ["following", "This and following events"], ["all", "All events"]];
   return all.filter(([k]) => !(isFirst.value && k === "following") && !(ask.value === "save" && repeatChanged.value && k === "one"));
@@ -209,6 +212,8 @@ async function save(scope) {
   }
   if (props.mode === "edit") {
     Object.assign(body, { ref: props.ev.ref, uid: props.ev.uid, rid: props.ev.rid });
+    // moved: sent from the calendar it is in, to the one picked (server: the whole event moves with its changes)
+    if (moving.value) { body.src = props.ev.src; body.to = x.src; scope = "all"; }
     if (props.ev.rep && typeof scope !== "string") {
       // asked only when there is a choice (from its first time on, after changing how it repeats, it's every time)
       if (scopes.value.length > 1) { ask.value = "save"; return; }
@@ -240,6 +245,7 @@ const MSG = {
   login: "The calendar server refused the password. Check it under Add or change calendars.",
   unreachable: "The calendar server isn't answering.",
   "read-only": "That calendar can't be changed from here.",
+  exists: "That calendar already has this event.",
 };
 </script>
 
@@ -311,9 +317,11 @@ const MSG = {
       </p>
       <input v-model="f.title" class="cp-name" placeholder="Name" aria-label="Name" maxlength="200" :autofocus="mode !== 'new'" dir="auto" />
       <!-- where it goes: on top for a new event, preset to your default (Settings > Calendars) -->
-      <label v-if="mode === 'new' && writable.length > 1"><span>Calendar</span>
+      <!-- a change can move it to another of your calendars too (R): only ones that can be written to -->
+      <label v-if="(mode === 'new' || (mode === 'edit' && !ev.task)) && writable.length > 1"><span>Calendar</span>
         <SelectBox v-model="f.src" :options="writable.map((s) => [s.id, s.name])" label="Calendar" />
       </label>
+      <p v-if="moving && ev.rep" class="cp-hint">Every time it repeats moves with it.</p>
 
       <label class="tog cp-allday"><span>All day</span><input v-model="f.allDay" type="checkbox" class="switch" /></label>
       <div class="cp-when">

@@ -415,3 +415,57 @@ test("adding a calendar that waits on its server doesn't undo a change made mean
   const r = await call(cal, "GET /api/calendar/sources", req(null), "?tz=UTC");
   assert.deepEqual(r.body.sources.map((s) => s.name).sort(), ["Gym", "Priore · Team"]);
 });
+
+// Moving an event to another calendar with a change (R: from Work to Appointment): put in the new one first, then taken
+// out of the old one; never in both, never in neither.
+test("CalDAV: a change can move an event to another calendar, safely", async () => {
+  const PW = "Basic " + Buffer.from("demo:pw").toString("base64");
+  const store = new Map();
+  let n = 0, failDelete = false, failPutIn = null;
+  const s = await server((q, res, body) => {
+    if (q.headers.authorization !== PW) { res.writeHead(401); return res.end(); }
+    const have = store.get(q.url);
+    if (q.method === "REPORT") {
+      res.writeHead(207, { "content-type": "application/xml" });
+      return res.end(`<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">${[...store].filter(([p]) => p.startsWith(q.url)).map(([p, o]) => `<d:response><d:href>${p}</d:href><d:propstat><d:prop><d:getetag>${o.etag}</d:getetag><c:calendar-data>${o.data.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</c:calendar-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>`).join("")}</d:multistatus>`);
+    }
+    if (q.method === "GET") { if (!have) { res.writeHead(404); return res.end(); } res.writeHead(200, { etag: have.etag }); return res.end(have.data); }
+    if ((q.headers["if-none-match"] === "*" && have) || (q.headers["if-match"] && q.headers["if-match"] !== have?.etag)) { res.writeHead(412); return res.end(); }
+    if (q.method === "PUT") { if (failPutIn && q.url.startsWith(failPutIn)) { res.writeHead(403); return res.end(); } const etag = `"v${++n}"`; store.set(q.url, { etag, data: body }); res.writeHead(201, { etag }); return res.end(); }
+    if (q.method === "DELETE") { if (failDelete && q.url.startsWith("/demo/work/")) { res.writeHead(500); return res.end(); } store.delete(q.url); res.writeHead(204); return res.end(); }
+    res.writeHead(405); res.end();
+  });
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, "calendar.json"), JSON.stringify({ holidaysChosen: true, sources: [
+    { id: "w", kind: "dav", name: "Work", color: 0, url: s.base + "/demo/work/", dav: { server: null, user: "demo", pass: "pw" } },
+    { id: "a", kind: "dav", name: "Appointment", color: 2, url: s.base + "/demo/appt/", dav: { server: null, user: "demo", pass: "pw" } },
+    { id: "l", kind: "ics", name: "Link", color: 1, url: s.base + "/x.ics" },
+  ] }));
+  const cal = createCalendar(dir, { dockerHost: "", lookup });
+  const inCal = (p) => [...store.keys()].filter((k) => k.startsWith(p));
+  try {
+    const at = Date.now() + 86400_000;
+    assert.equal((await call(cal, "POST /api/calendar/event", req({ src: "w", title: "Hair", at, end: at + 3600_000, repeat: "weekly" }))).status, 200);
+    let ev = (await call(cal, "GET /api/calendar/events", req(null), range + "&now")).body.events.find((e) => e.src === "w");
+    // to a calendar that can't be written to: refused, nothing changed
+    assert.equal((await call(cal, "PUT /api/calendar/event", req({ src: "w", to: "l", ref: ev.ref, uid: ev.uid, title: "Hair", at, end: at + 3600_000 }))).body.error, "read-only");
+    // the new calendar refuses it: the old copy stays, untouched
+    failPutIn = "/demo/appt/";
+    assert.notEqual((await call(cal, "PUT /api/calendar/event", req({ src: "w", to: "a", ref: ev.ref, uid: ev.uid, title: "Hair", at, end: at + 3600_000 }))).status, 200);
+    assert.deepEqual([inCal("/demo/work/").length, inCal("/demo/appt/").length], [1, 0]);
+    failPutIn = null;
+    // the old one won't let it go: the new copy is taken back
+    failDelete = true;
+    assert.notEqual((await call(cal, "PUT /api/calendar/event", req({ src: "w", to: "a", ref: ev.ref, uid: ev.uid, title: "Hair", at, end: at + 3600_000 }))).status, 200);
+    assert.deepEqual([inCal("/demo/work/").length, inCal("/demo/appt/").length], [1, 0]);
+    failDelete = false;
+    // moved, with its change, and still repeating
+    const r = await call(cal, "PUT /api/calendar/event", req({ src: "w", to: "a", ref: ev.ref, uid: ev.uid, title: "Hair appointment", where: "The mall", at, end: at + 3600_000 }));
+    assert.deepEqual([r.status, r.body.moved], [200, "a"]);
+    assert.deepEqual([inCal("/demo/work/").length, inCal("/demo/appt/").length], [0, 1]);
+    const evs = (await call(cal, "GET /api/calendar/events", req(null), range + "&now")).body.events;
+    assert.equal(evs.filter((e) => e.src === "w").length, 0);
+    ev = evs.find((e) => e.src === "a");
+    assert.deepEqual([ev.title, ev.where, ev.rep, ev.uid], ["Hair appointment", "The mall", true, ev.uid]);
+  } finally { s.srv.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});

@@ -805,12 +805,29 @@ export function createCalendar(dir, opts = {}) {
       if (src?.kind !== "dav") return send(res, 400, { error: "read-only" });
       const e = eventInput(b), href = String(b?.ref?.href ?? "");
       if (!e || !inside(src, href)) return send(res, 400, { error: "bad-request" });
+      // to: another of the person's calendars it moves to (any CalDAV one, on this server or another), with its changes
+      const to = b?.to != null && String(b.to) !== src.id ? findSrc(req.user.id, String(b.to)).src : null;
+      if (b?.to != null && String(b.to) !== src.id && to?.kind !== "dav") return send(res, 400, { error: "read-only" });
       const creds = { user: src.dav.user, pass: src.dav.pass };
       try {
         const now = await getObject(request, href, creds, tls(src));
         if (b.ref.etag && now.etag && now.etag !== b.ref.etag) return send(res, 409, { error: "changed" });
         const repeat = repeatIn(b);
         if (!repeat) return send(res, 400, { error: "bad-request" });
+        if (to) {
+          // A move takes the whole event (every time of a series) with the changes: the changed file is put in the new
+          // calendar first, under its own UID; only once that worked is it taken out of the old one (if that fails, the
+          // new copy goes again, so the event is never in both or in neither).
+          const out = changeEvent(now.data, { uid: b.uid ? str(b.uid, 500) : undefined, rid: null, scope: "all", e, repeat, tz: str(b.tz, 64) });
+          const name = String(b.uid ? str(b.uid, 500) : crypto.randomUUID()).replace(/[^\w.@-]/g, "_");
+          const there = newHref(to, name), toCreds = { user: to.dav.user, pass: to.dav.pass };
+          try { await putObject(request, there, out.text, null, toCreds, tls(to)); }
+          catch (err) { if (err.changed) return send(res, 409, { error: "exists" }); throw err; }
+          try { await deleteObject(request, href, now.etag ?? b.ref.etag ?? null, creds, tls(src)); }
+          catch (err) { await deleteObject(request, there, null, toCreds, tls(to)).catch(() => {}); throw err; }
+          stale(req.user.id, src.id);
+          return done(req.user.id, to, res, send, { moved: to.id });
+        }
         const out = changeEvent(now.data, { uid: b.uid ? str(b.uid, 500) : undefined, rid: ridOf(b), scope: scopeOf(b), e, repeat, tz: str(b.tz, 64) });
         // the new series first: if that fails, the old one is still whole
         const next = out.next ? newHref(src, out.next.uid) : null;
