@@ -5,7 +5,9 @@
 // handOff: the sheet leaves inside a <Transition>: closing doesn't wait for its own slide, it calls close() at once and
 // the Transition takes the element away when the slide ends (so the view behind can move at the same time).
 // follow(dy, how): something else moves with the finger instead of the sheet (the sheet isn't moved): called with
-// how "move" on every step, then "back" (let go: back to where it was) or "close" (just before close() is called).
+// how "move" on every step, then "back" (let go: back to where it was) or "close" (just before close() is called), with
+// the finger's speed when let go (px per ms, over its last moves). A follow that returns false on "close" finishes the
+// closing itself, carrying on from where the finger left it (close() isn't called then).
 import { motionMs, EASE } from "../core/motion.js";
 
 // the nearest element from t up to the sheet s that scrolls up and down (a sideways track doesn't count)
@@ -53,7 +55,11 @@ export function useSheetSwipe(el, close, { handle, handOff = false, follow } = {
       start.on = true;
       if (!follow) s.style.transition = "none";
     }
-    start.dy = Math.max(0, dy);
+    // the finger's speed over its last moves (for a let-go that carries on at that speed)
+    const now = performance.now(), ny = Math.max(0, dy);
+    if (start.last && now > start.last.t) start.v = 0.6 * ((ny - start.last.y) / (now - start.last.t)) + 0.4 * (start.v ?? 0);
+    start.last = { t: now, y: ny };
+    start.dy = ny;
     if (follow) follow(start.dy, "move");
     else s.style.transform = `translateY(${start.dy}px)`;
     if (e.cancelable) e.preventDefault();
@@ -65,7 +71,7 @@ export function useSheetSwipe(el, close, { handle, handOff = false, follow } = {
     const fast = g.dy / Math.max(1, performance.now() - g.at) > 0.6;
     const ms = motionMs(220);
     if (g.dy > Math.min(120, s.offsetHeight / 3) || (fast && g.dy > 30)) {
-      if (follow) { follow(g.dy, "close"); close(); return; }
+      if (follow) { if (follow(g.dy, "close", Math.max(0, g.v ?? 0)) !== false) close(); return; }
       if (!ms) { if (!handOff) reset(s); close(); return; }
       s.style.transition = `transform ${ms}ms ${EASE.drawer}, opacity ${ms}ms ease`;
       s.style.transform = "translateY(100%)";

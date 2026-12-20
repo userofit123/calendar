@@ -116,14 +116,17 @@
   .cal > .cal-side { width: 260px; margin-inline-start: 0; transition: margin-inline-start calc(var(--dur-3) * .8) var(--ease-drawer), visibility 0s; }
   .cal.side-shut > .cal-side { margin-inline-start: -260px; visibility: hidden;
     transition: margin-inline-start calc(var(--dur-3) * .8) var(--ease-drawer), visibility 0s calc(var(--dur-3) * .8); }
-  .cal-side > * { min-width: 231px; } /* the column (260px) less the side's padding (2 x 14px) and its 1px edge: any wider and the side scrolls sideways */
+  .cal-side > *, .cal-side-list > * { min-width: 231px; } /* the column (260px) less the side's padding (2 x 14px) and its 1px edge: any wider and the side scrolls sideways */
 }
 
 /* The side: a small month to jump around, then the calendars with a switch each */
-.cal-side { display: flex; flex-direction: column; gap: 18px; padding: 12px 14px; overflow-y: auto; overscroll-behavior: contain; border-inline-end: 1px solid var(--panel-line); min-height: 0;
+.cal-side { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; overflow: hidden; border-inline-end: 1px solid var(--panel-line); min-height: 0;
   background: var(--panel); box-shadow: var(--panel-sh); -webkit-backdrop-filter: var(--panel-fx); backdrop-filter: var(--panel-fx); } /* the Surfaces setting (tokens.css) */
 /* nothing in the side is ever squeezed: when it's taller than the window, the side scrolls */
-.cal-side > *, .cal-side > .mg { flex: none; min-height: auto; }
+.cal-side > *, .cal-side-list > *, .cal-side-list > .mg { flex: none; min-height: auto; }
+/* the list scrolls; above it (on a phone) the side's title, below it the update bar and the row with Settings, always in view */
+.cal-side > .cal-side-list { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 18px; overflow-y: auto; overscroll-behavior: contain;
+  margin-inline: -14px; padding-inline: 14px; }
 .cal-minibox { display: grid; gap: 2px; }
 /* the month's name between its arrows, as in the top bar */
 .cal-minihead { display: flex; align-items: center; gap: 2px; min-height: 32px; }
@@ -866,8 +869,7 @@ html.phone .cs-embed .cs-swatches { padding-inline-start: 54px; }
 .cal-mode button { width: 34px; padding: 0; }
 html.phone .cal-mode button { width: 40px; height: 36px; }
 /* a newer Calendar (UpdateNotice.vue): at the foot of the side, right above Settings */
-.cal-side > .upd { margin-top: auto; }
-.cal-side > .upd + .cal-side-foot { margin-top: -8px; }
+.cal-side > .upd + .cal-side-foot { margin-top: -2px; }
 
 /* an event's bottom edge, to drag when it ends (CalendarApp.vue: downEv "end") */
 .wk-end { position: absolute; inset-inline: 0; bottom: 0; height: 7px; cursor: ns-resize; }

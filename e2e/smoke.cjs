@@ -79,6 +79,56 @@ async function hideDaySmooth(p) {
   res(full > 0 && early === 0, `phone: hiding a day's list, the bars come in only once the days have grown (${early} frames early)`);
 }
 
+// Phone: a finger drags the day's list down and lets go: the month carries on from where it was, at the finger's
+// speed, with no wait and no rush (R: "it doesn't just continue on from where i let go"). The finger is driven in the
+// page, one move a frame, 12px each.
+async function letGoSmooth(p) {
+  const days = p.locator(".cal-view .mg-day:not(.out)");
+  if (!(await days.count())) return;
+  await days.nth(10).click(); await p.waitForTimeout(900);
+  if (!(await p.locator(".dl-hide").count())) return;
+  const r = await p.evaluate(() => new Promise((done) => {
+    const head = document.querySelector(".cal-daylist header, .dl header"), body = () => document.querySelector(".cal-view .mg-body");
+    if (!head || !body()) return done(null);
+    const b0 = head.getBoundingClientRect(), x = b0.left + 40, y0 = b0.top + b0.height / 2;
+    const fire = (type, y) => { const t = new Touch({ identifier: 1, target: head, clientX: x, clientY: y }), on = type === "touchend" ? [] : [t];
+      head.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches: on, targetTouches: on, changedTouches: [t] })); };
+    const f = []; let i = 0, rel = -1;
+    fire("touchstart", y0);
+    const step = (t) => {
+      f.push([t, body()?.getBoundingClientRect().height ?? 0]);
+      if (rel < 0) { i++; fire("touchmove", y0 + i * 12); if (i * 12 >= 200) { rel = f.length; fire("touchend", y0 + i * 12); } }
+      if (rel < 0 || f.length < rel + 30) requestAnimationFrame(step); else done({ f, rel });
+    };
+    requestAnimationFrame(step);
+  }));
+  if (!r) { console.log("SKIP phone: letting go of a drag on the day's list (no list)"); return; }
+  // speeds in px per ms over two frames (by the frames' own times: the test browser drops some), the finger's just
+  // before the let-go, the month's right after it (then it may speed up on its own way to the full screen)
+  const v = (k) => (r.f[k + 2][1] - r.f[k][1]) / Math.max(1, r.f[k + 2][0] - r.f[k][0]);
+  const finger = v(r.rel - 4), after = [0, 1, 2, 3].map((k) => v(r.rel - 1 + k));
+  const back = r.f.slice(r.rel - 1, r.rel + 25).some(([, h], k, a) => k && h < a[k - 1][1] - 0.5), still = after[0] < 0.01;
+  const rush = Math.max(...after) / finger;
+  res(!back && !still && rush <= 2.2, `phone: letting go of a drag, the month carries on at the finger's speed (right after it: ${rush.toFixed(1)} times the finger's${back ? ", went back" : ""}${still ? ", waited" : ""})`);
+  await p.waitForTimeout(600);
+}
+
+// The sidebar's bottom row (Settings, light or dark) is always in view at the bottom, however short the window: only
+// the list above it scrolls (R)
+async function sideFoot(p, name, phone) {
+  if (phone) { await p.locator(".cal-sidebtn").click(); await p.waitForTimeout(500); }
+  const m = await p.evaluate(() => {
+    const side = document.querySelector(".cal-side"), foot = document.querySelector(".cal-side-foot"), list = document.querySelector(".cal-side-list");
+    if (!side || !foot || !list) return null;
+    const s = side.getBoundingClientRect(), f = foot.getBoundingClientRect();
+    list.scrollTop = list.scrollHeight;
+    const after = foot.getBoundingClientRect();
+    return { gap: s.bottom - f.bottom, moved: Math.abs(after.top - f.top), scrolls: getComputedStyle(side).overflowY === "hidden" };
+  });
+  res(!!m && m.gap >= 0 && m.gap < 40 && m.moved < 1 && m.scrolls, `${name}: the sidebar's row with Settings stays at its bottom${m ? ` (${m.gap.toFixed(0)}px from the bottom)` : ""}`);
+  if (phone) { await p.keyboard.press("Escape"); await p.waitForTimeout(400); if (await p.locator(".cal-side.open").count()) await p.locator(".cal-side-top .ib").click(); await p.waitForTimeout(400); }
+}
+
 // Phone: the month scrolls up and down by weeks (a finger), left and right still go a month; a day opened and hidden
 // again leaves the same weeks in view (R)
 async function phoneWeeks(p) {
@@ -303,6 +353,9 @@ async function phoneMonth(p) {
     await noCarriedDay(desk, "desktop");
     await wheelWeeks(desk);
     await monthStates(desk, "desktop", false);
+    await desk.setViewportSize({ width: 1280, height: 480 });
+    await sideFoot(desk, "desktop, a short window");
+    await desk.setViewportSize({ width: 1280, height: 800 });
     await desk.locator(".cal-sidebtn").click();
     await arrows(desk, "desktop, sidebar shut");
     await desk.locator(".cal-sidebtn").click();
@@ -320,9 +373,11 @@ async function phoneMonth(p) {
     await arrows(phone, "phone");
     await noCarriedDay(phone, "phone");
     await hideDaySmooth(phone);
+    await letGoSmooth(phone);
     await phoneWeeks(phone);
     await monthStates(phone, "phone", true);
     await pullTurn(phone);
+    await sideFoot(phone, "phone", true);
     await settingsFit(phone);
     await phoneMonth(phone);
     res(errors.length === 0, `no errors in the page${errors.length ? ": " + errors.join(" | ") : ""}`);

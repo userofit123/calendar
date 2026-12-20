@@ -1,4 +1,6 @@
 <script setup>
+// the busiest day's count, said in parts: "1 event · 4 tasks"
+const busyParts = (b) => [b.events && `${b.events} ${b.events === 1 ? "event" : "events"}`, b.tasks && `${b.tasks} ${b.tasks === 1 ? "task" : "tasks"}`].filter(Boolean).join(" · ");
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import Icon from "../Icon.vue";
 import PrioreMark from "./PrioreMark.vue";
@@ -131,7 +133,7 @@ function pick(e) { emit("open", e); close(); }
             <template v-else-if="r">
               <div class="wr-stats">
                 <div><b>{{ r.count }}</b><span>{{ r.count === 1 ? "event" : "events" }}{{ r.tasks ? ` · ${r.tasks} ${r.tasks === 1 ? "task" : "tasks"}` : "" }}</span></div>
-                <div><b>{{ r.busiest ? dayName(r.busiest.day, "short") : "–" }}</b><span>{{ r.busiest ? `busiest, ${r.busiest.n} events` : "busiest day" }}</span></div>
+                <div><b>{{ r.busiest ? dayName(r.busiest.day, "short") : "–" }}</b><span>{{ r.busiest ? `busiest: ${busyParts(r.busiest)}` : "busiest day" }}</span></div>
                 <div :class="{ bad: r.clashes.length }"><b>{{ r.clashes.length }}</b><span>{{ r.clashes.length === 1 ? "overlap" : "overlaps" }}</span></div>
                 <div><b>{{ hours(r.free.minutes) }}</b><span>free, {{ FREE_FROM }}:00 to {{ FREE_TO }}:00</span></div>
               </div>

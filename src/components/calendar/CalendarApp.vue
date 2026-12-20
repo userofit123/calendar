@@ -402,9 +402,20 @@ function pickSmall(d) { pickDay(d); dayShown.value = true; nextTick(() => monthR
 // grows on to the whole screen, else it goes back.
 const dayListEl = ref(null);
 let listFrom = 0, listTo = 0; // the month's height when the drag began, and its whole-screen height (never past it)
-function followDay(dy, how) {
+function followDay(dy, how, speed) {
   const el = monthBody();
   if (!el) return;
+  // let go far enough by a finger: the month grows on from right where it is, at the finger's speed (R: before, the
+  // weeks jumped to their full size at the let-go and the rest glided on its own timing, a small jump)
+  if (how === "close" && speed !== undefined && small.value && moves() && listTo - listFrom > 2) {
+    const left = Math.max(0, listTo - listFrom - dy);
+    // as long as a curve starting at the finger's speed needs (its start is 2.25 times its average speed at most), up to
+    // 420ms: a slow finger's month speeds up a little on its way, a fast one's slows down
+    const most = motionMs(420);
+    const ms = Math.round(Math.min(most, Math.max(140, speed > 0.05 ? (2.25 * left) / speed : most)));
+    glideClose(dy, ms, speed);
+    return false;
+  }
   const grid = el.parentElement;
   if (how === "move") {
     if (!el.style.height) {
@@ -447,18 +458,26 @@ function closeDay() {
   if (!dayShown.value) return;
   const ms = motionMs(320), el = monthBody();
   if (!small.value || win.cview !== "month" || !dayListEl.value || !el || !ms) { dayShown.value = false; return; }
-  cancelAnimationFrame(closing);
   followDay(0, "move"); // (where the drag starts and how far the month can grow)
-  const span = Math.max(0, listTo - listFrom), t0 = performance.now();
+  glideClose(0, ms);
+}
+// the month grows from `from` (px past where it began) to the whole screen over ms, then the list is closed. After a
+// finger (speed: px per ms when let go) it starts at exactly the finger's speed, so nothing jumps ahead or waits at the
+// let-go (R): a curve that leaves at that speed and comes to rest at the end (a cubic, its start's slope set).
+function glideClose(from, ms, speed) {
+  cancelAnimationFrame(closing);
+  const span = Math.max(0, listTo - listFrom), left = Math.max(0, span - from), t0 = performance.now();
+  const m0 = speed === undefined || !left ? null : Math.min(2.25, (speed * ms) / left);
+  const curve = m0 === null ? drawerEase : (k) => (k ** 3 - 2 * k * k + k) * m0 + (3 * k * k - 2 * k ** 3);
   const frame = (now) => {
-    const k = Math.min(1, (now - t0) / ms), dy = span * drawerEase(k);
+    const k = Math.max(0, Math.min(1, (now - t0) / Math.max(1, ms))), dy = from + left * curve(k);
     if (!dayShown.value) return;
     followDay(dy, "move");
     if (k < 1) { closing = requestAnimationFrame(frame); return; }
     followDay(dy, "close");
     dayShown.value = false;
   };
-  closing = requestAnimationFrame(frame);
+  frame(t0);
 }
 // On a phone, the whole-screen month shrinks to make room for the picked day's list (which slides up, see .dl-* in
 // calendar.css), and grows back when the list closes: its height glides from the old size to the new one.
@@ -1216,6 +1235,8 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
         <b>Calendar</b>
         <button class="ib sm" aria-label="Close the sidebar" @click="sideOpen = false"><Icon name="close" :size="18" /></button>
       </div>
+      <!-- only this part scrolls: the update bar and the row with Settings stay at the bottom (R) -->
+      <div class="cal-side-list">
       <div class="cal-minibox">
         <div class="cal-minihead">
           <button class="ib sm" aria-label="Month before" @click="mini = addMonths(mini, -1)"><Icon name="chevronl" :size="16" /></button>
@@ -1251,6 +1272,7 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
         <button class="btn ghost sm" @click="manage"><Icon name="plus" :size="15" />Add or change calendars</button>
         <button v-if="sources?.length" class="btn ghost sm cal-side-refresh" :class="{ spin: refreshing }" :aria-busy="refreshing" @click="refreshAsked"><Icon name="refresh" :size="15" />{{ refreshing ? "Refreshing all calendars…" : "Refresh all calendars" }}</button>
       </section>
+      </div>
       <UpdateNotice @settings="narrow && (sideOpen = false); emit('settings', 'about')" />
       <div class="cal-side-foot">
         <button class="ib sm cal-appset" aria-label="Settings" data-tip="Settings (Ctrl+,)" @click="narrow && (sideOpen = false); emit('settings')"><Icon name="settings" :size="17" /></button>

@@ -16,10 +16,20 @@ test("the week's events, its busiest day and its clashes", () => {
   assert.equal(r.busiest.day, new Date(2026, 11, 22).getTime());
   assert.deepEqual(r.clashes.map(([a, b]) => [a.title, b.title]), [["Planning", "Gym"]]);
 });
-test("events that only touch don't clash; a quiet week has no busiest day", () => {
+test("events that only touch don't clash; only an empty week has no busiest day", () => {
   const r = weekReview([ev("A", 1, 9, 10), ev("B", 1, 10, 11)], from);
   assert.equal(r.clashes.length, 0);
-  assert.equal(weekReview([ev("A", 1, 9, 10)], from).busiest, null);
+  assert.equal(weekReview([ev("A", 1, 9, 10)], from).busiest.n, 1);
+  assert.equal(weekReview([], from).busiest, null);
+});
+// R: 1 event and 6 tasks, 4 of them on one day, showed no busiest day (only timed events counted, 2 or more)
+test("the busiest day counts events and tasks together, and on a tie the hours planned", () => {
+  const task = (d) => ({ title: "T", task: true, at: at(d, 0), end: at(d, 0) });
+  const r = weekReview([ev("Call", 1, 9, 10), task(3), task(3), task(3), task(3), task(4), task(5)], from);
+  assert.deepEqual([r.busiest.day, r.busiest.events, r.busiest.tasks, r.busiest.n], [at(3, 0), 0, 4, 4]);
+  const tie = weekReview([ev("Short", 1, 9, 10), ev("Long", 2, 9, 13)], from);
+  assert.equal(tie.busiest.day, at(2, 0));
+  assert.equal(weekReview([{ title: "Trip", allDay: true, at: at(2, 0), end: at(3, 0) }], from).busiest.events, 1);
 });
 
 test("free time: each day's hours from 8 to 20 that no event takes", () => {
