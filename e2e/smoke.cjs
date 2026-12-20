@@ -202,12 +202,19 @@ async function editKeepsOpen(p, name, phone) {
 async function roomAfterShort(p, name) {
   const note = p.locator(".wr-note [aria-label='Not now']"); if (await note.count()) await note.first().click();
   const vp = p.viewportSize();
-  const look = () => p.evaluate(() => ({ bars: document.querySelectorAll(".cal-view .mg-ev").length, more: document.querySelectorAll(".cal-view .mg-more").length }));
+  const look = () => p.evaluate(() => ({ bars: document.querySelectorAll(".cal-view .mg-ev").length, more: document.querySelectorAll(".cal-view .mg-more").length, row: document.querySelector(".cal-view .mg-body")?.dataset.row ?? null }));
   const was = await look();
   if (!was.bars) { console.log(`SKIP ${name}: the days' events after a short page (no events)`); return; }
   await p.locator(".cal-new").first().click(); await p.waitForTimeout(300);
   await p.setViewportSize({ width: vp.width, height: Math.round(vp.height / 2) }); await p.waitForTimeout(500);
+  // (R, 0.4.17: behind the open form, the days shrank to "3 more" while the keyboard was up)
+  const row = () => p.evaluate(() => document.querySelector(".cal-view .mg-body")?.dataset.row ?? null);
+  if (name.startsWith("phone")) {
+    const open = await look(), r0 = was.row;
+    res(open.more === was.more && (await row()) === r0, `${name}: behind the open form, with the keyboard up, the days keep their size (${open.more} "more", weeks ${await row()} high, was ${r0})`);
+  }
   await p.keyboard.press("Escape"); await p.waitForTimeout(150);
+  if (name.startsWith("phone")) res((await look()).more === was.more, `${name}: as the form goes, before the keyboard does, the days keep their size`);
   await p.setViewportSize(vp); await p.waitForTimeout(1000);
   const now = await look();
   res(now.bars === was.bars && now.more === was.more, `${name}: after New event and a short page (a keyboard), the days show their events as before (${was.bars} then ${now.bars}, "more" ${was.more} then ${now.more})`);

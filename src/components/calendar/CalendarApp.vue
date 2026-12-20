@@ -1359,7 +1359,7 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
           </template>
         </div>
 
-        <MonthGrid v-else-if="win.cview === 'month'" ref="monthRef" :key="contMonth ? 'page' : 'months'" :scroll="contMonth" @view="monthInView" @range="(r) => (monthNear = r)" :month="at" :events="events" :selected="monthPicked" :rows="4" :no-more="small && dayShown" :class="{ 'w-loading': state === 'wait', named: small && (!dayShown || contMonth), 'day-open': small && dayShown }" :can-move="movable" @add="(d) => newEvent(d)" @pick="(d) => (small ? pickSmall(d) : openDay(d))" @move="pickDay" @open="openEvent" @shift="shift" />
+        <MonthGrid v-else-if="win.cview === 'month'" ref="monthRef" :key="contMonth ? 'page' : 'months'" :scroll="contMonth" @view="monthInView" @range="(r) => (monthNear = r)" :month="at" :events="events" :selected="monthPicked" :rows="4" :no-more="small && dayShown" :held="small && !!panel" :class="{ 'w-loading': state === 'wait', named: small && (!dayShown || contMonth), 'day-open': small && dayShown }" :can-move="movable" @add="(d) => newEvent(d)" @pick="(d) => (small ? pickSmall(d) : openDay(d))" @move="pickDay" @open="openEvent" @shift="shift" />
 
         <div v-else-if="win.cview === 'week' || win.cview === 'day'" class="cal-week" :class="{ z2: zone2 }" :style="{ '--cols': cols.length, '--hour': HOUR + 'px' }">
           <div class="wk-heads">

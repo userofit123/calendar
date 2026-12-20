@@ -13,10 +13,12 @@ import { monthDays, dayMap, isLong, span, timeOf, colorOf, sameDay, startOfDay, 
 // canMove(ev): an event that can be dragged to another day (then shift(ev, days) says where it was dropped).
 // dots: a phone's month: each day a number and up to three dots in its calendars' colours (its events are listed under
 // the month), roomy rows, no lines, and no sixth week that is all next month.
-const props = defineProps({ month: Number, events: Array, selected: Number, rows: { type: Number, default: 3 }, compact: Boolean, dots: Boolean, noMore: Boolean, canMove: Function, min: Number, scroll: Boolean });
+const props = defineProps({ month: Number, events: Array, selected: Number, rows: { type: Number, default: 3 }, compact: Boolean, dots: Boolean, noMore: Boolean, canMove: Function, min: Number, scroll: Boolean, held: Boolean });
 // scroll: the weeks as one page that scrolls (the month view, on a computer and a phone), not a month at a time. view: the month mostly
 // in sight changed (its first day); range: the days near what's in sight, to read their events ([from, to)).
 // min: days before it are shown dimmed and can't be picked (a form's end day).
+// held: the weeks keep their size and the days their room (a phone's form open over the month: its keyboard makes the
+// page short, and the days behind the form shrank to "3 more", R); measured again when let go.
 // pick: a day clicked (or Enter); move: the arrow keys went to a day (the view follows it to another month); open: an event.
 // add: a new event on that day (the + a day shows while pointed at, or the + key on a day)
 const emit = defineEmits(["pick", "move", "open", "shift", "add", "view", "range"]);
@@ -42,7 +44,8 @@ const roomFrom = (m, cellH) => {
 const same = (a, b) => !!a && !!b && a.free === b.free && a.step === b.step && a.more === b.more && a.pips === b.pips;
 // cellH: the height the days will have (see sized), instead of the height they have now
 function measure(cellH) {
-  if (held != null && cellH == null) return; // (not while a phone's day opens or closes: see sized)
+  if (held != null && cellH == null) return;
+  if ((props.held || keyHeld) && cellH == null) return; // (not while a phone's day opens or closes: see sized)
   // a day in sight (on the page of weeks the ones out of sight aren't laid out, so their sizes can't be read)
   const b = body.value, cells = b?.children?.length ? b.querySelectorAll(".mg-day") : [];
   const at = props.scroll && rowH.value ? Math.min(cells.length - 1, Math.max(0, Math.round(b.scrollTop / rowH.value) * 7)) : 0;
@@ -145,7 +148,7 @@ const rowFor = (room) => {
 let lastView = 0, lastRange = "", frame = 0, steering = 0;
 function sizeRows(keepTop) {
   const b = body.value;
-  if (!props.scroll || !b) return;
+  if (!props.scroll || !b || props.held || keyHeld) return;
   // (a phone's day open under it, noMore: six short weeks share the room, as the month's weeks did)
   // (a phone: no least height, so the weeks grow and shrink smoothly with the room as a day's list closes or opens)
   const h = rowFor(roomOf(b));
@@ -291,12 +294,22 @@ function sized(bodyPx) {
   measure(rh);
 }
 defineExpose({ goTo, sized, settle });
+// (let go once the page has its height back: the form closes a moment before the phone's keyboard goes down, and the
+// days would shrink for that moment as the form slides away; at most 900ms)
+let keyHeld = false, heldH = 0, keyT = 0;
+const letGo = () => { clearTimeout(keyT); keyHeld = false; sizeRows(); measure(); };
+watch(() => props.held, (v) => {
+  const b = body.value;
+  if (v) { heldH = b?.clientHeight ?? 0; return; }
+  if (b && b.clientHeight < heldH - 2) { keyHeld = true; keyT = setTimeout(letGo, 900); return; }
+  nextTick(letGo);
+});
 let rowRo;
 onMounted(() => {
   if (!props.scroll) return;
   // (then the days' room again: the other observer reads it before the weeks have their new height, so a page grown
   // back to its size, after a phone's keyboard went down, kept the room of the short one: "3 more", or no events, R)
-  rowRo = new ResizeObserver(() => { sizeRows(); onScroll(); measure(); });
+  rowRo = new ResizeObserver(() => { if (keyHeld && body.value.clientHeight >= heldH - 2) letGo(); sizeRows(); onScroll(); measure(); });
   rowRo.observe(body.value);
   sizeRows();
   lastView = firstOf(props.month);
