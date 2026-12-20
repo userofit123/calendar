@@ -127,7 +127,20 @@ const roomOf = (b) => b.clientHeight; // the room the weeks have
 // no day open and 6 with one looked like two different calendars; it was 6 both ways until the page of weeks came in);
 // a computer, 5 of at least 96px. One rule for every state (e2e: monthStates checks it).
 const WEEKS = narrow ? 6 : 5;
-const rowFor = (room) => (narrow ? room / WEEKS : Math.max(96, Math.round(room / WEEKS)));
+// Every week starts on a whole pixel of the screen, the same way each time it comes to the top (R: a double line under
+// the weekday names every other snap). With the display scaled (125%, 150%), a week of 130px is 162.5 of the screen's
+// pixels, and the page only rests on whole CSS pixels, so every other week the line above it fell half a screen pixel
+// off and the line of the week before showed beside it. A computer: a week a whole number of CSS pixels that is also a
+// whole number of the screen's (130px at 125% is 162.5: 128 or 132 are whole both ways). A phone: its own pixels
+// (its weeks share the room exactly; its page rests where the phone's snap puts it, on the screen's pixels).
+const ratio = () => globalThis.devicePixelRatio || 1;
+const evenStep = (r) => { for (let q = 1; q <= 12; q++) if (Math.abs(q * r - Math.round(q * r)) < 0.01) return q; return 1; };
+const rowFor = (room) => {
+  const r = ratio();
+  if (narrow) return Math.round((room / WEEKS) * r) / r;
+  const q = evenStep(r);
+  return Math.max(Math.ceil(96 / q) * q, Math.round(room / WEEKS / q) * q);
+};
 let lastView = 0, lastRange = "", frame = 0, steering = 0;
 function sizeRows(keepTop) {
   const b = body.value;
@@ -159,8 +172,10 @@ function looked() {
   const key = `${from}-${to}`;
   if (key !== lastRange) { lastRange = key; emit("range", [from, to]); }
   // near an end: more weeks on that side
-  if (top < NEAR) grow(-1);
-  else if (top + rows > WIN - NEAR) grow(1);
+  // (with a little give: weeks on whole screen pixels share the room to a part of a pixel, and right at the line the
+  // two sides took turns growing, the page jumping back and forth)
+  if (top < NEAR - 0.05) grow(-1);
+  else if (top + rows > WIN - NEAR + 0.05) grow(1);
 }
 // A phone's day opening or closing (noMore): the room changes before the weeks do, and the page would be clamped to
 // its old end on the way (the weeks then off by a part of one, R). The week at the top is held until the change is over.

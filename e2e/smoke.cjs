@@ -129,6 +129,31 @@ async function sideFoot(p, name, phone) {
   if (phone) { await p.keyboard.press("Escape"); await p.waitForTimeout(400); if (await p.locator(".cal-side.open").count()) await p.locator(".cal-side-top .ib").click(); await p.waitForTimeout(400); }
 }
 
+// R: scrolling the month a week at a time, every other week a double line under the weekday names. With the display
+// scaled (125%, 150%), weeks that weren't a whole number of the screen's pixels came to rest half a pixel off every
+// other time. Scrolled a week at a time, the line under the weekday names must look the same, pixel for pixel, at
+// every stop (the days' own shading and numbers hidden, so only the lines are compared).
+async function sameLineEachWeek(b) {
+  for (const [dpr, name] of [[1.25, "125%"]]) {
+    const p = await b.newPage({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: dpr });
+    await p.goto(U); await p.locator(".cal-views").waitFor({ timeout: 15000 });
+    const body = p.locator(".cal-view .mg.scroll .mg-body");
+    if (!(await body.count())) { await p.close(); continue; }
+    if (await p.locator(".cal-first").count()) { console.log(`SKIP desktop at ${name}: the line under the weekday names (no calendars)`); await p.close(); continue; }
+    const note = p.locator(".wr-note [aria-label='Not now']"); if (await note.count()) await note.first().click();
+    await p.addStyleTag({ content: ".mg-day, .mg-day * { background: none !important; color: transparent !important; } .mg-day > * { visibility: hidden !important; }" });
+    const looks = new Set();
+    for (let i = 0; i < 4; i++) {
+      const box = await body.boundingBox();
+      await p.mouse.move(box.x + 300, box.y + 200); await p.mouse.wheel(0, 100); await p.mouse.move(2, 2);
+      await p.waitForTimeout(900);
+      const shot = await p.screenshot({ clip: { x: box.x + 40, y: box.y - 3, width: 1, height: 9 } });
+      looks.add(shot.toString("base64"));
+    }
+    res(looks.size === 1, `desktop at ${name}: the line under the weekday names looks the same at every week${looks.size > 1 ? ` (${looks.size} looks)` : ""}`);
+  }
+}
+
 // Phone: the month scrolls up and down by weeks (a finger), left and right still go a month; a day opened and hidden
 // again leaves the same weeks in view (R)
 async function phoneWeeks(p) {
@@ -381,6 +406,7 @@ async function phoneMonth(p) {
     await settingsFit(phone);
     await phoneMonth(phone);
     res(errors.length === 0, `no errors in the page${errors.length ? ": " + errors.join(" | ") : ""}`);
+    await sameLineEachWeek(b); // (last: its page, scaled, is a window of its own)
   } catch (e) { fails++; console.log("FAIL " + e.message); }
   await b.close();
   console.log(fails ? `${fails} failed` : "all passed");
