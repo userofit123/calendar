@@ -1,3 +1,4 @@
+import { homeCountry } from "../lib/zoneCountry.js";
 import { reactive } from "vue";
 // Places already put on the map (EventMap.vue), kept on this device so a place seen before shows its map at once,
 // without asking the Calendar server again. Only the place's words and its point are kept: nothing about the event.
@@ -52,7 +53,8 @@ export function setArea(v) {
   area.v = v ? { lat: Math.round(v.lat * 100) / 100, lon: Math.round(v.lon * 100) / 100, name: String(v.name ?? "").slice(0, 80) } : null;
   try { area.v ? localStorage.setItem(AREA, JSON.stringify(area.v)) : localStorage.removeItem(AREA); } catch {}
 }
-export const nearParam = () => (area.v ? `&near=${area.v.lat},${area.v.lon}` : "");
+// where to look first: the person's area, else their country (from the device's time zone: no location asked)
+export const nearParam = () => (area.v ? `&near=${area.v.lat},${area.v.lon}` : homeCountry() ? `&cc=${homeCountry().toLowerCase()}` : "");
 // asked once (the note under a map): set, or "not now"
 export const areaAsked = () => !!localStorage.getItem(ASKED) || !!area.v;
 export const areaNotNow = () => { try { localStorage.setItem(ASKED, "1"); } catch {} };

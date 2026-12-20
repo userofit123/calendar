@@ -58,7 +58,7 @@ test("a number that isn't a time stays in the name; a time with no day is today"
 });
 
 test("nothing found: just the name", () => {
-  assert.deepEqual(q("Call mom"), { title: "Call mom", day: null, endDay: null, from: null, to: null, allDay: false, where: null, cal: null, with: null });
+  assert.deepEqual(q("Call mom"), { title: "Call mom", day: null, endDay: null, from: null, to: null, allDay: false, where: null, cal: null, with: null, notes: null });
 });
 
 test("the date order comes from the language", () => {
@@ -107,4 +107,65 @@ test("R's sentences: the name, the place, who it's with, typos", () => {
   assert.deepEqual([d.title, d.where, d.with, d.from], ["Lunch", "Cafe Luna", "Casey and Jordan", "13:00"]);
   // a comma in a plain sentence's name doesn't break it
   assert.equal(quickAdd("Pick up milk, eggs", { now }).title, "Pick up milk");
+});
+
+// R (0.4.12): "for sams birthday" and the time went into the place, the time was lost, a comma stayed in the name, and
+// any time written any way should work. Each of R's sentences, then more written the ways people do.
+test("R's laser tag sentences, with and without commas", () => {
+  const now = new Date(2026, 11, 20, 12).getTime(), jan1 = new Date(2027, 0, 1).getTime();
+  const q = (t) => quickAdd(t, { now, calendars: [{ id: "e", name: "Events" }, { id: "a", name: "Appointment" }] });
+  const a = q("laser tag at fun park in springfield, janury 1st, for sams birthday.");
+  assert.deepEqual([a.title, a.where, a.day, a.from, a.notes], ["laser tag", "fun park, springfield", jan1, null, "For sams birthday"]);
+  const b = q("Laser tag, january 1st, 11am, at Fun Park springfield, for sams birthday");
+  assert.deepEqual([b.title, b.where, b.day, b.from, b.to, b.notes], ["Laser tag", "Fun Park springfield", jan1, "11:00", "12:00", "For sams birthday"]);
+  const c = q("laser tag, fun park springfield, january 1st, at 12:00, leave the house at 11:00, for Sams birthday");
+  assert.deepEqual([c.title, c.where, c.day, c.from, c.notes], ["laser tag", "fun park springfield", jan1, "12:00", "Leave the house at 11:00\nFor Sams birthday"]);
+  const d = q("laser tag at fun park in springfield on january 1st at 11am for sams birthday");
+  assert.deepEqual([d.title, d.where, d.day, d.from, d.notes], ["laser tag", "fun park, springfield", jan1, "11:00", "For sams birthday"]);
+});
+
+test("a time written any way, anywhere in the sentence", () => {
+  const t = (s) => quickAdd(s, { now: new Date(2026, 11, 20, 8).getTime() }).from;
+  assert.equal(t("party 12am"), "00:00");
+  assert.equal(t("lunch 12pm"), "12:00");
+  assert.equal(t("brunch 11am"), "11:00");
+  assert.equal(t("class 2pm"), "14:00");
+  assert.equal(t("call 2:30pm"), "14:30");
+  assert.equal(t("meeting 12:00"), "12:00");
+  assert.equal(t("meeting 14:20"), "14:20");
+  assert.equal(t("meeting at 14:20"), "14:20");
+  assert.equal(t("14:20 meeting"), "14:20");
+  assert.equal(t("at 14:20 team sync tomorrow"), "14:20");
+  assert.equal(t("picnic at noon"), "12:00");
+  assert.equal(t("call mom at 7"), "07:00");
+  assert.equal(t("bus 11 am"), "11:00");
+});
+
+test("more sentences, the ways people type them", () => {
+  const now = new Date(2026, 11, 20, 8).getTime(), q = (s) => quickAdd(s, { now });
+  const day = (m, d) => new Date(m === 1 ? 2027 : 2026, m - 1, d).getTime();
+  let r = q("Dinner with Alex at 20:30 tomorrow at Cafe Luna");
+  assert.deepEqual([r.title, r.with, r.where, r.from, r.day, r.notes], ["Dinner", "Alex", "Cafe Luna", "20:30", day(12, 21), "With Alex"]);
+  r = q("Meeting 14:20 to 15:00 at the office");
+  assert.deepEqual([r.title, r.from, r.to, r.where], ["Meeting", "14:20", "15:00", "the office"]);
+  r = q("Doctor tomorow 9:15am in the clinic");
+  assert.deepEqual([r.title, r.from, r.day, r.where], ["Doctor", "09:15", day(12, 21), "the clinic"]);
+  r = q("Haircut, friday, 2:30pm, at Barber Shop");
+  assert.deepEqual([r.title, r.from, r.day, r.where], ["Haircut", "14:30", day(12, 25), "Barber Shop"]);
+  r = q("Flight at 06:05 on jan 3 for 3h");
+  assert.deepEqual([r.title, r.from, r.to, r.day], ["Flight", "06:05", "09:05", day(1, 3)]);
+  r = q("Party at Casey's place, sat, 8pm, with Jordan, bring snacks");
+  assert.deepEqual([r.title, r.where, r.from, r.day, r.notes], ["Party", "Casey's place", "20:00", day(12, 26), "With Jordan\nBring snacks"]);
+  r = q("check in at Hotel Dan, tomorrow 3pm");
+  assert.deepEqual([r.title, r.where, r.from], ["check in", "Hotel Dan", "15:00"]);
+  r = q("Sam's birthday party, the 1st, 5pm, in Leeds");
+  assert.deepEqual([r.title, r.where, r.from, r.day], ["Sam's birthday party", "Leeds", "17:00", day(1, 1)]);
+  r = q("Swimming for 1h at 7am");
+  assert.deepEqual([r.title, r.from, r.to, r.notes], ["Swimming", "07:00", "08:00", null]);
+  r = q("Frida's recital, dec 28, 6pm");
+  assert.deepEqual([r.title, r.day, r.from], ["Frida's recital", day(12, 28), "18:00"]);
+  r = q("pick up milk, eggs");
+  assert.deepEqual([r.title, r.where, r.notes], ["pick up milk", null, "Eggs"]);
+  r = q("Gym 7am.");
+  assert.deepEqual([r.title, r.from], ["Gym", "07:00"]);
 });

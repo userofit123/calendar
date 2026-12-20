@@ -37,7 +37,10 @@ export function placeTries(q) {
   const parts = clean.split(/\s*[,،\n]\s*/).filter(Boolean);
   const out = [typed, clean];
   if (parts.length > 1) out.push(parts.slice(0, 2).join(", "), `${parts[0]}, ${parts[parts.length - 1]}`, ...parts.slice(1).reverse());
-  return [...new Set(out.filter((x) => x && x.length <= 200))].slice(0, 6);
+  const tries = [...new Set(out.filter((x) => x && x.length <= 200))].slice(0, 6);
+  // the place itself (as typed, cleaned, or its first two parts: street and town); what a later try finds is only near it
+  tries.exact = new Set(out.slice(0, 3));
+  return tries;
 }
 // the same place however it was typed
 export const placeKey = (q) => String(q ?? "").trim().replace(/\s+/g, " ").toLowerCase();
@@ -50,22 +53,23 @@ export function createGeo(dir, { fetcher = safeFetch, now = () => Date.now(), wa
   let queue = Promise.resolve(), last = -Infinity;
   // one question at a time, a second apart
   // near: look around there first (local: only there), and of several answers take the nearest
-  const ask = (q, near, local) => (queue = queue.catch(() => {}).then(async () => {
+  const ask = (q, near, local, cc) => (queue = queue.catch(() => {}).then(async () => {
     const gap = last + GAP - now();
     if (gap > 0) await wait(gap);
     last = now();
     const f = (n) => Math.round(n * 10) / 10;
     const box = near && local ? `&viewbox=${f(near.lon - AROUND)},${f(near.lat + AROUND)},${f(near.lon + AROUND)},${f(near.lat - AROUND)}&bounded=1` : "";
-    const r = await fetcher(`${API}?format=jsonv2&limit=${near ? 8 : 1}&q=${encodeURIComponent(q)}${box}`, { headers: { accept: "application/json", "accept-language": "he,en", "user-agent": AGENT }, hops: 0, publicOnly: true, time: 10_000 });
+    const only = cc ? `&countrycodes=${cc}` : "";
+    const r = await fetcher(`${API}?format=jsonv2&limit=${near ? 8 : 1}&q=${encodeURIComponent(q)}${box}${only}`, { headers: { accept: "application/json", "accept-language": "he,en", "user-agent": AGENT }, hops: 0, publicOnly: true, time: 10_000 });
     if (r.status !== 200) throw new Error(`status ${r.status}`);
     return parsePlace(JSON.parse(r.body.toString("utf8")), near);
   }));
 
   // one question's answer, kept
-  async function once(q, near = null, local = false) {
-    const k = placeKey(q) + (near ? `|${near.lat},${near.lon}${local ? "|in" : ""}` : "");
+  async function once(q, near = null, local = false, cc = null) {
+    const k = placeKey(q) + (near ? `|${near.lat},${near.lon}${local ? "|in" : ""}` : "") + (cc ? `|${cc}` : "");
     if (k in kept) return kept[k];
-    const found = await ask(placeKey(q), near, local);
+    const found = await ask(placeKey(q), near, local, cc);
     kept[k] = found;
     const keys = Object.keys(kept);
     for (const old of keys.slice(0, Math.max(0, keys.length - KEEP))) delete kept[old];
@@ -74,27 +78,36 @@ export function createGeo(dir, { fetcher = safeFetch, now = () => Date.now(), wa
   }
   // the first of placeTries that is found; approx when only a part was (the town, a mall: not the street)
   // near: the person's area: what's there comes first ("the mall": the one near them), then the nearest anywhere
-  async function find(q, near = null) {
+  // cc: the person's country (from their device's time zone), when their area isn't set: looked for there first (R:
+  // "fun park springfield" was found in Vienna)
+  async function find(q, near = null, cc = null) {
     const tries = placeTries(q);
     if (!tries.length || placeKey(q).length > 200) return null;
     if (near) {
       for (let i = 0; i < tries.length; i++) {
         const found = await once(tries[i], near, true);
-        if (found) return i < 3 ? found : { ...found, approx: true };
+        if (found) return tries.exact.has(tries[i]) ? found : { ...found, approx: true };
+      }
+    } else if (cc) {
+      for (let i = 0; i < tries.length; i++) {
+        const found = await once(tries[i], null, false, cc);
+        if (found) return tries.exact.has(tries[i]) ? found : { ...found, approx: true };
       }
     }
     for (let i = 0; i < tries.length; i++) {
       const found = await once(tries[i], near);
-      if (found) return i < 3 ? found : { ...found, approx: true };
+      if (found) return tries.exact.has(tries[i]) ? found : { ...found, approx: true };
     }
     return null;
   }
 
   return {
-    // ?q=the place's words (&near=lat,lon: the person's area, kept to about 10 km) → { found: { lat, lon, label } | null };
+    // ?q=the place's words (&near=lat,lon: the person's area, kept to about 10 km; &cc=their country, when no area)
+    // → { found: { lat, lon, label } | null };
     // { error } when the map service can't be asked
     "GET /api/geo": async (req, res, url, send) => {
-      try { send(res, 200, { found: await find(url.searchParams.get("q"), nearOf(url.searchParams.get("near"))) }); }
+      const cc = /^[a-z]{2}$/i.test(url.searchParams.get("cc") ?? "") ? url.searchParams.get("cc").toLowerCase() : null;
+      try { send(res, 200, { found: await find(url.searchParams.get("q"), nearOf(url.searchParams.get("near")), cc) }); }
       catch { send(res, 200, { found: null, error: "unreachable" }); }
     },
     find,

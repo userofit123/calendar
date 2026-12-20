@@ -74,3 +74,18 @@ test("near: the closest of several answers, and the area searched first", async 
   assert.equal(r.label, "Near mall");
   assert.match(asked[0], /viewbox=12\.8,53\.1,14,51\.9/);
 });
+
+// R: "fun park, springfield" was found in Vienna. With no area set, the person's own country (from the device's time
+// zone) is looked in first, then anywhere.
+test("no area: the person's country first, then anywhere", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "geo-"));
+  const urls = [];
+  const fetcher = async (u) => { urls.push(u); return answer(/countrycodes=ie/.test(u) && /springfield/.test(u) && !/fun/.test(u) ? [{ lat: "52.52", lon: "13.41", display_name: "Springfield, Ireland" }] : [])(); };
+  const g = createGeo(dir, { fetcher, wait: async () => {} });
+  const r = await g.find("fun park, springfield", null, "ie");
+  assert.equal(r.label, "Springfield, Ireland");
+  assert.equal(r.approx, true); // (only the town)
+  assert.ok(urls.every((u) => /countrycodes=ie/.test(u)));
+  assert.equal(await g.find("nowhere at all", null, "ie"), null);
+  assert.ok(urls.some((u) => !/countrycodes/.test(u))); // (then anywhere)
+});

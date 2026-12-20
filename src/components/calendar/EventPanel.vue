@@ -40,7 +40,8 @@ function quickFill() {
   const b = quickBase;
   Object.assign(f.value, {
     title: r.title, src: r.cal ?? b.src, where: r.where ?? b.where, allDay: r.allDay || b.allDay,
-    notes: r.with ? `With ${r.with}${b.notes ? `\n${b.notes}` : ""}` : b.notes,
+    // (who it's with, what it's for, what to do before: a line each, over what the form had)
+    notes: r.notes ? `${r.notes}${b.notes ? `\n${b.notes}` : ""}` : b.notes,
     day: r.day != null ? dayKey(r.day) : b.day, endDay: r.endDay != null ? dayKey(r.endDay) : b.endDay,
     from: r.from ?? b.from, to: r.to ?? b.to,
   });
