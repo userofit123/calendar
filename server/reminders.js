@@ -102,7 +102,7 @@ export function createReminders(dir, { calendar, subject = process.env.PUSH_SUBJ
   const message = (r, tz, clock = "") => {
     if (r.summary) {
       const t = (ms) => new Date(ms).toLocaleTimeString("en", { hour: "numeric", minute: "2-digit", ...(clock ? { hour12: clock === "12" } : {}), ...(tz ? { timeZone: tz } : {}) });
-      const n = r.list.length, shown = r.list.slice(0, 6).map((e) => `${e.allDay ? (e.task ? "Task" : "All day") : t(e.at)}  ${e.title}`);
+      const n = r.list.length, shown = r.list.slice(0, 6).map((e) => `${e.allDay ? (e.task ? "Task" : "All day") : t(e.at)} · ${e.title}`);
       if (n > 6) shown.push(`and ${n - 6} more`);
       return { kind: "summary", id: r.id, title: `Today: ${n} ${n === 1 ? "thing" : "things"}`, body: shown.join("\n"), at: r.at, start: r.start };
     }

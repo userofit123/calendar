@@ -51,7 +51,7 @@
   .cal-bar:not(.two) > .cal-q.q-leave-to:dir(rtl) { clip-path: var(--q-from-rtl); }
   .cal-bar:not(.two):has(.cal-q) .cal-title { display: grid; }
   .cal-bar:not(.two):has(.cal-q) > :is(.cal-prev, .cal-next) { display: grid; }
-  .cal-bar:not(.two) > :is(.cal-prev, .cal-next, .cal-title, .cal-today, .cal-find) { transition: opacity var(--dur-1) ease; }
+  .cal-bar:not(.two) > :is(.cal-prev, .cal-next, .cal-title, .cal-today) { transition: opacity var(--dur-1) ease; }
   .cal-bar:not(.two):has(.cal-q:not(.q-leave-active)) > :is(.cal-prev, .cal-next, .cal-title, .cal-today, .cal-find) { opacity: 0; pointer-events: none; }
 }
 /* the search button stays in its place under the box (so nothing moves); where the box takes its place on the second
@@ -92,7 +92,15 @@
 .cal-name-two { font-size: var(--fs-title); }
 .cal-name-one { font-size: var(--fs-h2); }
 .cal-break { display: none; }
-.cal-q { clip-path: inset(0 0 0 0 round 999px); } /* (its resting clip, so the opening from the button's width can move to it) */
+.cal-q { clip-path: inset(0 0 0 0 round 999px); }
+/* The box's close button takes the search button's place: the search icon goes first, then the X comes in, so the two
+   never show at once (R: they overlapped); closing, the X goes first and the search icon comes back after it. */
+.cal-q > .ib { transition: opacity 110ms ease 100ms; }
+@starting-style { .cal-q > .ib { opacity: 0; } }
+.cal-q.q-leave-active > .ib { opacity: 0; transition: opacity 80ms ease; }
+.cal-bar > .cal-find { transition: opacity 90ms ease 90ms; }
+.cal-bar:has(.cal-q:not(.q-leave-active)) > .cal-find { opacity: 0; pointer-events: none; transition: opacity 90ms ease; }
+ /* (its resting clip, so the opening from the button's width can move to it) */
 .cal-q:focus-within { outline: none; box-shadow: none; } /* (no ring: cut by the box's rounded ends, a light edge flashed there, R; the cursor shows it's in use) */
 .cal-q input { all: unset; flex: 1; min-width: 0; color: var(--tx); font-size: var(--fs-body); }
 .cal-q input::-webkit-search-cancel-button { display: none; }

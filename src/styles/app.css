@@ -130,6 +130,8 @@ html.phone .set-wide { height: 100%; max-height: 100%; }
 .nt-next { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .nt-next li { display: flex; gap: 12px; font-size: var(--fs-small); }
 .nt-next b { min-width: 120px; color: var(--tx2); font-weight: var(--fw-bold); }
+.nt-next span { display: grid; gap: 2px; min-width: 0; }
+.nt-body { color: var(--tx2); white-space: pre-line; font-size: var(--fs-small); }
 
 /* Settings > Backup */
 .set-acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }

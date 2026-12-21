@@ -84,7 +84,7 @@ test("notifications: a calendar can have its own reminders and the day's summary
   assert.deepEqual(day, [["reminder", "Gym", 1440], ["summary", "Today: 2 things", null], ["reminder", "Dentist", 10]]);
   const sum = (await get(PHONE, at - 2 * 86400e3, at)).find((r) => r.kind === "summary");
   assert.equal(new Date(sum.at).toISOString(), "2027-01-05T07:30:00.000Z");
-  assert.equal(sum.body, "9:00 AM  Dentist\n9:00 AM  Gym");
+  assert.equal(sum.body, "9:00 AM · Dentist\n9:00 AM · Gym");
   assert.deepEqual((await get(LAPTOP, at - 2 * 86400e3, at)).map((r) => [r.title, r.min]), [["Dentist", 10], ["Gym", 10]]);
   // a calendar's own settings that aren't right are turned down; an empty one is the usual ones again
   assert.equal((await call(reminders, "PUT /api/reminders/settings", { dev: PHONE, body: { cals: { s2: { timed: ["x"] } } } })).code, 400);

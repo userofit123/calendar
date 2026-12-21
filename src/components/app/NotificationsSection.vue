@@ -147,7 +147,7 @@ const when = (r) => new Date(r.at).toLocaleString(undefined, { weekday: "short",
         <p v-if="!remind.on" class="muted set-note">None while reminders are off on this device.</p>
         <p v-else-if="!remind.upcoming.length" class="muted set-note">No reminders in the next {{ remind.ahead >= 48 ? `${Math.round(remind.ahead / 24)} days` : `${remind.ahead} hours` }}.</p>
         <ul v-else class="nt-next">
-          <li v-for="r in remind.upcoming" :key="r.id"><b>{{ when(r) }}</b><span>{{ r.title }}</span></li>
+          <li v-for="r in remind.upcoming" :key="r.id"><b>{{ when(r) }}</b><span>{{ r.title }}<small v-if="r.kind === 'summary' && r.body" class="nt-body">{{ r.body }}</small></span></li>
         </ul>
       </section>
     </template>
