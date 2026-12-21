@@ -210,6 +210,8 @@ public class CalendarNotifyPlugin extends Plugin {
             .setSmallIcon(R.drawable.ic_stat_calendar)
             .setContentTitle(title)
             .setContentText(body)
+            // the day's summary has a line for each thing: shown whole when opened out
+            .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setContentIntent(tap)

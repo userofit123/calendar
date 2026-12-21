@@ -987,6 +987,10 @@ function placeSearch() {
   const b = bar.getBoundingClientRect(), vr = v.getBoundingClientRect(), fr = f.getBoundingClientRect(), rtl = getComputedStyle(bar).direction === "rtl";
   bar.style.setProperty("--q-s", `${Math.round((rtl ? b.right - vr.left : vr.right - b.left) + 10)}px`);
   bar.style.setProperty("--q-e", `${Math.round(rtl ? fr.left - b.left : b.right - fr.right)}px`);
+  // the box opens out of the search button: it starts as the button's own width at its own end (R)
+  const bw = `${Math.round(fr.width)}px`;
+  bar.style.setProperty("--q-from", `inset(0 0 0 calc(100% - ${bw}) round 999px)`);
+  bar.style.setProperty("--q-from-rtl", `inset(0 calc(100% - ${bw}) 0 0 round 999px)`);
 }
 function openSearch() {
   placeSearch();

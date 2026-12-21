@@ -15,6 +15,7 @@ import { loadKeys, sendPush, endpointOk } from "./webpush.js";
 
 export const TIMED_DEFAULT = [10];
 export const DAY_DEFAULT = [900]; // the day before at 9:00
+export const DAILY_DEFAULT = { on: true, at: 480 }; // the day's summary, at 8:00 on the device's clock
 const MAX_LEAD = 7 * 1440; // minutes: a reminder at most a week before
 const LOOK_MS = 60_000, LATE_MS = 15 * 60_000; // looked for every minute; one found more than 15 minutes late is dropped
 const DAY = 86400_000;
@@ -24,10 +25,17 @@ const minutesList = (v, max = 5) => Array.isArray(v) && v.length <= max && v.eve
   ? [...new Set(v)].sort((a, b) => a - b) : null;
 const zoneOk = (z) => { if (!ZONE.test(String(z ?? ""))) return false; try { new Intl.DateTimeFormat("en", { timeZone: z }); return true; } catch { return false; } };
 
+// A calendar's own usual reminders, where the person changed them for it ({ timed, allDay }, each a list or left
+// out for the usual ones): an event without reminders of its own gets these in place of the usual ones.
+const calsOk = (v) => v && typeof v === "object" && !Array.isArray(v) && Object.keys(v).length <= 100
+  && Object.entries(v).every(([k, c]) => k.length <= 40 && c && typeof c === "object"
+    && (c.timed === undefined || minutesList(c.timed)) && (c.allDay === undefined || minutesList(c.allDay)));
+const dailyOk = (v) => v && typeof v === "object" && typeof v.on === "boolean" && Number.isInteger(v.at) && v.at >= 0 && v.at < 1440;
+
 // When one event's reminders go off: { id, at, ... } for each, ms. e: an event as calendar.js lists it.
 export function firesOf(e, settings, tz) {
-  const own = Array.isArray(e.alarms);
-  const list = own ? e.alarms : e.allDay ? settings.allDay : settings.timed;
+  const own = Array.isArray(e.alarms), cal = settings.cals?.[e.src] ?? {};
+  const list = own ? e.alarms : e.allDay ? cal.allDay ?? settings.allDay : cal.timed ?? settings.timed;
   let start = e.at;
   if (e.allDay && e.day) { const [y, m, d] = e.day.split("-").map(Number); start = toMoment(y, m - 1, d, 0, 0, 0, tz || "UTC"); }
   return list.filter((min) => min <= MAX_LEAD).map((min) => ({
@@ -46,7 +54,7 @@ export function createReminders(dir, { calendar, subject = process.env.PUSH_SUBJ
   // Each device has its own (Settings > Notifications, on that device): its usual reminders, its calendars that don't
   // remind and its time zone, kept by the device's id (X-Calendar-Device). A device that never set its own has the
   // person's (what every device had before devices had their own).
-  const settingsOf = (u, dev) => ({ timed: TIMED_DEFAULT, allDay: DAY_DEFAULT, off: [], tz: "", ...(state.users[u]?.settings ?? {}), ...((dev && state.users[u]?.devs?.[dev]) ?? {}) });
+  const settingsOf = (u, dev) => ({ timed: TIMED_DEFAULT, allDay: DAY_DEFAULT, off: [], tz: "", cals: {}, daily: DAILY_DEFAULT, ...(state.users[u]?.settings ?? {}), ...((dev && state.users[u]?.devs?.[dev]) ?? {}) });
   const devOf = (req) => { const d = String(req.headers?.["x-calendar-device"] ?? ""); return /^[A-Za-z0-9-]{8,64}$/.test(d) ? d : null; };
 
   // The reminders going off from `from` to `to` (ms), oldest first.
@@ -55,7 +63,7 @@ export function createReminders(dir, { calendar, subject = process.env.PUSH_SUBJ
     // The events are asked for by whole days (the same days all day long), so what the calendars sent is reused.
     const day0 = Math.floor(from / DAY) * DAY - DAY;
     const { events } = await calendar.events(u, day0, Math.max(day0 + 10 * DAY, Math.ceil(to / DAY) * DAY + 8 * DAY), { tz: s.tz, wait: 20_000 });
-    const out = [];
+    const out = summaries(u, s, events, from, to, dev);
     for (const e of events) {
       if (s.off.includes(e.src) || e.task) continue;
       for (const f of firesOf(e, s, s.tz)) {
@@ -67,8 +75,37 @@ export function createReminders(dir, { calendar, subject = process.env.PUSH_SUBJ
     return out.sort((a, b) => a.at - b.at);
   }
 
+  // The day's summary (on by default, at the device's own time): what's on today, from the calendars that remind
+  // on this device. A day with nothing on gets none.
+  const ymdIn = (ms, tz) => new Intl.DateTimeFormat("en-CA", { timeZone: tz || "UTC", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(ms));
+  function summaries(u, s, events, from, to, dev) {
+    const d = s.daily ?? DAILY_DEFAULT, out = [];
+    if (!d.on) return out;
+    const days = new Set([ymdIn(from, s.tz), ymdIn(to, s.tz)]);
+    for (let t = from; t < to; t += DAY / 2) days.add(ymdIn(t, s.tz));
+    for (const day of days) {
+      const [y, m, dd] = day.split("-").map(Number);
+      const start = toMoment(y, m - 1, dd, 0, 0, 0, s.tz || "UTC"), end = toMoment(y, m - 1, dd + 1, 0, 0, 0, s.tz || "UTC");
+      const at = start + d.at * 60_000;
+      if (at <= from || at > to) continue;
+      const today = events.filter((e) => !s.off.includes(e.src) && !(e.task && e.done)
+        && (e.allDay ? e.day <= day && (e.endDay ?? e.day) > day : e.at < end && (e.end ?? e.at) > start));
+      if (!today.length) continue;
+      today.sort((a, b) => (b.allDay ? 1 : 0) - (a.allDay ? 1 : 0) || (a.at ?? 0) - (b.at ?? 0));
+      out.push({ id: crypto.createHash("sha256").update(`daily|${dev ?? ""}|${day}`).digest("base64url").slice(0, 22), at, start: at,
+        summary: true, list: today.map((e) => ({ title: e.title || "(No title)", allDay: !!e.allDay, at: e.allDay ? null : e.at, task: !!e.task })) });
+    }
+    return out;
+  }
+
   // What a reminder says, the same on every device: its name, and when and where.
   const message = (r, tz, clock = "") => {
+    if (r.summary) {
+      const t = (ms) => new Date(ms).toLocaleTimeString("en", { hour: "numeric", minute: "2-digit", ...(clock ? { hour12: clock === "12" } : {}), ...(tz ? { timeZone: tz } : {}) });
+      const n = r.list.length, shown = r.list.slice(0, 6).map((e) => `${e.allDay ? (e.task ? "Task" : "All day") : t(e.at)}  ${e.title}`);
+      if (n > 6) shown.push(`and ${n - 6} more`);
+      return { kind: "summary", id: r.id, title: `Today: ${n} ${n === 1 ? "thing" : "things"}`, body: shown.join("\n"), at: r.at, start: r.start };
+    }
     const when = r.allDay ? "All day" : new Date(r.start).toLocaleTimeString("en", { hour: "numeric", minute: "2-digit", ...(clock ? { hour12: clock === "12" } : {}), ...(tz ? { timeZone: tz } : {}) });
     return { kind: "reminder", id: r.id, title: r.title, body: [when, r.where].filter(Boolean).join(" · "), at: r.at, start: r.start };
   };
@@ -122,9 +159,11 @@ export function createReminders(dir, { calendar, subject = process.env.PUSH_SUBJ
       if (b.allDay !== undefined) { const v = minutesList(b.allDay); if (!v) return json(res, 400, { error: "bad-request" }); s.allDay = v; }
       if (b.off !== undefined) { if (!Array.isArray(b.off) || b.off.length > 100 || !b.off.every((x) => typeof x === "string" && x.length <= 40)) return json(res, 400, { error: "bad-request" }); s.off = b.off; }
       if (b.tz !== undefined) { if (b.tz && !zoneOk(b.tz)) return json(res, 400, { error: "bad-request" }); s.tz = b.tz || ""; }
+      if (b.cals !== undefined) { if (!calsOk(b.cals)) return json(res, 400, { error: "bad-request" }); s.cals = Object.fromEntries(Object.entries(b.cals).map(([k, c]) => [k, { ...(c.timed ? { timed: minutesList(c.timed) } : {}), ...(c.allDay ? { allDay: minutesList(c.allDay) } : {}) }]).filter(([, c]) => Object.keys(c).length)); }
+      if (b.daily !== undefined) { if (!dailyOk(b.daily)) return json(res, 400, { error: "bad-request" }); s.daily = { on: b.daily.on, at: b.daily.at }; }
       // the time's form, for the whole account (every device, and what reminders say): "24", "12", or "" as the device has it
       if (b.clock !== undefined) { if (!["", "12", "24"].includes(b.clock)) return json(res, 400, { error: "bad-request" }); me.clock = b.clock; if (Object.keys(b).length === 1) { save(); return json(res, 200, { ...s, clock: me.clock }); } }
-      if (dev) { const { timed, allDay, off, tz } = s; (me.devs ??= {})[dev] = { timed, allDay, off, tz }; }
+      if (dev) { const { timed, allDay, off, tz, cals, daily } = s; (me.devs ??= {})[dev] = { timed, allDay, off, tz, cals, daily }; }
       else me.settings = s;
       save();
       json(res, 200, s);
@@ -167,7 +206,8 @@ export function createReminders(dir, { calendar, subject = process.env.PUSH_SUBJ
   // timed, allDay }. And a device signed out: its own settings and its browser's subscription go.
   Object.defineProperty(routes, "summary", { value: (u, dev) => {
     const s = settingsOf(u, dev);
-    return { push: !!state.users[u]?.subs?.some((x) => x.dev === dev), calendarsOff: s.off.length, timed: s.timed, allDay: s.allDay };
+    return { push: !!state.users[u]?.subs?.some((x) => x.dev === dev), calendarsOff: s.off.length, timed: s.timed, allDay: s.allDay,
+      calendarsOwn: Object.keys(s.cals ?? {}).length, daily: s.daily ?? DAILY_DEFAULT };
   } });
   Object.defineProperty(routes, "forgetDevice", { value: (u, dev) => {
     const me = state.users[u];

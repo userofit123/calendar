@@ -112,8 +112,21 @@ html.phone .set-head::before { content: ""; position: absolute; top: 8px; left: 
 /* a phone's sheet keeps one height whatever the tab (it used to grow and shrink with each), up to the room under the
    status bar that .set-catch leaves */
 html.phone .set-wide { height: 100%; max-height: 100%; }
-.nt-cal span { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.nt-cal i { flex: none; width: 12px; height: 12px; border-radius: 50%; }
+.nt-calbox { border-radius: var(--r-sm); }
+.nt-calbox.open { background: var(--fill); }
+.nt-cal { padding-inline-end: 8px; }
+.nt-open { all: unset; display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; min-height: 44px; padding-inline: 6px; cursor: pointer; border-radius: var(--r-sm); }
+.nt-open:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
+.nt-open i { flex: none; width: 12px; height: 12px; border-radius: 50%; }
+.nt-chev { flex: none; color: var(--tx2); transition: transform 180ms ease; }
+.nt-open[aria-expanded="true"] .nt-chev { transform: rotate(90deg); }
+.nt-open:dir(rtl) .nt-chev { transform: scaleX(-1); }
+.nt-open:dir(rtl)[aria-expanded="true"] .nt-chev { transform: rotate(90deg); }
+.nt-name { display: grid; min-width: 0; }
+.nt-name b { font-weight: var(--fw-regular); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nt-name small { color: var(--tx2); font-size: var(--fs-label); }
+.nt-own { display: grid; gap: 4px; padding: 0 8px 10px 32px; }
+.nt-own .set-row { min-width: 0; }
 .nt-next { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .nt-next li { display: flex; gap: 12px; font-size: var(--fs-small); }
 .nt-next b { min-width: 120px; color: var(--tx2); font-weight: var(--fw-bold); }

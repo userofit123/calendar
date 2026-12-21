@@ -541,6 +541,21 @@ async function views(p, name) {
   }
 }
 
+// Desktop: the search box opens out of the search button's own place, not from past it (R)
+async function searchFromButton(p, name) {
+  const r = await p.evaluate(() => new Promise((done) => {
+    const f = document.querySelector(".cal-find"), fr = f.getBoundingClientRect(); f.click();
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const q = document.querySelector(".cal-q"), b = q.getBoundingClientRect(), cs = getComputedStyle(q);
+      // what shows of it: the box less its clip at the start (inset from its start by all but the button's width)
+      const m = /calc\(100% - ([\d.]+)px\)/.exec(cs.clipPath), w = m ? parseFloat(m[1]) : b.width;
+      done({ btn: [fr.left, fr.right], shown: [b.right - w, b.right] });
+    }));
+  }));
+  res(Math.abs(r.shown[0] - r.btn[0]) < 2.5 && Math.abs(r.shown[1] - r.btn[1]) < 2.5, `${name}: search opens out of the search button (${r.shown.map(Math.round)} vs ${r.btn.map(Math.round)})`);
+  await p.keyboard.press("Escape"); await p.waitForTimeout(500);
+}
+
 async function settings(p, name) {
   await p.locator(".cal-set").click();
   const tabs = p.locator(".set-navb");
@@ -634,6 +649,7 @@ async function phoneMonth(p) {
     await desk.setViewportSize({ width: 820, height: 800 });
     await arrows(desk, "a narrower window");
     await desk.setViewportSize({ width: 1280, height: 800 });
+    await searchFromButton(desk, "desktop");
     await settings(desk, "desktop");
     await sidebar(desk);
     const ctx = await b.newContext({ ...devices["Pixel 7"] });

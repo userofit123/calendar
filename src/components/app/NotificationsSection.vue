@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, reactive, ref } from "vue";
 import { call, noServer } from "../../core/server.js";
 import { remind, turnOn, turnOff, test, loadSettings, saveSettings } from "../../core/reminders.js";
 import { desktopApp, desk, setKeepRunning } from "../../core/desktopApp.js";
@@ -7,8 +7,9 @@ import { TIMED_REMINDERS, DAY_REMINDERS, reminderText, colorOf, hourOpts } from 
 import SelectBox from "../fields/SelectBox.vue";
 import Icon from "../Icon.vue";
 
-// Settings > Notifications: this device's reminders: whether it shows them, its usual reminders, and which calendars
-// remind here. Each device has its own (server/reminders.js); Settings > Devices shows the others'.
+// Settings > Notifications: this device's reminders: whether it shows them, the day's summary, its usual reminders,
+// and each calendar's: whether it reminds here, and its own reminders in place of the usual ones (opened from its
+// row). Each device has its own (server/reminders.js); Settings > Devices shows the others'.
 const sources = ref([]);
 const testMsg = ref("");
 onMounted(async () => {
@@ -43,6 +44,31 @@ function toggle(s, on) {
   if (on) off.delete(s.id); else off.add(s.id);
   saveSettings({ off: [...off] });
 }
+// A calendar's own: "usual" (the usual ones), "none", or a time before. Opened from its row.
+const USUAL = "usual";
+const open = reactive({});
+const calOf = (s) => remind.settings?.cals?.[s.id] ?? {};
+const calOpts = (day) => [[USUAL, "Usual"], ...(day ? dayOpts : timedOpts)];
+const calPick = (s, key) => { const l = calOf(s)[key]; return l === undefined ? USUAL : first(l); };
+const owns = (s) => Object.keys(calOf(s)).length > 0;
+function setCal(s, key, v) {
+  const cals = { ...(remind.settings?.cals ?? {}) }, c = { ...(cals[s.id] ?? {}) };
+  if (v === USUAL) delete c[key]; else c[key] = v === NONE ? [] : [Number(v)];
+  cals[s.id] = c;
+  saveSettings({ cals });
+}
+const calLine = (s) => !isOn(s) ? "Off on this device" : owns(s) ? "Its own reminders" : "Usual reminders";
+
+// The day's summary: what's on today, in one notification, at a time of their choosing (8:00 at first).
+const daily = computed(() => remind.settings?.daily ?? { on: true, at: 480 });
+const clockOf = (min) => new Date(2000, 0, 1, 0, min).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", ...hourOpts });
+const dailyOpts = computed(() => {
+  const l = []; for (let m = 300; m <= 720; m += 30) l.push(m);
+  if (!l.includes(daily.value.at)) l.push(daily.value.at);
+  return l.sort((a, b) => a - b).map((m) => [String(m), clockOf(m)]);
+});
+const setDaily = (patch) => saveSettings({ daily: { ...daily.value, ...patch } });
+
 const when = (r) => new Date(r.at).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit", ...hourOpts });
 </script>
 
@@ -68,9 +94,20 @@ const when = (r) => new Date(r.at).toLocaleString(undefined, { weekday: "short",
         <p v-if="testMsg" class="muted set-note" role="status">{{ testMsg }}</p>
       </section>
 
+      <section v-if="remind.settings" class="set-sec" aria-labelledby="nt-daily">
+        <h3 id="nt-daily">Today's summary</h3>
+        <p class="muted set-note">One notification each morning with what's on today, on this device.</p>
+        <label class="set-row">Send today's summary
+          <input type="checkbox" class="switch" :checked="daily.on" @change="setDaily({ on: $event.target.checked })" />
+        </label>
+        <label v-if="daily.on" class="set-row">At
+          <SelectBox :model-value="String(daily.at)" :options="dailyOpts" label="Summary time" @update:model-value="setDaily({ at: Number($event) })" />
+        </label>
+      </section>
+
       <section v-if="remind.settings" class="set-sec" aria-labelledby="nt-usual">
         <h3 id="nt-usual">Usual reminders</h3>
-        <p class="muted set-note">For events that don't have their own, on this device.</p>
+        <p class="muted set-note">For events that don't have their own, on this device. A calendar can have its own below.</p>
         <label class="set-row">Events at a time
           <SelectBox :model-value="first(remind.settings.timed)" :options="timedOpts" label="Events at a time" @update:model-value="pick('timed', $event)" />
         </label>
@@ -80,12 +117,27 @@ const when = (r) => new Date(r.at).toLocaleString(undefined, { weekday: "short",
       </section>
 
       <section v-if="remind.settings && sources.length" class="set-sec" aria-labelledby="nt-cals">
-        <h3 id="nt-cals">Remind me about</h3>
-        <p class="muted set-note">On this device. Your other devices keep their own choice.</p>
-        <label v-for="s in sources" :key="s.id" class="set-row nt-cal">
-          <span><i :style="{ background: colorOf(s.color) }"></i>{{ s.name }}</span>
-          <input type="checkbox" class="switch" :checked="isOn(s)" @change="toggle(s, $event.target.checked)" />
-        </label>
+        <h3 id="nt-cals">Calendars</h3>
+        <p class="muted set-note">On this device. Open a calendar to give it its own reminders. Your other devices keep their own.</p>
+        <div v-for="s in sources" :key="s.id" class="nt-calbox" :class="{ open: open[s.id] }">
+          <div class="set-row nt-cal">
+            <button class="nt-open" :aria-expanded="!!open[s.id]" :aria-controls="'nt-c-' + s.id" @click="open[s.id] = !open[s.id]">
+              <Icon name="chevron" :size="16" class="nt-chev" />
+              <i :style="{ background: colorOf(s.color) }"></i>
+              <span class="nt-name"><b>{{ s.name }}</b><small>{{ calLine(s) }}</small></span>
+            </button>
+            <input type="checkbox" class="switch" :checked="isOn(s)" :aria-label="`Reminders for ${s.name}`" @change="toggle(s, $event.target.checked)" />
+          </div>
+          <div v-if="open[s.id]" :id="'nt-c-' + s.id" class="nt-own">
+            <p v-if="!isOn(s)" class="muted set-note">Turned off on this device. Turn it on to use these.</p>
+            <label class="set-row">Events at a time
+              <SelectBox :model-value="calPick(s, 'timed')" :options="calOpts(false)" :label="`${s.name}: events at a time`" @update:model-value="setCal(s, 'timed', $event)" />
+            </label>
+            <label class="set-row">All-day events
+              <SelectBox :model-value="calPick(s, 'allDay')" :options="calOpts(true)" :label="`${s.name}: all-day events`" @update:model-value="setCal(s, 'allDay', $event)" />
+            </label>
+          </div>
+        </div>
       </section>
 
       <!-- always shown, since the settings list names it: the next reminders, or why there are none -->

@@ -66,8 +66,31 @@ test("devices: each device has its own reminders, set from that device", async (
   const get = async (dev) => (await call(reminders, "GET /api/reminders", { dev, query: `?from=${at - 3600e3}&to=${at}` })).data.reminders.map((r) => [r.title, r.min]);
   assert.deepEqual(await get(PHONE), [["Dentist", 10]]);
   assert.deepEqual(await get(LAPTOP), [["Gym", 30]]);
-  assert.deepEqual(reminders.summary("me", PHONE), { push: false, calendarsOff: 1, timed: [10], allDay: reminders.summary("me", "x-none-1234").allDay });
+  const sum = reminders.summary("me", PHONE);
+  assert.deepEqual({ ...sum, allDay: null }, { push: false, calendarsOff: 1, timed: [10], allDay: null, calendarsOwn: 0, daily: { on: true, at: 480 } });
   reminders.forgetDevice("me", PHONE);
   assert.equal(reminders.summary("me", PHONE).calendarsOff, 0, "a signed-out device's own settings go");
   assert.equal(auth.off, true);
 });
+
+test("notifications: a calendar can have its own reminders and the day's summary is each device's own", async () => {
+  const { reminders, call, at } = setup("off"); // events at 9:00 UTC: Dentist (s1), Gym (s2)
+  // the phone: Gym's calendar reminds a day before; the day's summary at 7:30
+  await call(reminders, "PUT /api/reminders/settings", { dev: PHONE, body: { tz: "UTC", timed: [10], cals: { s2: { timed: [1440] } }, daily: { on: true, at: 450 } } });
+  // the laptop: no summary, the usual 10 minutes for both
+  await call(reminders, "PUT /api/reminders/settings", { dev: LAPTOP, body: { tz: "UTC", timed: [10], daily: { on: false, at: 480 } } });
+  const get = async (dev, from, to) => (await call(reminders, "GET /api/reminders", { dev, query: `?from=${from}&to=${to}` })).data.reminders;
+  const day = (await get(PHONE, at - 2 * 86400e3, at)).map((r) => [r.kind, r.title, r.min ?? null]);
+  assert.deepEqual(day, [["reminder", "Gym", 1440], ["summary", "Today: 2 things", null], ["reminder", "Dentist", 10]]);
+  const sum = (await get(PHONE, at - 2 * 86400e3, at)).find((r) => r.kind === "summary");
+  assert.equal(new Date(sum.at).toISOString(), "2027-01-05T07:30:00.000Z");
+  assert.equal(sum.body, "9:00 AM  Dentist\n9:00 AM  Gym");
+  assert.deepEqual((await get(LAPTOP, at - 2 * 86400e3, at)).map((r) => [r.title, r.min]), [["Dentist", 10], ["Gym", 10]]);
+  // a calendar's own settings that aren't right are turned down; an empty one is the usual ones again
+  assert.equal((await call(reminders, "PUT /api/reminders/settings", { dev: PHONE, body: { cals: { s2: { timed: ["x"] } } } })).code, 400);
+  assert.equal((await call(reminders, "PUT /api/reminders/settings", { dev: PHONE, body: { daily: { on: true, at: 1440 } } })).code, 400);
+  const back = await call(reminders, "PUT /api/reminders/settings", { dev: PHONE, body: { cals: { s2: {} } } });
+  assert.deepEqual(back.data.cals, {});
+  assert.equal(reminders.summary("me", PHONE).daily.at, 450);
+});
+

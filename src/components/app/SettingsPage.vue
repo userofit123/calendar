@@ -22,7 +22,7 @@ const browser = !(window.calendarApp?.desktop || window.calendarApp?.android);
 // (parts: the sections' headings, as each page writes them)
 const TABS = [
   { id: "calendars", label: "Calendars", icon: "calendar", about: "The calendars you see, their colours, and new ones to add.", parts: ["Your calendars", "Add a calendar"] },
-  { id: "notify", label: "Notifications", icon: "bell", about: "Reminders before events, on this device. Each device has its own.", parts: ["On this device", "Usual reminders", "Remind me about", "Coming up"] },
+  { id: "notify", label: "Notifications", icon: "bell", about: "Reminders before events and a summary of each day, on this device. Each device has its own.", parts: ["On this device", "Today's summary", "Usual reminders", "Calendars", "Coming up"] },
   { id: "look", label: "Appearance", icon: "palette", about: "Light or dark, colours, wallpaper and motion.", parts: ["Colours", "Wallpaper", "Surfaces and shapes", "Motion", "Calendar view"] },
   { id: "devices", label: "Devices", icon: "devices", about: "This device, every device signed in to your account, and the apps.", parts: ["This device", "Your devices", ...(browser ? ["Get the app"] : [])] },
   { id: "account", label: "Account", icon: "user", about: "Your sign-in and the server your calendar is kept on.", parts: ["Your account", "Where your calendar is kept"] },

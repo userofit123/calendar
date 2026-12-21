@@ -43,12 +43,12 @@
   .cal-bar:not(.two) { position: relative; }
   .cal-bar:not(.two) > .cal-q { position: absolute; inset-block: 0; inset-inline-start: var(--q-s, 30%); inset-inline-end: var(--q-e, 30%);
     margin: auto 0; z-index: 2;
-    transition: transform 300ms cubic-bezier(.2, .8, .2, 1), opacity 300ms cubic-bezier(.2, .8, .2, 1); }
-  @starting-style { .cal-bar:not(.two) > .cal-q { opacity: 0; transform: translateX(40px); } }
-  @starting-style { .cal-bar:not(.two) > .cal-q:dir(rtl) { transform: translateX(-40px); } }
-  .cal-bar:not(.two) > .cal-q.q-leave-active { transition: transform 220ms cubic-bezier(.4, 0, 1, 1), opacity 220ms cubic-bezier(.4, 0, 1, 1); }
-  .cal-bar:not(.two) > .cal-q.q-leave-to { opacity: 0; transform: translateX(40px); }
-  .cal-bar:not(.two) > .cal-q.q-leave-to:dir(rtl) { transform: translateX(-40px); }
+    transition: clip-path 300ms cubic-bezier(.2, .8, .2, 1), opacity 300ms cubic-bezier(.2, .8, .2, 1); }
+  @starting-style { .cal-bar:not(.two) > .cal-q { opacity: 0; clip-path: var(--q-from); } }
+  @starting-style { .cal-bar:not(.two) > .cal-q:dir(rtl) { clip-path: var(--q-from-rtl); } }
+  .cal-bar:not(.two) > .cal-q.q-leave-active { transition: clip-path 220ms cubic-bezier(.4, 0, 1, 1), opacity 220ms cubic-bezier(.4, 0, 1, 1); }
+  .cal-bar:not(.two) > .cal-q.q-leave-to { opacity: 0; clip-path: var(--q-from); }
+  .cal-bar:not(.two) > .cal-q.q-leave-to:dir(rtl) { clip-path: var(--q-from-rtl); }
   .cal-bar:not(.two):has(.cal-q) .cal-title { display: grid; }
   .cal-bar:not(.two):has(.cal-q) > :is(.cal-prev, .cal-next) { display: grid; }
   .cal-bar:not(.two) > :is(.cal-prev, .cal-next, .cal-title, .cal-today, .cal-find) { transition: opacity var(--dur-1) ease; }
@@ -58,12 +58,12 @@
    line, it steps out */
 .cal-bar.two > .cal-find.under { display: none; }
 /* on two lines the box takes the search button's place and opens out of it the same way, in one movement */
-.cal-bar.two > .cal-q { transition: transform 300ms cubic-bezier(.2, .8, .2, 1), opacity 300ms cubic-bezier(.2, .8, .2, 1); }
-@starting-style { .cal-bar.two > .cal-q { opacity: 0; transform: translateX(40px); } }
-@starting-style { .cal-bar.two > .cal-q:dir(rtl) { transform: translateX(-40px); } }
-.cal-bar.two > .cal-q.q-leave-active { transition: transform 220ms cubic-bezier(.4, 0, 1, 1), opacity 220ms cubic-bezier(.4, 0, 1, 1); }
-.cal-bar.two > .cal-q.q-leave-to { opacity: 0; transform: translateX(40px); }
-.cal-bar.two > .cal-q.q-leave-to:dir(rtl) { transform: translateX(-40px); }
+.cal-bar.two > .cal-q { transition: clip-path 300ms cubic-bezier(.2, .8, .2, 1), opacity 300ms cubic-bezier(.2, .8, .2, 1); }
+@starting-style { .cal-bar.two > .cal-q { opacity: 0; clip-path: var(--q-from); } }
+@starting-style { .cal-bar.two > .cal-q:dir(rtl) { clip-path: var(--q-from-rtl); } }
+.cal-bar.two > .cal-q.q-leave-active { transition: clip-path 220ms cubic-bezier(.4, 0, 1, 1), opacity 220ms cubic-bezier(.4, 0, 1, 1); }
+.cal-bar.two > .cal-q.q-leave-to { opacity: 0; clip-path: var(--q-from); }
+.cal-bar.two > .cal-q.q-leave-to:dir(rtl) { clip-path: var(--q-from-rtl); }
 /* (while searching on a wide bar, the box takes the name's place and the arrows step out with it: they'd page nothing) */
 .cal-bar:has(.cal-q) > :is(.cal-prev, .cal-next) { display: none; }
 /* Today only where today isn't on show; its place is kept, so the bar's lines and the items after it never move */
@@ -92,6 +92,7 @@
 .cal-name-two { font-size: var(--fs-title); }
 .cal-name-one { font-size: var(--fs-h2); }
 .cal-break { display: none; }
+.cal-q { clip-path: inset(0 0 0 0 round 999px); } /* (its resting clip, so the opening from the button's width can move to it) */
 .cal-q:focus-within { outline: none; box-shadow: none; } /* (no ring: cut by the box's rounded ends, a light edge flashed there, R; the cursor shows it's in use) */
 .cal-q input { all: unset; flex: 1; min-width: 0; color: var(--tx); font-size: var(--fs-body); }
 .cal-q input::-webkit-search-cancel-button { display: none; }
@@ -817,12 +818,12 @@ html.frameless .cal-bar:dir(rtl) { padding-inline-end: 14px; padding-left: calc(
   /* (contain: the box sizes to the bar, never the first line's columns, or the period shrinks to nothing) */
   /* (margin-block: it lies over the line without making it taller, so nothing below moves, test/layout.test.js) */
   .cal-q { grid-area: 1 / 1 / 2 / -1; z-index: 1; contain: inline-size; margin: 0; margin-inline: -4px -6px; margin-block: -8px; align-self: center;
-    transition: transform 300ms cubic-bezier(.2, .8, .2, 1), opacity 300ms cubic-bezier(.2, .8, .2, 1); }
-  @starting-style { .cal-q { opacity: 0; transform: translateX(40px); } }
-  @starting-style { .cal-q:dir(rtl) { transform: translateX(-40px); } }
-  .cal-q.q-leave-active { transition: transform 220ms cubic-bezier(.4, 0, 1, 1), opacity 220ms cubic-bezier(.4, 0, 1, 1); }
-  .cal-q.q-leave-to { opacity: 0; transform: translateX(40px); }
-  .cal-q.q-leave-to:dir(rtl) { transform: translateX(-40px); }
+    transition: clip-path 300ms cubic-bezier(.2, .8, .2, 1), opacity 300ms cubic-bezier(.2, .8, .2, 1); }
+  @starting-style { .cal-q { opacity: 0; clip-path: var(--q-from); } }
+  @starting-style { .cal-q:dir(rtl) { clip-path: var(--q-from-rtl); } }
+  .cal-q.q-leave-active { transition: clip-path 220ms cubic-bezier(.4, 0, 1, 1), opacity 220ms cubic-bezier(.4, 0, 1, 1); }
+  .cal-q.q-leave-to { opacity: 0; clip-path: var(--q-from); }
+  .cal-q.q-leave-to:dir(rtl) { clip-path: var(--q-from-rtl); }
   .cal-bar > :is(.cal-sidebtn, .cal-prev, .cal-next, .cal-title, .cal-today) { transition: opacity var(--dur-1) ease; }
   .cal-bar:has(.cal-q:not(.q-leave-active)) > :is(.cal-sidebtn, .cal-prev, .cal-next, .cal-title, .cal-today) { opacity: 0; pointer-events: none; }
   .cal-bar:has(.cal-q) .cal-title { display: grid; }
@@ -899,8 +900,8 @@ html.phone .cs-embed .cs-swatches { padding-inline-start: 54px; }
   .cal-why { animation: none; }
   .cal-main { transition: none; }
   .cal-panel, .cal-side { transition-property: opacity, visibility; }
-  @starting-style { .cal-q, .cal-q:dir(rtl) { transform: none; } }
-  .cal-q.q-leave-to, .cal-q.q-leave-to:dir(rtl) { transform: none; }
+  @starting-style { .cal-q, .cal-q:dir(rtl) { clip-path: none; } }
+  .cal-q.q-leave-to, .cal-q.q-leave-to:dir(rtl) { clip-path: none; }
   @starting-style { .cal-panel, [dir=rtl] .cal-panel { transform: none; } }
   .cal-panel.cp-leave-to, [dir=rtl] .cal-panel.cp-leave-to { opacity: 0; transform: none; }
 }
