@@ -10,6 +10,10 @@ const res = (ok, m) => { if (!ok) fails++; console.log((ok ? "PASS " : "FAIL ") 
 // RULE (from the app's owner): Back and Forward ALWAYS sit either side of the period's name (‹ December 2026 ›), in
 // every layout and with the sidebar open or shut. See test/bar.test.js and CONTRIBUTING.md.
 // Pull to refresh: once the finger lets go the icon goes on turning the same way, never winding back first (R)
+// the week-ahead note set aside, if it's up (a click in the page: the note may still be sliding in, and a click that
+// waits for it to stand still can wait out its whole time)
+const notNow = (p) => p.evaluate(() => document.querySelector(".wr-note [aria-label='Not now']")?.click());
+
 async function pullTurn(p) {
   const c = await p.context().newCDPSession(p);
   const t = (type, y) => c.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x: 200, y }] });
@@ -223,7 +227,7 @@ async function sameLineEachWeek(b) {
     const body = p.locator(".cal-view .mg.scroll .mg-body");
     if (!(await body.count())) { await p.close(); continue; }
     if (await p.locator(".cal-first").count()) { console.log(`SKIP desktop at ${name}: the line under the weekday names (no calendars)`); await p.close(); continue; }
-    const note = p.locator(".wr-note [aria-label='Not now']"); if (await note.count()) await note.first().click();
+    await notNow(p);
     await p.addStyleTag({ content: ".mg-day, .mg-day * { background: none !important; color: transparent !important; } .mg-day > * { visibility: hidden !important; }" });
     const looks = new Set();
     for (let i = 0; i < 4; i++) {
@@ -239,7 +243,7 @@ async function sameLineEachWeek(b) {
 
 // R: after changing an event and pressing Save, the event stays open, showing it as it is now (it closed before)
 async function editKeepsOpen(p, name, phone) {
-  const note = p.locator(".wr-note [aria-label='Not now']"); if (await note.count()) await note.first().click();
+  await notNow(p);
   if (phone) {
     await p.locator(".cal-view .mg-day:not(.out)").nth(13).click(); await p.waitForTimeout(800);
     const ev = p.locator(".cal-daylist .dl-ev:not(.task)").first();
@@ -283,7 +287,7 @@ async function editKeepsOpen(p, name, phone) {
 // keyboard (for Quick add) made the page short; when it grew back, the days kept the short page's room. Here the page
 // is made short while the form is open (as a keyboard does), then the form closed and the page given its height back.
 async function roomAfterShort(p, name) {
-  const note = p.locator(".wr-note [aria-label='Not now']"); if (await note.count()) await note.first().click();
+  await notNow(p);
   const vp = p.viewportSize();
   const look = () => p.evaluate(() => ({ bars: document.querySelectorAll(".cal-view .mg-ev").length, more: document.querySelectorAll(".cal-view .mg-more").length, row: document.querySelector(".cal-view .mg-body")?.dataset.row ?? null }));
   const was = await look();
