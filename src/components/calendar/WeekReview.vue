@@ -7,6 +7,7 @@ import PrioreMark from "./PrioreMark.vue";
 import { isPrioreEvent } from "../../lib/priore.js";
 import { call } from "../../core/server.js";
 import { useBack } from "../../core/back.js";
+import { useSheetSwipe } from "../../lib/sheetSwipe.js";
 import { weekReview, weekKey, reviewDay, FREE_FROM, FREE_TO } from "../../lib/weekReview.js";
 import { weekReviewOn, dimmed } from "../../core/viewPrefs.js";
 import { addDays, startOfDay, startOfWeek, weekStart, eventsOn, span, timeOf, colorOf, sameDay } from "../../lib/calendar.js";
@@ -52,6 +53,9 @@ async function show(t) {
 }
 defineExpose({ show });
 function close() { open.value = false; seen(); }
+// a drag down closes it, as the other sheets do (R): from its top bar at any time, or anywhere while its list is at
+// its top (a list scrolled down scrolls back up first)
+const swipe = useSheetSwipe(() => box.value, close, { handle: ".wr-top", handOff: true });
 function seen() { localStorage.setItem(SEEN, weekKey(startOfWeek(Date.now()))); }
 function step(by) { start.value = addDays(start.value, by * 7); r.value = null; events.value = null; load(); }
 useBack(() => open.value, close);
@@ -114,7 +118,8 @@ function pick(e) { emit("open", e); close(); }
   <Teleport to="body">
     <Transition name="wr-pop">
       <div v-if="open" class="wr-scrim" @pointerdown.self="close">
-        <section ref="box" class="wr glass-pop" role="dialog" aria-modal="true" tabindex="-1" aria-labelledby="wr-title" @keydown.esc.stop.prevent="close">
+        <section ref="box" class="wr glass-pop" role="dialog" aria-modal="true" tabindex="-1" aria-labelledby="wr-title" @keydown.esc.stop.prevent="close"
+          @touchstart="swipe.onStart" @touchmove="swipe.onMove" @touchend="swipe.onEnd" @touchcancel="swipe.onEnd">
           <!-- the week's dates in the middle, its arrows right beside them (‹ Dec 13 – 19 ›), the close at the end -->
           <header class="wr-top">
             <div class="wr-nav">

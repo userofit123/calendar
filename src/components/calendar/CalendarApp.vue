@@ -427,7 +427,8 @@ function followDay(dy, how, speed) {
     }
     const h = Math.min(listTo, listFrom + Math.max(0, dy)), k = (h - listFrom) / Math.max(1, listTo - listFrom);
     el.style.height = `${h}px`;
-    if (morphing) monthRef.value.morphSet(k); // (each frame with the days' own height: they keep step exactly)
+    // (a finger: with the days' own height; on its own (Hide, a let-go), glideClose sets it by the time instead)
+    if (morphing && !morphTimed) monthRef.value.morphSet(k);
     // (no turning into rows here: the days' dots fade as the month grows, so the rows come in without a jump)
     else grid.style.setProperty("--pip-o", Math.max(0, 1 - k / 0.6).toFixed(3));
     return;
@@ -449,14 +450,14 @@ function followDay(dy, how, speed) {
 }
 // The days' dots and rows changing into each other (MonthGrid morphStart) on a timer, from k0 to k1 over ms, along the
 // same curve as the month's height (EASE.drawer), then back to how each look is drawn by itself
-let morphing = false, morphRaf = 0, morphT = 0;
+let morphing = false, morphRaf = 0, morphT = 0, morphTimed = false;
 function stopMorph() { cancelAnimationFrame(morphRaf); morphRaf = 0; clearTimeout(morphT); if (morphing) monthRef.value?.morphEnd?.(); morphing = false; }
 function runMorph(k0, k1, ms) {
   cancelAnimationFrame(morphRaf);
   const t0 = performance.now(), m = monthRef.value;
   const frame = (now) => {
     const t = ms ? Math.min(1, (now - t0) / ms) : 1;
-    m?.morphSet?.(k0 + (k1 - k0) * drawerEase(t));
+    m?.morphSet?.(k0 + (k1 - k0) * t * t * (3 - 2 * t));
     if (t < 1) morphRaf = requestAnimationFrame(frame); else stopMorph();
   };
   frame(t0);
@@ -490,11 +491,17 @@ function glideClose(from, ms, speed) {
   const span = Math.max(0, listTo - listFrom), left = Math.max(0, span - from), t0 = performance.now();
   const m0 = speed === undefined || !left ? null : Math.min(2.25, (speed * ms) / left);
   const curve = m0 === null ? drawerEase : (k) => (k ** 3 - 2 * k * k + k) * m0 + (3 * k * k - 2 * k ** 3);
+  // (the dots' change goes by the time, evenly, not with the days' height: the height's curve is quick at first, and
+  // the dots' move into their stack was over in a frame or two, too quick to see, R)
+  const m0k = span ? Math.min(1, from / span) : 0;
+  morphTimed = morphing;
   const frame = (now) => {
     const k = Math.max(0, Math.min(1, (now - t0) / Math.max(1, ms))), dy = from + left * curve(k);
-    if (!dayShown.value) return;
+    if (!dayShown.value) { morphTimed = false; return; }
     followDay(dy, "move");
+    if (morphing) monthRef.value?.morphSet?.(m0k + (1 - m0k) * k * k * (3 - 2 * k));
     if (k < 1) { closing = requestAnimationFrame(frame); return; }
+    morphTimed = false;
     followDay(dy, "close");
     dayShown.value = false;
   };
@@ -509,7 +516,8 @@ let monthFrom = 0, grownFrom = 0;
 const swapOn = (cls) => { const g = monthRef.value?.$el; if (!g) return; g.classList.remove("swap-in", "swap-grow"); g.classList.add(...cls); clearTimeout(swapT); swapT = setTimeout(() => g.classList.remove("swap-in", "swap-grow"), 600); };
 let swapT = 0;
 const monthBody = () => monthRef.value?.$el?.querySelector?.(".mg-body");
-watch(dayShown, () => { monthFrom = grownFrom || (monthBody()?.getBoundingClientRect().height ?? 0); grownFrom = 0; }, { flush: "pre" });
+let grownBy = false;
+watch(dayShown, () => { grownBy = !!grownFrom; monthFrom = grownFrom || (monthBody()?.getBoundingClientRect().height ?? 0); grownFrom = 0; }, { flush: "pre" });
 watch(dayShown, async () => {
   // (the month holds its top week while it changes size, and lets go when told: at once if nothing glides)
   const settle = () => monthRef.value?.settle?.();
@@ -526,11 +534,13 @@ watch(dayShown, async () => {
   }
   monthRef.value?.sized?.(to);
   // the rows turn into each day's dots as it shrinks, and back as it grows (MonthGrid morphStart); where that can't be
-  // done, they fade in once the days are nearly their full height (R)
+  // done, they fade in once the days are nearly their full height (R). (Grown by a finger or Hide, the dots already
+  // turned into the rows on the way: the last bit of height glides with nothing played again, R: dots came back.)
+  const already = grownBy && morphing;
   stopMorph();
-  morphing = !!monthRef.value?.morphStart?.();
+  morphing = !already && !!monthRef.value?.morphStart?.();
   if (morphing) { monthRef.value.morphPlay(to > monthFrom ? 1 : 0, 320); clearTimeout(morphT); morphT = setTimeout(stopMorph, 340); }
-  else swapOn(to > monthFrom ? ["swap-in", "swap-grow"] : ["swap-in"]);
+  else if (!already) swapOn(to > monthFrom ? ["swap-in", "swap-grow"] : ["swap-in"]);
   el.style.height = `${monthFrom}px`; // (held at its old size while the days are filled for the new one, then the glide)
   await nextTick(); el.style.height = "";
   // the same grid, its weeks sharing the height as it changes (calendar.css: .mg.dotted rows are 1fr)
@@ -1145,7 +1155,8 @@ function scrollerOf(t) {
 function pullStart(e) {
   pullFrom = null;
   if (e.touches.length !== 1 || !sources.value?.length || e.target.closest?.(".wk-ev, .mg-ev, .cal-daylist, .cal-first, .cal-q")) return;
-  if (small.value && dayShown.value && win.cview === "month") return;
+  // (a day open: from the top bar or the weekday names, R; a drag down on the days closes the day's list)
+  if (small.value && dayShown.value && win.cview === "month" && !e.target.closest?.(".cal-bar, .mg-head")) return;
   const sc = scrollerOf(e.target);
   if (sc && sc.scrollTop > 0) return;
   pullFrom = { x: e.touches[0].clientX, y: e.touches[0].clientY, sc };
@@ -1357,7 +1368,7 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
     <div class="cal-main" :style="appShift">
 
       <section ref="viewEl" class="cal-view" :class="['v-' + win.cview, { small }]"
-        @touchstart.passive="swipeStart($event); pullStart($event); monthSwipe.onStart($event)" @touchmove="pullMove($event); holding() || monthSwipe.onMove($event)" @touchend="swipeEnd($event); pullEnd(); monthSwipe.onEnd()" @touchcancel="pullEnd(); monthSwipe.onEnd()" @wheel="wheel">
+        @touchstart.passive="swipeStart($event); pullStart($event); $event.target.closest('.mg-head') || monthSwipe.onStart($event)" @touchmove="pullMove($event); holding() || monthSwipe.onMove($event)" @touchend="swipeEnd($event); pullEnd(); monthSwipe.onEnd()" @touchcancel="pullEnd(); monthSwipe.onEnd()" @wheel="wheel">
         <p v-if="state === 'off'" class="cal-note bad"><Icon name="server" :size="16" />Can't reach the calendar server, so your calendars can't load.</p>
         <p v-else-if="failed.length" class="cal-note"><Icon name="info" :size="16" class="cal-warn" />
           <span>Couldn't read {{ failed.map((f) => f.name).join(", ") }}.</span>

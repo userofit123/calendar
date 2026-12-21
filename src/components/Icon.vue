@@ -66,7 +66,7 @@ const P = {
   info: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11v5M12 8h.01",
   chevronl: "M15 6l-6 6 6 6",
   calendar: "M4 6h16v14H4zM4 10h16M8 3v4M16 3v4",
-  calendarplus: "M20 13V6H4v14h9M4 10h16M8 3v4M16 3v4M18 16v6M15 19h6",
+  calendarplus: "M20 13V8a2.5 2.5 0 0 0-2.5-2.5h-11A2.5 2.5 0 0 0 4 8v9.5A2.5 2.5 0 0 0 6.5 20H13M4 9.5h16M8.5 3v4M15.5 3v4M18 16v6M15 19h6", // (round corners, as the week review's, R)
   logs: "M6 3h8l4 4v14H6zM14 3v4h4M9 11h6M9 14.5h6M9 18h3",
   // a task has a description
   described: "M21 5H3M15 12H3M17 19H3",

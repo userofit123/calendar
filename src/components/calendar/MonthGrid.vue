@@ -60,6 +60,9 @@ function snapHead() {
 function measure(cellH) {
   if (held != null && cellH == null) return;
   if ((props.held || keyHeld) && cellH == null) return; // (not while a phone's day opens or closes: see sized)
+  // (nor while the dots and rows change into each other: the days' room changes on the way, and a dot or row that came
+  // or went meanwhile had no place in the change, R: dots left behind, or stuck part way. Measured after it, morphEnd.)
+  if (morphs.length) return;
   // a day in sight (on the page of weeks the ones out of sight aren't laid out, so their sizes can't be read)
   const b = body.value, cells = b?.children?.length ? b.querySelectorAll(".mg-day") : [];
   const at = props.scroll && rowH.value ? Math.min(cells.length - 1, Math.max(0, Math.round(b.scrollTop / rowH.value) * 7)) : 0;
@@ -341,34 +344,39 @@ function morphStart() {
     for (const d of w.children) {
       const rows = [...d.querySelectorAll(".mg-ev")], dots = [...d.querySelectorAll(".mg-pips > i")], more = d.querySelector(".mg-more");
       if (!rows.length && !dots.length) continue;
-      const rb = rows.map((r) => r.getBoundingClientRect()), mb = more?.getBoundingClientRect();
-      plan.push({ d, rows, rb, more, past: rows.map((r) => r.classList.contains("past")), dots: dots.map((x, i) => {
-        const o = x.getBoundingClientRect(), r = rb[i], to = r ? { x: r.left + (r.width - o.width) / 2, y: r.top + (r.height - o.height) / 2 }
-          : mb ? { x: mb.left + (mb.width - o.width) / 2, y: mb.top + (mb.height - o.height) / 2 } : { x: o.left, y: o.top };
-        return { x, dx: to.x - o.left, dy: to.y - o.top, w: o.width, h: o.height, row: !!r };
+      const rb = rows.map((r) => r.getBoundingClientRect()), cb = d.getBoundingClientRect();
+      // (a row's place, and on down from the last one a row's step at a time for the dots past the rows shown)
+      const last = rb[rb.length - 1], step = rb.length > 1 ? rb[1].top - rb[0].top : last ? last.height + 1 : 16;
+      const mid = last ? last.left + last.width / 2 : cb.left + cb.width / 2, top0 = last ? last.top + last.height / 2 : cb.top + cb.height / 2;
+      plan.push({ d, rows, rb, more, past: rows.map((r) => r.classList.contains("past")), bg: rows.map((r) => getComputedStyle(r).backgroundColor), dots: dots.map((x, i) => {
+        const o = x.getBoundingClientRect(), r = rb[i], cx = r ? r.left + r.width / 2 : mid, cy = r ? r.top + r.height / 2 : top0 + (i - rb.length + 1) * step;
+        return { x, dx: cx - o.width / 2 - o.left, dy: cy - o.height / 2 - o.top, w: o.width, h: o.height, row: !!r, c: getComputedStyle(x).backgroundColor };
       }) });
     }
   }
   const opt = { duration: MORPH_MS, fill: "both" };
   const run = (el, kf) => { const a = el.animate(kf, opt); a.pause(); morphs.push(a); };
-  for (const { d, rows, rb, more, past, dots } of plan) {
+  for (const { d, rows, rb, more, past, bg, dots } of plan) {
     d.classList.add("mm");
     const pw = dots[0]?.w || 5, ph = dots[0]?.h || 5;
     for (const o of dots) {
-      // the dot moves to the middle of its row (by .35, all of a day's dots in a stack down its middle, R), then gives
-      // way to the row (.3 to .4); a dot with no row of its
-      // own goes to the "more" line and fades on its way
+      // every dot moves to its own place in a stack down the day's middle (by .35, R): its row's middle, then gives way
+      // to the row (.3 to .4); a dot past the rows shown goes on down the stack, and fades as the rows come
       const at = (k) => `translate(${(o.dx * k).toFixed(2)}px, ${(o.dy * k).toFixed(2)}px)`;
       run(o.x, o.row
-        ? [{ offset: 0, transform: at(0), opacity: 1 }, { offset: 0.3, transform: at(0.3 / 0.35), opacity: 1 }, { offset: 0.35, transform: at(1), opacity: 0.5 }, { offset: 0.4, transform: at(1), opacity: 0 }, { offset: 1, transform: at(1), opacity: 0 }]
-        : [{ offset: 0, transform: at(0), opacity: 1 }, { offset: 0.35, transform: at(1), opacity: 0 }, { offset: 1, transform: at(1), opacity: 0 }]);
+        // (at .35 its row takes its place exactly: the same round dot, size and colour, so it's one shape that changes)
+        ? [{ offset: 0, transform: at(0), opacity: 1 }, { offset: 0.35, transform: at(1), opacity: 1 }, { offset: 0.351, transform: at(1), opacity: 0 }, { offset: 1, transform: at(1), opacity: 0 }]
+        : [{ offset: 0, transform: at(0), opacity: 1 }, { offset: 0.3, transform: at(0.3 / 0.35), opacity: 1 }, { offset: 0.35, transform: at(1), opacity: 0.5 }, { offset: 0.4, transform: at(1), opacity: 0 }, { offset: 1, transform: at(1), opacity: 0 }]);
     }
     rows.forEach((r, i) => {
-      // the row grows out of the dot at its middle, to both sides (.3 to .68), seen from .3 to .4; its name comes in last
-      const sx = pw / Math.max(1, rb[i].width), sy = ph / Math.max(1, rb[i].height), o = past[i] ? 0.5 : 1;
-      const sc = (k) => `scale(${(sx + (1 - sx) * k).toFixed(4)}, ${(sy + (1 - sy) * k).toFixed(4)})`;
-      r.style.transformOrigin = "50% 50%";
-      run(r, [{ offset: 0, transform: sc(0), opacity: 0 }, { offset: 0.3, transform: sc(0), opacity: 0 }, { offset: 0.4, transform: sc(0.1 / 0.38), opacity: o }, { offset: 0.68, transform: sc(1), opacity: o }, { offset: 1, transform: sc(1), opacity: o }]);
+      // the row is the dot (R): from .35 it starts as that round dot, its size and colour, in the row's middle, and
+      // opens out to both sides into the row, its corners and colour turning to the row's own (.35 to .7); its name
+      // comes in last. (Cut down to the dot's size, not shrunk: shrunk, a round dot would be squashed.)
+      const w = rb[i].width, h = rb[i].height, ix = Math.max(0, (w - pw) / 2), iy = Math.max(0, (h - ph) / 2), o = past[i] ? 0.5 : 1;
+      const dot = `inset(${iy.toFixed(2)}px ${ix.toFixed(2)}px ${iy.toFixed(2)}px ${ix.toFixed(2)}px round ${(pw / 2).toFixed(2)}px)`, whole = "inset(0px 0px 0px 0px round 0px)";
+      const c = dots[i]?.c || bg[i];
+      run(r, [{ offset: 0, clipPath: dot, backgroundColor: c, opacity: 0 }, { offset: 0.35, clipPath: dot, backgroundColor: c, opacity: 0 }, { offset: 0.351, clipPath: dot, backgroundColor: c, opacity: 1 },
+        { offset: 0.7, clipPath: whole, backgroundColor: bg[i], opacity: o }, { offset: 1, clipPath: whole, backgroundColor: bg[i], opacity: o }]);
       const n = r.querySelector("b");
       if (n) run(n, [{ offset: 0, opacity: 0 }, { offset: 0.64, opacity: 0 }, { offset: 1, opacity: 1 }]);
     });
@@ -384,21 +392,22 @@ function morphSet(k) {
   const t = Math.max(0, Math.min(1, k)) * MORPH_MS;
   for (const a of morphs) a.currentTime = t;
 }
-// The whole change at once, over ms, along the days' own curve (EASE.drawer): run by the browser itself, with no work
-// each frame. to 1: dots to rows; to 0: rows to dots, the same curve turned about, so it keeps step with the days.
+// The whole change at once, over ms, as the days change size: run by the browser itself, with no work each frame.
+// to 1: dots to rows; to 0: rows to dots.
 function morphPlay(to, ms) {
   played = true;
   for (const a of morphs) {
-    a.effect.updateTiming({ duration: ms, easing: to ? "cubic-bezier(.32, .72, 0, 1)" : "cubic-bezier(1, 0, .68, .28)" });
+    a.effect.updateTiming({ duration: ms, easing: "ease-in-out" }); // (evenly, both ways: see glideClose)
     a.playbackRate = to ? 1 : -1; a.currentTime = to ? 0 : ms; a.play();
   }
 }
 function morphEnd() {
   for (const a of morphs) a.cancel();
   played = false;
-  for (const d of morphed) { d.classList.remove("mm"); for (const r of d.querySelectorAll(".mg-ev")) r.style.transformOrigin = ""; }
+  for (const d of morphed) d.classList.remove("mm");
   morphs = []; morphed = [];
   root.value?.classList.remove("morph");
+  measure();
 }
 defineExpose({ goTo, sized, settle, morphStart, morphSet, morphPlay, morphEnd });
 // (let go once the page has its height back: the form closes a moment before the phone's keyboard goes down, and the

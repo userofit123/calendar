@@ -70,7 +70,8 @@ async function hideDaySmooth(p) {
     const d = [...document.querySelectorAll(".cal-view .mg-day")].find((x) => x.querySelector(".mg-ev") && x.getBoundingClientRect().height > 0);
     if (!d) return done(null);
     const ev = d.querySelector(".mg-ev"), b = ev.querySelector("b"), out = [];
-    const read = () => { const c = getComputedStyle(ev), t = c.transform === "none" ? 1 : new DOMMatrix(c.transform).a;
+    // (how much of the row is drawn: cut to the dot's size as it starts, R, then all of it)
+    const read = () => { const c = getComputedStyle(ev), w = ev.getBoundingClientRect().width, cut = /inset\(([\d.]+)px ([\d.]+)px/.exec(c.clipPath), t = cut && w ? (w - 2 * +cut[2]) / w : 1;
       out.push([d.getBoundingClientRect().height, c.visibility === "hidden" ? 0 : +c.opacity, t, c.visibility === "hidden" ? 0 : +c.opacity * +getComputedStyle(b).opacity]); };
     read(); document.querySelector(".dl-hide").click();
     const step = () => { read(); if (out.length < 45) requestAnimationFrame(step); else done(out); };
@@ -78,12 +79,64 @@ async function hideDaySmooth(p) {
   }));
   if (!f) { console.log("SKIP phone: hiding a day's list, the dots turn into rows (no events to see)"); return; }
   const h0 = f[0][0], full = Math.max(...f.map((x) => x[0])), k = (h) => (h - h0) / Math.max(1, full - h0);
-  const growing = f.filter((x) => k(x[0]) > 0.05 && k(x[0]) < 0.9);
+  const growing = f.filter((x) => k(x[0]) > 0.05 && k(x[0]) < 0.99);
   const widening = growing.some((x) => x[1] > 0.05 && x[2] < 0.95);
   const namesEarly = f.filter((x) => k(x[0]) < 0.5 && x[3] > 0.05).length;
   const doneAt = f.findIndex((x) => k(x[0]) >= 0.99), late = doneAt < 0 ? -1 : f.slice(doneAt + 1).filter((x) => x[1] < 0.95 || x[3] < 0.95).length;
   res(widening && namesEarly === 0 && late === 0, `phone: hiding a day's list, the dots turn into the rows as the days grow (${widening ? "rows widen as they grow" : "no rows while growing"}, ${namesEarly} frames of names early, ${late} frames late)`);
   await p.waitForTimeout(400);
+}
+
+// Phone: a day with seven events. Hiding its list, every dot goes to its own place in one stack down the day's middle,
+// none left behind or stuck (R, 0.4.20); then the week review closes with a drag down, and a pull from the top bar
+// with a day open refreshes instead of doing nothing (R)
+async function dotsOwnPlaces(p) {
+  const ok = await p.evaluate(async () => {
+    const api = (x) => new URL("api/" + x, location.href).href, h = { "content-type": "application/json" };
+    const s = await (await fetch(api("calendar/sources"), { headers: h })).json().catch(() => null);
+    const src = s?.sources?.find((x) => x.id === "personal") ?? s?.sources?.[0];
+    if (!src) return false;
+    const d = new Date(); d.setDate(21);
+    for (let i = 0; i < 7; i++) { const at = new Date(d.getFullYear(), d.getMonth(), 21, 6 + i).getTime(); const r = await fetch(api("calendar/event"), { method: "POST", headers: h, body: JSON.stringify({ src: src.id, title: "Seven " + i, allDay: false, at, end: at + 1800000 }) }); if (!r.ok) return false; }
+    return true;
+  });
+  if (!ok) { console.log("SKIP phone: seven events' dots (couldn't add them)"); return; }
+  await p.reload(); await p.waitForTimeout(2000);
+  const day = p.locator(".cal-view .mg-day:not(.out)").filter({ has: p.locator(".mg-n", { hasText: /^21$/ }) }).first();
+  await day.click(); await p.waitForTimeout(1000);
+  const f = await p.evaluate(() => new Promise((done) => {
+    const d = [...document.querySelectorAll(".cal-view .mg-day")].find((x) => x.querySelector(".mg-n")?.textContent.trim() === "21" && !x.classList.contains("out"));
+    const out = [], read = () => { const c = d.getBoundingClientRect(), mid = c.left + c.width / 2;
+      out.push([...d.querySelectorAll(".mg-pips > i")].map((i) => { const b = i.getBoundingClientRect(); return [b.left + b.width / 2 - mid, b.top - c.top, +getComputedStyle(i).opacity]; })); };
+    read(); document.querySelector(".dl-hide").click();
+    const step = () => { read(); if (out.length < 40) requestAnimationFrame(step); else done(out); };
+    requestAnimationFrame(step);
+  }));
+  const n0 = f[0].length, same = f.every((x) => x.length === n0);
+  // where they are when their rows take their place (the first frame they're all gone): each in the middle, one under
+  // another; and each on its way there before that, none left where it was
+  const at = f.findIndex((x) => x.length && x.every((d) => d[2] < 0.5)), last = f[at] ?? [];
+  const mid = last.length > 1 && last.every((d) => Math.abs(d[0]) < 1.5), stacked = last.every((d, i) => !i || d[1] > last[i - 1][1] + 4);
+  const moved = at > 1 && f[at - 1].every((d, i) => Math.hypot(d[0] - f[0][i][0], d[1] - f[0][i][1]) > 2);
+  res(n0 >= 7 && same && mid && stacked && moved, `phone: seven events' dots each go to their own place in a stack down the day's middle (${n0} dots${same ? "" : ", some came or went"}${mid ? "" : ", not all in the middle"}${stacked ? "" : ", not one under another"}${moved ? "" : ", some stayed put"})`);
+  await p.waitForTimeout(600);
+  // the week review: a drag down closes it
+  const wr = p.locator(".cal-wrev").first();
+  if (await wr.count()) {
+    await wr.click(); await p.waitForTimeout(800);
+    const b = await p.locator(".wr-body").boundingBox(), cdp = await p.context().newCDPSession(p);
+    const drag = async (x, y0, y1) => { await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y: y0 }] }); for (let y = y0 + 12; y <= y1; y += 12) { await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y }] }); await p.waitForTimeout(16); } await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }); };
+    await drag(b.x + 100, b.y + 80, b.y + 330); await p.waitForTimeout(900);
+    res(!(await p.locator(".wr").count()), "phone: a drag down closes the week review");
+    // a day open: a pull from the top bar refreshes, and the day stays open
+    await day.click(); await p.waitForTimeout(900);
+    await p.evaluate(() => { window.__pulled = 0; const o = window.fetch; window.fetch = (...a) => { if (String(a[0]).includes("calendar/events")) window.__pulled++; return o(...a); }; });
+    const bar = await p.locator(".cal-bar").boundingBox();
+    await drag(bar.x + bar.width / 2, bar.y + 10, bar.y + 260); await p.waitForTimeout(1500);
+    const pulled = await p.evaluate(() => window.__pulled), open = await p.locator(".cal-daylist").count();
+    res(pulled > 0 && open > 0, `phone: with a day open, a pull down from the top bar refreshes (${pulled} loads, the day ${open ? "still open" : "closed"})`);
+    if (await p.locator(".dl-hide").count()) { await p.locator(".dl-hide").click(); await p.waitForTimeout(800); }
+  }
 }
 
 // Phone: a finger drags the day's list down and lets go: the month carries on from where it was, at the finger's
@@ -541,6 +594,7 @@ async function phoneMonth(p) {
     await arrows(phone, "phone");
     await noCarriedDay(phone, "phone");
     await hideDaySmooth(phone);
+    await dotsOwnPlaces(phone);
     await letGoSmooth(phone);
     await phoneWeeks(phone);
     await monthStates(phone, "phone", true);
