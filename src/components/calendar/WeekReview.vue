@@ -10,7 +10,7 @@ import { useBack } from "../../core/back.js";
 import { useSheetSwipe } from "../../lib/sheetSwipe.js";
 import { weekReview, weekKey, reviewDay, FREE_FROM, FREE_TO } from "../../lib/weekReview.js";
 import { weekReviewOn, dimmed } from "../../core/viewPrefs.js";
-import { addDays, startOfDay, startOfWeek, weekStart, eventsOn, span, timeOf, colorOf, sameDay } from "../../lib/calendar.js";
+import { addDays, startOfDay, startOfWeek, weekStart, eventsOn, span, timeOf, colorOf, sameDay, clockText } from "../../lib/calendar.js";
 
 // A week at a glance, in a popup in the middle of the screen (a full-screen sheet on a phone): how many events, the
 // busiest day, overlaps and free time, then each day's events, overlaps marked; each event opens. The arrows go to the
@@ -51,7 +51,10 @@ async function show(t) {
   box.value?.focus({ preventScroll: true });
   load();
 }
-defineExpose({ show });
+// the first day's nudge is a dot on the Week review button (a note over the calendar covered its last week, R):
+// its words go on the button's name and tip
+const note = computed(() => !nudge.value || !r.value ? "" : `Your week ahead${r.value.count ? `: ${r.value.count} ${r.value.count === 1 ? "event" : "events"}` : ": nothing planned"}${r.value.clashes.length ? `, ${r.value.clashes.length} ${r.value.clashes.length === 1 ? "overlap" : "overlaps"}` : ""}`);
+defineExpose({ show, note });
 function close() { open.value = false; seen(); }
 // a drag down closes it, as the other sheets do (R): from its top bar at any time, or anywhere while its list is at
 // its top (a list scrolled down scrolls back up first)
@@ -65,7 +68,6 @@ onMounted(async () => {
   if (!weekReviewOn.value || !reviewDay(Date.now(), weekStart) || localStorage.getItem(SEEN) === weekKey(startOfWeek(Date.now()))) return;
   if (await load()) nudge.value = true;
 });
-function skip() { nudge.value = false; seen(); }
 const fromMenu = () => show();
 onMounted(() => addEventListener("calendar:week-review", fromMenu));
 onBeforeUnmount(() => removeEventListener("calendar:week-review", fromMenu));
@@ -105,15 +107,6 @@ function pick(e) { emit("open", e); close(); }
 </script>
 
 <template>
-  <!-- the week's first day's note -->
-  <Transition name="wr-note">
-    <section v-if="nudge && r && !open" class="wr-note glass-pop" role="status" aria-label="Your week ahead">
-      <Icon name="plan" :size="18" />
-      <p><b>Your week ahead</b>{{ r.count ? ` · ${r.count} ${r.count === 1 ? "event" : "events"}` : " · nothing planned" }}{{ r.clashes.length ? ` · ${r.clashes.length} ${r.clashes.length === 1 ? "overlap" : "overlaps"}` : "" }}</p>
-      <button type="button" class="btn tonal sm" @click="show()">Review</button>
-      <button type="button" class="ib sm" aria-label="Not now" data-tip="Not now" @click="skip"><Icon name="close" :size="15" /></button>
-    </section>
-  </Transition>
 
   <Teleport to="body">
     <Transition name="wr-pop">
@@ -140,7 +133,7 @@ function pick(e) { emit("open", e); close(); }
                 <div><b>{{ r.count }}</b><span>{{ r.count === 1 ? "event" : "events" }}{{ r.tasks ? ` · ${r.tasks} ${r.tasks === 1 ? "task" : "tasks"}` : "" }}</span></div>
                 <div><b>{{ r.busiest ? dayName(r.busiest.day, "short") : "–" }}</b><span>{{ r.busiest ? `busiest: ${busyParts(r.busiest)}` : "busiest day" }}</span></div>
                 <div :class="{ bad: r.clashes.length }"><b>{{ r.clashes.length }}</b><span>{{ r.clashes.length === 1 ? "overlap" : "overlaps" }}</span></div>
-                <div><b>{{ hours(r.free.minutes) }}</b><span>free, {{ FREE_FROM }}:00 to {{ FREE_TO }}:00</span></div>
+                <div><b>{{ hours(r.free.minutes) }}</b><span>free, {{ clockText(FREE_FROM * 60) }} to {{ clockText(FREE_TO * 60) }}</span></div>
               </div>
               <div v-for="d in days" :key="d.day" class="wr-day" :class="{ today: d.today, past: d.past }">
                 <h3><span>{{ dayName(d.day) }}</span> {{ new Date(d.day).toLocaleDateString(undefined, { month: "short", day: "numeric" }) }}<em v-if="d.today">Today</em></h3>

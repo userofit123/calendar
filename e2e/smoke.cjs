@@ -541,6 +541,17 @@ async function views(p, name) {
   }
 }
 
+// List: today's tinted row lines up with every other day (its day number and times at the same place, R)
+async function listLinesUp(p, name) {
+  await p.evaluate(() => [...document.querySelectorAll(".cal-views [role=tab]")].find((t) => t.textContent.trim() === "List")?.click());
+  await p.waitForTimeout(900);
+  const r = await p.evaluate(() => { const d = [...document.querySelectorAll(".ca-day")]; const t = d.find((x) => x.classList.contains("today")), o = d.find((x) => !x.classList.contains("today"));
+    return t && o ? [t.querySelector("h4 b").getBoundingClientRect().left, o.querySelector("h4 b").getBoundingClientRect().left, t.getBoundingClientRect().width, o.getBoundingClientRect().width] : null; });
+  if (!r) res(true, `${name}: list lines up (SKIP: no today row)`);
+  else res(Math.abs(r[0] - r[1]) < 0.5 && Math.abs(r[2] - r[3]) < 0.5, `${name}: today's row in the list lines up with the others (${r.map(Math.round)})`);
+  await p.evaluate(() => [...document.querySelectorAll(".cal-views [role=tab]")].find((t) => t.textContent.trim() === "Month")?.click());
+  await p.waitForTimeout(700);
+}
 // Desktop: the search box opens out of the search button's own place, not from past it (R)
 async function searchFromButton(p, name) {
   const r = await p.evaluate(() => new Promise((done) => {
@@ -650,6 +661,7 @@ async function phoneMonth(p) {
     await arrows(desk, "a narrower window");
     await desk.setViewportSize({ width: 1280, height: 800 });
     await searchFromButton(desk, "desktop");
+    await listLinesUp(desk, "desktop");
     await settings(desk, "desktop");
     await sidebar(desk);
     const ctx = await b.newContext({ ...devices["Pixel 7"] });

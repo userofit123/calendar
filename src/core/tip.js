@@ -125,7 +125,8 @@ addEventListener("pointerout", (ev) => {
 // the keyboard: a tip for the focused control (only for keyboard focus, not a click)
 addEventListener("focusin", (ev) => {
   const t = tipOf(ev.target);
-  if (t && t === ev.target && t.matches(":focus-visible")) want(t);
+  // (not a text box: it takes focus as a form opens, and its tip covered the form's title, R; hovering still shows it)
+  if (t && t === ev.target && t.matches(":focus-visible") && !t.matches("input:not([type=checkbox]):not([type=radio]):not([type=range]), textarea, [contenteditable]")) want(t);
 }, true);
 addEventListener("focusout", (ev) => { if (target && ev.target === target) hide(); }, true);
 addEventListener("pointerdown", (ev) => { held = ev.pointerType !== "touch"; if (target) hide(true, true); }, true);

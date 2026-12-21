@@ -31,7 +31,10 @@ export const colorOf = (n) => (typeof n === "string" && /^#[0-9a-f]{6}$/i.test(n
 export const TIMED_REMINDERS = [0, 5, 10, 15, 30, 60, 120, 1440, 2880, 10080];
 // a whole day's: on the day at 9:00 (-540), the day before at 18:00 (360) or 9:00 (900), two days or a week before at 9:00
 export const DAY_REMINDERS = [-540, 360, 900, 2340, 9540];
-const clock = (min) => new Date(2000, 0, 1, 0, min).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", ...hourOpts });
+// A time of day (minutes from midnight) as the person's chosen time format writes it: every plain "at 8:00" in the app
+// goes through here, so none shows another format (R).
+export const clockText = (min) => new Date(2000, 0, 1, 0, min).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", ...hourOpts });
+const clock = clockText;
 export function reminderText(min, allDay = false) {
   if (allDay) {
     const days = Math.ceil(min / 1440), at = days * 1440 - min;

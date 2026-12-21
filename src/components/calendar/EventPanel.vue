@@ -11,7 +11,7 @@ import TimeField from "../fields/TimeField.vue";
 import SelectBox from "../fields/SelectBox.vue";
 import { noteParts, callLink } from "../../lib/noteText.js";
 import { colorOf, whenText, relText, dayKey, fromKey, addDays, span, atTime, KIND_LABEL as KIND,
-  EVENT_COLORS, TIMED_REMINDERS, DAY_REMINDERS, reminderText, inZone, atZone, zones } from "../../lib/calendar.js";
+  EVENT_COLORS, TIMED_REMINDERS, DAY_REMINDERS, reminderText, inZone, atZone, zones, clockText } from "../../lib/calendar.js";
 import { remind } from "../../core/reminders.js";
 
 // One event: what it is, and for a calendar on a CalDAV server, changing or removing it. Also the form for a new one.
@@ -315,7 +315,7 @@ const MSG = {
     <form v-else-if="f" class="cp-form" @submit.prevent="save">
       <!-- a new event: typed in plain words, it fills the form as you go (lib/quickAdd.js), to check before Add -->
       <label v-if="mode === 'new'" class="cp-quick"><Icon name="plus" :size="15" />
-        <input ref="quickEl" :value="quick" placeholder="Quick add: dentist tomorrow at 19:00 #family" aria-label="Quick add, in plain words" :data-tip="`Quick add (${quickKey})`" maxlength="300" dir="auto" autocomplete="off"
+        <input ref="quickEl" :value="quick" :placeholder="`Quick add: dentist tomorrow at ${clockText(1140)} #family`" aria-label="Quick add, in plain words" :data-tip="`Quick add (${quickKey})`" maxlength="300" dir="auto" autocomplete="off"
           @input="quickRead" @compositionend="quickRead" @keydown.enter.prevent="quickEnter" />
       </label>
       <p v-if="mode === 'new' && quickCals.length" class="cp-quick-cals" role="listbox" aria-label="Calendars">

@@ -1335,7 +1335,7 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
     <header ref="barEl" class="cal-bar" :class="{ two: barTwo }" :style="appShift" @touchstart.passive="pullStart" @touchmove="pullMove" @touchend="pullEnd" @touchcancel="pullEnd">
       <button class="ib sm cal-sidebtn" :class="{ on: sideOn }" :aria-label="sideOn ? 'Hide the sidebar' : 'Show the sidebar'" :data-tip="sideOn ? 'Hide the sidebar' : 'Show the sidebar'" :aria-expanded="sideOn" @click="toggleSide"><Icon name="sidebar" :size="18" /></button>
       <!-- the week review, in every view: right after the sidebar's button (R) -->
-      <button v-if="sources?.length" class="ib sm cal-wrev" aria-label="Review this week" data-tip="Week review" @click="reviewWeek"><Icon name="plan" :size="17" /></button>
+      <button v-if="sources?.length" class="ib sm cal-wrev" :class="{ new: !!weekReviewEl?.note }" :aria-label="weekReviewEl?.note ? `${weekReviewEl.note}. Review this week` : 'Review this week'" :data-tip="weekReviewEl?.note || 'Week review'" @click="reviewWeek"><Icon name="plan" :size="17" /></button>
       <button class="btn plain sm cal-today" :class="{ here: atToday }" data-tip="Shortcut: T" @click="goToday">Today</button>
       <button class="ib sm cal-prev" aria-label="Back" data-tip="←" @click="step(-1)"><Icon name="chevronl" :size="18" /></button>
       <!-- the period stays while searching: a wide bar puts the search box in its place (CSS), a narrow one in the
@@ -1446,8 +1446,8 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
             <p>Nothing in the next 60 days.</p>
             <button v-if="writable.length" class="btn tonal sm" @click="newEvent()"><Icon name="plus" :size="15" />New event</button>
           </div>
-          <section v-for="g in agenda" :key="g.d" class="ca-day" :class="{ today: g.d === today }" :data-day="g.d">
-            <h4><b>{{ new Date(g.d).getDate() }}</b><span>{{ dayName(g.d) }}<small>{{ new Date(g.d).toLocaleDateString(undefined, { month: 'long', day: g.d === today ? 'numeric' : undefined, year: new Date(g.d).getFullYear() === new Date(today).getFullYear() ? undefined : 'numeric' }) }}</small><em class="day-cnt">{{ countText(dayCount(g.d)) }}</em></span></h4>
+          <section v-for="(g, gi) in agenda" :key="g.d" class="ca-day" :class="{ today: g.d === today }" :data-day="g.d">
+            <h4><b>{{ new Date(g.d).getDate() }}</b><span>{{ dayName(g.d) }}<small v-if="g.d === today || gi === 0 || new Date(agenda[gi - 1].d).getMonth() !== new Date(g.d).getMonth()">{{ new Date(g.d).toLocaleDateString(undefined, { month: 'long', day: g.d === today ? 'numeric' : undefined, year: new Date(g.d).getFullYear() === new Date(today).getFullYear() ? undefined : 'numeric' }) }}</small><em class="day-cnt">{{ countText(dayCount(g.d)) }}</em></span></h4>
             <div class="ca-list">
               <p v-if="!g.list.length" class="ca-none">Nothing today</p>
               <button v-for="(e, i) in g.list" :key="i" class="ca-ev" :class="{ past: dimmed(span(e).e) }" :style="{ '--c': colorOf(e.color) }" @click="openEvent(e)">
@@ -1462,7 +1462,7 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
         <Transition name="dl">
         <section v-if="small && dayShown && win.cview === 'month' && !searching && !(sources && !sources.length && state === 'ok')" ref="dayListEl" class="cal-daylist" :aria-label="dayTitle(atDay)" @touchstart="dayListSwipe.onStart" @touchmove="dayListSwipe.onMove" @touchend="dayListSwipe.onEnd" @touchcancel="dayListSwipe.onEnd">
           <header>
-            <h3>{{ dayCaption(atDay) }}<small>{{ countText(dayCount(atDay)) }}</small></h3>
+            <h3>{{ dayCaption(atDay) }}<small v-if="dayCount(atDay)">{{ countText(dayCount(atDay)) }}</small></h3> <!-- (an empty day says so once, below: R) -->
             <button v-if="writable.length" class="btn plain sm dl-new" aria-label="New event on this day" @click="newEvent(atDay)"><Icon name="plus" :size="16" />New</button>
             <button class="ib sm dl-hide" aria-label="Hide the day's events" title="Hide" @click="closeDay"><Icon name="chevron" :size="18" /></button>
           </header>

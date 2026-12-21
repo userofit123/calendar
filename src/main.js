@@ -1,3 +1,4 @@
+import "./core/zoneStart.js"; // the chosen time zone, before anything reads a date (core/zone.js)
 import "./core/polyfills.js";
 import "./core/stale.js"; // a page left open across an update loads the new build
 import "./core/androidApp.js"; // the Android app's bridge, before accounts.js looks for it

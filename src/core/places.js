@@ -55,6 +55,18 @@ export function setArea(v) {
 }
 // where to look first: the person's area, else their country (from the device's time zone: no location asked)
 export const nearParam = () => (area.v ? `&near=${area.v.lat},${area.v.lon}` : homeCountry() ? `&cc=${homeCountry().toLowerCase()}` : "");
+// Automatic: the area follows the device's location, looked at again when Calendar opens (at most every few hours),
+// once the person has turned it on in Settings (which asked the device for its location then). Off: a town they typed.
+const AUTO = "calendar:area-auto", AUTO_AT = "calendar:area-auto-at";
+export const areaAuto = reactive({ on: (() => { try { return localStorage.getItem(AUTO) === "1"; } catch { return false; } })() });
+export function setAreaAuto(on) { areaAuto.on = !!on; try { on ? localStorage.setItem(AUTO, "1") : localStorage.removeItem(AUTO); } catch {} }
+export async function refreshArea({ force = false } = {}) {
+  if (!areaAuto.on) return;
+  try { if (!force && Date.now() - Number(localStorage.getItem(AUTO_AT) ?? 0) < 4 * 3600_000) return; } catch {}
+  const d = await deviceArea(); // (an error goes to the caller: Settings says it; at start it's kept quiet)
+  setArea({ lat: d.lat, lon: d.lon, name: d.approx ? "your internet connection's town" : "" });
+  try { localStorage.setItem(AUTO_AT, String(Date.now())); } catch {}
+}
 // asked once (the note under a map): set, or "not now"
 export const areaAsked = () => !!localStorage.getItem(ASKED) || !!area.v;
 export const areaNotNow = () => { try { localStorage.setItem(ASKED, "1"); } catch {} };

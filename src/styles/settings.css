@@ -88,8 +88,10 @@ input[type=checkbox].switch:focus-visible, .set .set-body input[type=checkbox]:f
   /* five fit on one line (Texture); six or more go in lines of three (M-23) */
   .set .srow > .seg:has(> button:nth-child(5)):not(:has(> button:nth-child(6))) > button { padding-inline: 2px; }
   .set .srow > .seg:has(> button:nth-child(6)) { grid-auto-flow: row; grid-template-columns: repeat(3, minmax(0, 1fr)); border-radius: 20px; }
-  /* Mode: icons and words, two by two. Own rule: inside the :is() above it would lose to the :has() weight. */
-  .set .srow > .seg.even { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); border-radius: 20px; }
+  /* Mode: four side by side, each its icon over its word (two rows of two didn't read as one switch, R). Own rule:
+     inside the :is() above it would lose to the :has() weight. */
+  .set .srow > .seg.even { grid-auto-flow: column; grid-template-columns: none; border-radius: 18px; }
+  .set .srow > .seg.even > button { flex-direction: column; gap: 3px; height: auto; min-height: 52px; padding: 7px 2px; font-size: var(--fs-label); line-height: 1.15; border-radius: 14px; white-space: nowrap; }
   .set .srow > .seg > button { min-width: 0; padding-inline: 6px; }
   /* a row of real tabs (Add a calendar's): every tab in view, in as many lines as they take (none hidden off to the
      side, R) */
@@ -103,7 +105,10 @@ input[type=checkbox].switch:focus-visible, .set .set-body input[type=checkbox]:f
   .set .look-parts { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); }
 }
 /* Appearance > Your area, for places: the town's box and its buttons on one line under the words where there's room */
-.area-row { flex-wrap: wrap; }
-.area-set { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.area-set input { width: 12em; max-width: 100%; }
+/* Your location: its words across the card, then Automatic / A town, then the town (they were squeezed into a column) */
+.area-row { flex-wrap: wrap; row-gap: 10px; }
+.area-row > .lbl { flex: 1 1 100%; }
+.area-row > .seg { flex: none; }
+.area-set { display: flex; flex: 1 1 260px; flex-wrap: wrap; gap: 6px; align-items: center; }
+.area-set input { flex: 1 1 10em; min-width: 0; }
 .area-err { flex: 1 1 100%; color: var(--tx2); font-size: var(--fs-small); }

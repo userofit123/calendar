@@ -117,6 +117,16 @@ export function glide(el, { active = DEFAULT, line = false } = {}) {
     if (el.matches(TABS) && el.parentElement && !bars.has(el.parentElement)) { bars.set(el.parentElement, el); ro.observe(el.parentElement); }
     // its buttons change size too (a label changing, a font loading)
     for (const c of el.children) ro.observe(c);
+    // and they move without changing size, when something in the row opens or closes (Settings' list of a page's parts):
+    // the highlight follows them every frame while that runs, and lands on the chosen one when it ends (it was left
+    // where the chosen one had been, R)
+    // (at most a second after the last one starts, should an end never come)
+    let follow = 0, running = 0, until = 0;
+    const loop = () => { measure(el); follow = running > 0 && performance.now() < until ? requestAnimationFrame(loop) : 0; if (!follow) running = 0; };
+    el.addEventListener("transitionrun", (e) => { if (e.target === el) return; running++; until = performance.now() + 1000; if (!follow) follow = requestAnimationFrame(loop); });
+    const done = (e) => { if (e.target === el) return; running = Math.max(0, running - 1); soon(el); };
+    el.addEventListener("transitionend", done);
+    el.addEventListener("transitioncancel", done);
   }
   if (el.matches(TABS)) fitRow(el);
   soon(el);
