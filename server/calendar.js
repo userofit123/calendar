@@ -329,15 +329,22 @@ export function createCalendar(dir, opts = {}) {
   // Calendars added with the old built-in address are read from the right place.
   const focusBase = (url) => (/^https:\/\/(www\.)?priore\.app\/?$/i.test(url) ? FOCUS_URL : url);
   async function focusTasks(src, from, to, tz) {
-    const u = new URL("/api/v1/tasks", focusBase(src.url));
-    Object.entries({ due_after: Math.floor(from / 1000) - 1, due_before: Math.ceil(to / 1000), completed: "false", archived: "false", sort: "due_date", limit: 200 })
-      .forEach(([k, v]) => u.searchParams.set(k, v));
-    const r = await request(u.href, { keys: { authorization: `Bearer ${src.key}`, accept: "application/json" }, time: sourceMs, publicOnly: !!src.pub });
-    if (r.status === 401 || r.status === 403) throw Object.assign(new Error("key"), { status: r.status, reason: "key" });
-    if (r.status < 200 || r.status >= 300) throw Object.assign(new Error(`answered ${r.status}`), { status: r.status });
-    let list;
-    try { list = JSON.parse(r.body.toString("utf8"))?.data; } catch { list = null; }
-    if (!Array.isArray(list)) throw Object.assign(new Error("not Focus"), { reason: "not-focus" });
+    // the open tasks and the done ones (a done task stays on its day, faded, with when it was done: R)
+    const page = async (completed) => {
+      const u = new URL("/api/v1/tasks", focusBase(src.url));
+      Object.entries({ due_after: Math.floor(from / 1000) - 1, due_before: Math.ceil(to / 1000), completed, archived: "false", sort: "due_date", limit: 200 })
+        .forEach(([k, v]) => u.searchParams.set(k, v));
+      const r = await request(u.href, { keys: { authorization: `Bearer ${src.key}`, accept: "application/json" }, time: sourceMs, publicOnly: !!src.pub });
+      if (r.status === 401 || r.status === 403) throw Object.assign(new Error("key"), { status: r.status, reason: "key" });
+      if (r.status < 200 || r.status >= 300) throw Object.assign(new Error(`answered ${r.status}`), { status: r.status });
+      let l;
+      try { l = JSON.parse(r.body.toString("utf8"))?.data; } catch { l = null; }
+      if (!Array.isArray(l)) throw Object.assign(new Error("not Focus"), { reason: "not-focus" });
+      return l;
+    };
+    const [open, finished] = await Promise.all([page("false"), page("true").catch((e) => { if (e.reason) throw e; return []; })]);
+    const seen = new Set(open.map((t) => t?.id));
+    const list = [...open, ...finished.filter((t) => !seen.has(t?.id))];
     // the tasks of an archived list, folder or workspace stay out, as in Priore
     const gone = await archivedPlaces(async (p, q = {}) => {
       const a = new URL(p, focusBase(src.url));
@@ -352,7 +359,7 @@ export function createCalendar(dir, opts = {}) {
       const place = { client: t.client_name ? str(t.client_name, 100) : null, workspace: t.workspace_name ? str(t.workspace_name, 100) : null,
         folder: t.folder_name ? str(t.folder_name, 100) : null, list: t.project_name ? str(t.project_name, 100) : null };
       return { title: str(t.title, 200), where: t.project_name ? str(t.project_name, 100) : null, place, at: t.due_date * 1000, end: t.due_date * 1000,
-      allDay: true, day, endDay: nextDay(day), task: true, done: !!t.is_done, uid: `focus-${t.id}`, pri: PRI_RANK[t.priority] ?? 4, link: /^https:\/\//.test(t.url ?? "") ? t.url : null };
+      allDay: true, day, endDay: nextDay(day), task: true, done: !!(t.is_done || t.completed_at), doneAt: Number.isFinite(t.completed_at) ? t.completed_at * 1000 : null, uid: `focus-${t.id}`, pri: PRI_RANK[t.priority] ?? 4, link: /^https:\/\//.test(t.url ?? "") ? t.url : null };
     });
   }
 

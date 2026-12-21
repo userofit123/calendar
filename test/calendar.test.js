@@ -359,12 +359,14 @@ test("once the kept copy expires, a plain look (opening, coming back, the 2-minu
   } finally { s.srv.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("Priore tasks: read with the API key, by due date, a wrong key reads as a sign-in problem", async () => {
+test("Priore tasks: read with the API key, by due date, done ones too (with when), a wrong key reads as a sign-in problem", async () => {
   const due = Math.floor(Date.now() / 1000) + 2 * 86400;
   const s = await server((q, res) => {
     if (q.headers.authorization !== "Bearer fcs_good") { res.writeHead(401); return res.end(); }
     res.writeHead(200, { "content-type": "application/json" });
-    res.end(JSON.stringify({ data: [{ id: 7, title: "Pay the plumber", due_date: due, project_name: "Home", is_done: false, url: "https://priore.app/t/7" }, { id: 8, title: "No date", due_date: null }] }));
+    const done = new URL(q.url, "http://x").searchParams.get("completed") === "true";
+    res.end(JSON.stringify({ data: done ? [{ id: 9, title: "Call the bank", due_date: due, is_done: true, completed_at: due - 3600 }]
+      : [{ id: 7, title: "Pay the plumber", due_date: due, project_name: "Home", is_done: false, url: "https://priore.app/t/7" }, { id: 8, title: "No date", due_date: null }] }));
   });
   const dir = tmp();
   const cal = createCalendar(dir, { dockerHost: "", lookup });
@@ -374,10 +376,10 @@ test("Priore tasks: read with the API key, by due date, a wrong key reads as a s
     assert.equal(add.body.source.name, "Priore tasks");
     assert.equal(add.body.source.hasKey, true);
     const r = await call(cal, "GET /api/calendar/events", req(null), range);
-    assert.deepEqual(r.body.events.map((e) => [e.title, e.task, e.allDay, e.at, e.where, e.link]), [["Pay the plumber", true, true, due * 1000, "Home", "https://priore.app/t/7"]]);
-    const asked = new URL(s.seen[0].url, s.base);
-    assert.equal(asked.pathname, "/api/v1/tasks");
-    assert.equal(asked.searchParams.get("completed"), "false");
+    assert.deepEqual(r.body.events.map((e) => [e.title, e.task, e.allDay, e.at, e.where, e.link, e.done, e.doneAt]).sort(),
+      [["Call the bank", true, true, due * 1000, null, null, true, (due - 3600) * 1000], ["Pay the plumber", true, true, due * 1000, "Home", "https://priore.app/t/7", false, null]]);
+    const asked = s.seen.map((x) => new URL(x.url, s.base)).filter((u) => u.pathname === "/api/v1/tasks");
+    assert.deepEqual(asked.map((u) => u.searchParams.get("completed")).sort(), ["false", "true"]);
     await call(cal, "PATCH /api/calendar/sources", req({ key: "fcs_bad" }), `?id=${add.body.source.id}`);
     const bad = await call(cal, "GET /api/calendar/events", req(null), range);
     assert.deepEqual(bad.body.failed.map((f) => f.error), ["key"]);

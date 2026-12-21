@@ -974,6 +974,9 @@ html.phone .mg.scroll .mg-day { scroll-snap-align: start; }
 .cal-view.small.v-month > .mg.scroll.day-open .mg-body { height: calc(6 * 44px); }
 /* Dim past events (Settings > Appearance): what has ended, fainter but still readable and pressable */
 :is(.mg-ev, .wk-ev, .ca-ev, .wr-ev).past { opacity: .5; transition: opacity var(--dur-1) ease; }
+/* a done Priore task: on its due day still, faded, its name struck through (R) */
+:is(.mg-ev, .wk-ev, .ca-ev, .wr-ev, .dl-ev).done { opacity: .55; }
+:is(.mg-ev, .wk-ev, .ca-ev, .wr-ev, .dl-ev).done b { text-decoration: line-through; text-decoration-thickness: 1px; text-decoration-color: currentColor; }
 @media (hover: hover) and (pointer: fine) { :is(.mg-ev, .wk-ev, .ca-ev, .wr-ev).past:hover { opacity: .85; } }
 /* the week's first day: a dot on the Week review button, until the review is opened */
 .cal-wrev { position: relative; }

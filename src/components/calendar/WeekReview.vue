@@ -9,7 +9,7 @@ import { call } from "../../core/server.js";
 import { useBack } from "../../core/back.js";
 import { useSheetSwipe } from "../../lib/sheetSwipe.js";
 import { weekReview, weekKey, reviewDay, FREE_FROM, FREE_TO } from "../../lib/weekReview.js";
-import { weekReviewOn, dimmed } from "../../core/viewPrefs.js";
+import { weekReviewOn, dimmed, withDone } from "../../core/viewPrefs.js";
 import { addDays, startOfDay, startOfWeek, weekStart, eventsOn, span, timeOf, colorOf, sameDay, clockText } from "../../lib/calendar.js";
 
 // A week at a glance, in a popup in the middle of the screen (a full-screen sheet on a phone): how many events, the
@@ -35,7 +35,7 @@ async function load() {
     const tz = encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone ?? "");
     const { events: list } = await call(`calendar/events?from=${at}&to=${addDays(at, 7)}&tz=${tz}&wait=9000`);
     if (n !== asked) return false;
-    events.value = list ?? [];
+    events.value = withDone(list ?? []);
     r.value = weekReview(events.value, at);
     return true;
   } catch { if (n === asked) failed.value = true; return false; }
@@ -138,7 +138,7 @@ function pick(e) { emit("open", e); close(); }
               <div v-for="d in days" :key="d.day" class="wr-day" :class="{ today: d.today, past: d.past }">
                 <h3><span>{{ dayName(d.day) }}</span> {{ new Date(d.day).toLocaleDateString(undefined, { month: "short", day: "numeric" }) }}<em v-if="d.today">Today</em></h3>
                 <p v-if="!d.list.length" class="wr-free">Nothing planned</p>
-                <button v-for="(e, i) in d.list" :key="i" type="button" class="wr-ev" :class="{ clash: clashOf.has(e), task: e.task, past: dimmed(span(e).e) }" :style="{ '--c': colorOf(e.color) }" @click="pick(e)">
+                <button v-for="(e, i) in d.list" :key="i" type="button" class="wr-ev" :class="{ clash: clashOf.has(e), task: e.task, done: e.task && e.done, past: dimmed(span(e).e) }" :style="{ '--c': colorOf(e.color) }" @click="pick(e)">
                   <span class="wr-when">{{ e.task ? "Due" : when(e, d.day) }}</span>
                   <span class="wr-what"><b dir="auto"><PrioreMark v-if="isPrioreEvent(e)" :size="13" />{{ e.title || "(No title)" }}</b><small v-if="clashOf.has(e)" dir="auto">Overlaps {{ others(e) }}</small></span>
                 </button>

@@ -5,6 +5,7 @@ import { statusOptions, priorityOptions, doneStatus, PRIORITIES, changeTask, day
 import PrioreMenu from "./PrioreMenu.vue";
 import PrioreDue from "./PrioreDue.vue";
 import { ago } from "../../lib/when.js";
+import { hourOpts } from "../../lib/calendar.js";
 import Icon from "../Icon.vue";
 
 // One Priore task in full: status, priority, due date, where it is (folder › list), tags, who it's given to, its
@@ -115,6 +116,8 @@ function open(e) {
   if (!link.value) return;
   if (window.calendarApp?.android) { e.preventDefault(); window.open(link.value, "_blank"); }
 }
+// when it was done, on the task's own line (a done task stays on its due day in the calendar: R)
+const doneWhen = (t) => new Date(t).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", ...hourOpts });
 </script>
 
 <template>
@@ -157,6 +160,7 @@ function open(e) {
           <div><dt>Status</dt><dd><PrioreMenu :value="t.statusId ?? null" :label="t.status ?? 'No status'" :kind="t.statusKind" :color="t.statusColor" aria="Status" :note="NOTE" :load="loadStatuses" :busy="setting" :locked="!can.change || !t.listId" @pick="setStatus" /></dd></div>
           <div><dt>Priority</dt><dd><PrioreMenu :value="t.priority ?? null" :label="t.priorityName ?? PRI[t.priority] ?? 'No priority'" :kind="t.priority" :color="t.priorityColor" aria="Priority" :load="loadPriorities" :busy="setting" :locked="!can.change" @pick="setPriority" /></dd></div>
           <div><dt>Due</dt><dd><PrioreDue :value="dueValue" clearable :done="t.done" :busy="setting" :locked="!can.change" @pick="setDue" /><small v-if="t.repeats" class="pt-note">Repeats</small></dd></div>
+          <div v-if="t.done && t.completedAt"><dt>Done</dt><dd class="pt-plain"><Icon name="check" :size="14" />{{ doneWhen(t.completedAt) }}</dd></div>
           <div v-if="who"><dt>Assigned</dt><dd class="pt-plain"><Icon name="user" :size="14" />{{ who }}</dd></div>
           <div v-if="spent"><dt>Time spent</dt><dd class="pt-plain"><Icon name="clock" :size="14" />{{ spent }}</dd></div>
           <div v-if="t.tags.length"><dt>Tags</dt><dd class="pt-tags"><span v-for="g in t.tags" :key="g" dir="auto">{{ g }}</span></dd></div>
@@ -253,7 +257,7 @@ html.kbd .pt-subs button:focus-visible { box-shadow: inset 0 0 0 2px var(--acc);
 @media (hover: hover) and (pointer: fine) { .pt-add-desc:hover { color: var(--acc); } }
 
 .pt-foot { display: grid; gap: 10px; padding-top: 14px; border-top: 1px solid var(--ol); }
-.pt-made { color: var(--tx3); font-size: var(--fs-small); }
+.pt-made { color: var(--tx2); font-size: var(--fs-small); }
 .pt-acts { display: flex; align-items: center; gap: 4px; }
 .pt-gap { flex: 1; }
 /* the edit form's buttons: on one line at the end, Cancel then Save, at their own size (the reading footer's grid

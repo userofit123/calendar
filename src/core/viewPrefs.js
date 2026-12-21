@@ -10,6 +10,13 @@ const REVIEW = "calendar:week-review";
 export const weekReviewOn = ref(localStorage.getItem(REVIEW) !== "off");
 export function setWeekReviewOn(on) { weekReviewOn.value = !!on; localStorage.setItem(REVIEW, on ? "on" : "off"); }
 
+// Done Priore tasks (Settings > Appearance > Calendar view), on this device: shown on their day, faded and struck
+// through, unless turned off
+const DONE = "calendar:show-done";
+export const showDone = ref(localStorage.getItem(DONE) !== "off");
+export function setShowDone(on) { showDone.value = !!on; localStorage.setItem(DONE, on ? "on" : "off"); }
+export const withDone = (list) => (showDone.value ? list : list.filter((e) => !(e.task && e.done)));
+
 // Past events dimmed (Settings > Appearance > Calendar view): what has ended shows fainter, still readable and pressable
 const DIM = "calendar:dim-past";
 export const dimPast = ref(localStorage.getItem(DIM) === "on");

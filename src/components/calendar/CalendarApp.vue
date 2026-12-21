@@ -2,7 +2,7 @@
 import { pickCal } from "../../core/defaultCal.js";
 import WeekReview from "./WeekReview.vue";
 import { zone2, zoneShort, timeIn } from "../../core/zone2.js";
-import { hebrewDays, dimmed } from "../../core/viewPrefs.js";
+import { hebrewDays, dimmed, showDone, withDone } from "../../core/viewPrefs.js";
 import { hebrewDate } from "../../lib/hebrewDate.js";
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { call } from "../../core/server.js";
@@ -245,7 +245,9 @@ function prefetch(from, to) {
 // A list put in only when it differs from what is shown: a look that brings back the same (the 2-minute look, coming
 // back to the app, another device's change elsewhere) then draws nothing again (audit 2026-12-19).
 const same = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
-function put(r, v) { if (!same(r.value, v)) r.value = v; }
+function put(r, v) { if (r === events) v = withDone(v); if (!same(r.value, v)) r.value = v; }
+// done tasks shown or not (Settings): the days drawn again from what was kept
+watch(showDone, () => loadNow(false));
 async function loadNow(fresh) {
   const [from, to] = wanted.value, n = ++asked;
   if (fresh) cache.length = 0;
@@ -1418,7 +1420,7 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
             <span class="wk-gut">All day</span>
             <div class="wk-adbars">
               <div v-if="adDrop" class="wk-drop" :style="{ gridColumn: `${adDrop.c0 + 1} / ${adDrop.c1 + 1}` }" aria-hidden="true"></div>
-              <button v-for="(b, i) in allDay" :key="i" class="mg-ev long" :class="{ task: b.ev.task, past: dimmed(span(b.ev).e), cont: b.cont, goes: b.goes, lifted: adDrag.drag.value?.ev === b.ev, movable: movable(b.ev) }" :style="{ '--c': colorOf(b.ev.color), gridColumn: `${b.c0 + 1} / ${b.c1 + 1}`, gridRow: b.lane + 1 }"
+              <button v-for="(b, i) in allDay" :key="i" class="mg-ev long" :class="{ task: b.ev.task, done: b.ev.task && b.ev.done, past: dimmed(span(b.ev).e), cont: b.cont, goes: b.goes, lifted: adDrag.drag.value?.ev === b.ev, movable: movable(b.ev) }" :style="{ '--c': colorOf(b.ev.color), gridColumn: `${b.c0 + 1} / ${b.c1 + 1}`, gridRow: b.lane + 1 }"
                 @click="openBar(b.ev)" @pointerdown="adDrag.down(b.ev, colAt($event.clientX) ?? cols[b.c0], $event)" @pointermove="adDrag.move" @pointerup="adDrag.up" @pointercancel="adDrag.cancel"><b dir="auto"><PrioreMark v-if="isPrioreEvent(b.ev)" :size="12" />{{ b.ev.title || "(No title)" }}</b></button>
             </div>
           </div>
@@ -1426,7 +1428,7 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
             <div class="wk-hours" :class="{ two: zone2 }" aria-hidden="true"><span v-for="h in hours" :key="h"><i v-if="zone2 && h" class="wk-z2">{{ timeIn(zone2, new Date(cols[0]).setHours(h, 0, 0, 0)) }}</i>{{ hourLabel(h).n }}<small v-if="hourLabel(h).p">{{ hourLabel(h).p }}</small></span></div>
             <div v-for="d in cols" :key="d" class="wk-col" :class="{ today: d === today, dragging: drag?.d === d }" @click="clickCol(d, $event)"
               @pointerdown="downCol(d, $event)" @pointermove="moveCol" @pointerup="upCol" @pointercancel="upCol">
-              <button v-for="(it, i) in timed(d)" :key="i" class="wk-ev" :class="{ past: dimmed(span(it.ev).e), short: it.height < 50, movable: canMove(it.ev), lifted: moving?.ev === it.ev, settle: settled === it.ev }" :aria-label="`${it.ev.title || '(No title)'}, ${timeOf(span(it.ev).s)}`" :style="{ '--c': colorOf(it.ev.color), top: it.top * HOUR / 60 + 'px', height: it.height * HOUR / 60 - 2 + 'px', left: `calc(${it.col} * 100% / ${it.cols})`, width: `calc(100% / ${it.cols} - 4px)` }"
+              <button v-for="(it, i) in timed(d)" :key="i" class="wk-ev" :class="{ done: it.ev.task && it.ev.done, past: dimmed(span(it.ev).e), short: it.height < 50, movable: canMove(it.ev), lifted: moving?.ev === it.ev, settle: settled === it.ev }" :aria-label="`${it.ev.title || '(No title)'}, ${timeOf(span(it.ev).s)}`" :style="{ '--c': colorOf(it.ev.color), top: it.top * HOUR / 60 + 'px', height: it.height * HOUR / 60 - 2 + 'px', left: `calc(${it.col} * 100% / ${it.cols})`, width: `calc(100% / ${it.cols} - 4px)` }"
                 @click="clickEv(it.ev)" @pointerdown="downEv(it.ev, $event)" @pointermove="moveEv" @pointerup="upEv" @pointercancel="upEv">
                 <b dir="auto"><PrioreMark v-if="isPrioreEvent(it.ev)" :size="12" />{{ it.ev.title || "(No title)" }}</b><small v-if="it.height >= 50">{{ timeOf(span(it.ev).s) }}<template v-if="it.ev.where"> · {{ it.ev.where }}</template></small>
                 <!-- its bottom edge: drag to change when it ends -->
@@ -1450,8 +1452,8 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
             <h4><b>{{ new Date(g.d).getDate() }}</b><span>{{ dayName(g.d) }}<small v-if="g.d === today || gi === 0 || new Date(agenda[gi - 1].d).getMonth() !== new Date(g.d).getMonth()">{{ new Date(g.d).toLocaleDateString(undefined, { month: 'long', day: g.d === today ? 'numeric' : undefined, year: new Date(g.d).getFullYear() === new Date(today).getFullYear() ? undefined : 'numeric' }) }}</small><em class="day-cnt">{{ countText(dayCount(g.d)) }}</em></span></h4>
             <div class="ca-list">
               <p v-if="!g.list.length" class="ca-none">Nothing today</p>
-              <button v-for="(e, i) in g.list" :key="i" class="ca-ev" :class="{ past: dimmed(span(e).e) }" :style="{ '--c': colorOf(e.color) }" @click="openEvent(e)">
-                <span class="ca-t">{{ isLong(e) ? (e.task ? "Due" : longText(e, g.d)) : timeOf(span(e).s) }}</span>
+              <button v-for="(e, i) in g.list" :key="i" class="ca-ev" :class="{ done: e.task && e.done, past: dimmed(span(e).e) }" :style="{ '--c': colorOf(e.color) }" @click="openEvent(e)">
+                <span class="ca-t">{{ isLong(e) ? (e.task ? (e.done ? "Done" : "Due") : longText(e, g.d)) : timeOf(span(e).s) }}</span>
                 <span class="ca-n"><b dir="auto"><PrioreMark v-if="isPrioreEvent(e)" :size="14" />{{ e.title || "(No title)" }}</b><PriorePlace v-if="e.place" :place="e.place" /><small v-else-if="e.where" dir="auto">{{ e.where }}</small></span>
               </button>
             </div>
@@ -1467,9 +1469,9 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
             <button class="ib sm dl-hide" aria-label="Hide the day's events" title="Hide" @click="closeDay"><Icon name="chevron" :size="18" /></button>
           </header>
           <div v-if="dayCount(atDay)" class="dl-list">
-            <button v-for="(e, i) in onThe(atDay)" :key="i" class="dl-ev" :class="{ task: e.task }" :style="{ '--c': colorOf(e.color) }" @click="openEvent(e)">
+            <button v-for="(e, i) in onThe(atDay)" :key="i" class="dl-ev" :class="{ task: e.task, done: e.task && e.done }" :style="{ '--c': colorOf(e.color) }" @click="openEvent(e)">
               <span class="ca-n"><b dir="auto"><PrioreMark v-if="isPrioreEvent(e)" :size="14" />{{ e.title || "(No title)" }}</b>
-                <small class="dl-when">{{ isLong(e) ? (e.task ? "Due" : "All day") : `${timeOf(span(e).s)} – ${timeOf(span(e).e)}` }}<template v-if="e.where && !e.place"> · <bdi>{{ e.where }}</bdi></template></small>
+                <small class="dl-when">{{ isLong(e) ? (e.task ? (e.done ? "Done" : "Due") : "All day") : `${timeOf(span(e).s)} – ${timeOf(span(e).e)}` }}<template v-if="e.where && !e.place"> · <bdi>{{ e.where }}</bdi></template></small>
                 <PriorePlace v-if="e.place" :place="e.place" /></span>
             </button>
           </div>

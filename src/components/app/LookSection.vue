@@ -8,7 +8,7 @@ import TimeField from "../fields/TimeField.vue";
 import SelectBox from "../fields/SelectBox.vue";
 import { ask } from "../../core/ask.js";
 import { zone2, setZone2, zoneShort } from "../../core/zone2.js";
-import { hebrewDays, setHebrewDays, weekReviewOn, setWeekReviewOn, dimPast, setDimPast } from "../../core/viewPrefs.js";
+import { hebrewDays, setHebrewDays, weekReviewOn, setWeekReviewOn, dimPast, setDimPast, showDone, setShowDone } from "../../core/viewPrefs.js";
 import { setClock } from "../../core/clock.js";
 import { areaState, setArea, deviceArea, canOpenAppSettings, openAppSettings, openLocationSettings, areaAuto, setAreaAuto, refreshArea } from "../../core/places.js";
 import { zoneChoice, setZone, deviceTimeZone, appZone } from "../../core/zone.js";
@@ -236,6 +236,10 @@ const CLOCKS = [["auto", "Auto", autoClock], ["24", "24-hour", "14:30"], ["12", 
           <button v-for="[v, l, h] in WEEK_STARTS" :key="v" role="radio" :class="{ on: weekStartChoice === v }" :aria-checked="weekStartChoice === v" @click="weekStartChoice !== v && setWeekStart(v)">{{ l }}<small v-if="h" class="seg-sub">{{ h }}</small></button>
         </div>
       </div>
+      <label class="srow">
+        <span class="lbl"><b>Show completed tasks</b><small class="wrap">Done Priore tasks stay on their day, faded and struck through. On this device.</small></span>
+        <input type="checkbox" class="switch" :checked="showDone" @change="setShowDone($event.target.checked)" />
+      </label>
       <label class="srow">
         <span class="lbl"><b>Dim past events</b><small class="wrap">Events that have ended show fainter, in every view.</small></span>
         <input type="checkbox" class="switch" :checked="dimPast" @change="setDimPast($event.target.checked)" />

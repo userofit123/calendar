@@ -189,12 +189,14 @@ export function dayMap(list, from = -Infinity, to = Infinity) {
   }
   const order = (a, b) => {
     const x = info.get(a), y = info.get(b);
-    return (y.long - x.long) || (x.long ? byPlace(a, b) : 0) || x.s - y.s || x.title.localeCompare(y.title);
+    return (doneLast(a) - doneLast(b)) || (y.long - x.long) || (x.long ? byPlace(a, b) : 0) || x.s - y.s || x.title.localeCompare(y.title);
   };
   for (const day of by.values()) if (day.length > 1) day.sort(order);
   return by;
 }
-export const eventsOn = (list, d) => list.filter((e) => onDay(e, d)).sort((a, b) => (isLong(b) - isLong(a)) || (isLong(a) ? byPlace(a, b) : 0) || span(a).s - span(b).s || (a.title ?? "").localeCompare(b.title ?? ""));
+// a done task goes after what is still to do on its day (R: done tasks stay on their day, faded)
+const doneLast = (e) => (e.task && e.done ? 1 : 0);
+export const eventsOn = (list, d) => list.filter((e) => onDay(e, d)).sort((a, b) => (doneLast(a) - doneLast(b)) || (isLong(b) - isLong(a)) || (isLong(a) ? byPlace(a, b) : 0) || span(a).s - span(b).s || (a.title ?? "").localeCompare(b.title ?? ""));
 
 // Which day of a long event d is, and how many days it covers: [n, of] (whole days, so a clock change doesn't count).
 export function dayOfSpan(e, d) {

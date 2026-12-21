@@ -520,7 +520,7 @@ function onKey(e, x) {
         <button v-if="!compact && !dots && (both || !noMore)" type="button" class="mg-add" tabindex="-1" :aria-label="`New event on ${addName.format(x.d)}`" data-tip="New event (+)" @click.stop="emit('add', x.d)"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none" /></svg></button>
         <span v-if="(both || noMore) && x.pips.length" class="mg-pips" aria-hidden="true"><i v-for="(c, i) in x.pips" :key="i" :style="{ background: c }"></i></span>
         <template v-if="!compact && !dots && (both || !noMore)">
-          <button v-for="(e, i) in x.list.slice(0, x.shown)" :key="i" type="button" class="mg-ev" :class="{ long: isLong(e), cont: cont(e, x.d), goes: goes(e, x.d), task: e.task, past: dimmed(span(e).e), lifted: dd.drag.value?.ev === e, movable: !compact && canMove?.(e) }"
+          <button v-for="(e, i) in x.list.slice(0, x.shown)" :key="i" type="button" class="mg-ev" :class="{ long: isLong(e), cont: cont(e, x.d), goes: goes(e, x.d), task: e.task, done: e.task && e.done, past: dimmed(span(e).e), lifted: dd.drag.value?.ev === e, movable: !compact && canMove?.(e) }"
             :style="{ '--c': colorOf(e.color) }" @click.stop="openEv(e)" @pointerdown.stop="dd.down(e, x.d, $event)" @pointermove.stop="dd.move" @pointerup.stop="dd.up" @pointercancel.stop="dd.cancel" :data-i="i">
             <i v-if="!isLong(e)" class="mg-dot"></i><span v-if="!isLong(e)" class="mg-t">{{ timeOf(span(e).s) }}</span><b dir="auto"><PrioreMark v-if="isPrioreEvent(e)" :size="12" />{{ e.title || "(No title)" }}</b>
           </button>
