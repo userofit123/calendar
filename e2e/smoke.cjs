@@ -167,6 +167,29 @@ async function dotsEveryTime(p) {
   res(bad === 0, `phone: a day opened and closed 10 times, slowly, quickly and cut short: its dots show every time (${bad} of ${n} times some hidden${last ? ", first: " + last : ""})`);
 }
 
+// Phone: a finger drags an open day's list down slowly, 2px a move, and back up without letting go: the month follows
+// it evenly, every move, with no jump as it starts and no week moving in steps (R: "like it moves a few pixels at a
+// time"). A phone sends no moves for the first few pixels, then one far along.
+async function slowDragEven(p) {
+  await p.evaluate(() => [...document.querySelectorAll(".cal-view .mg-day:not(.out)")].find((x) => x.querySelector(".mg-n")?.textContent.trim() === "15")?.click());
+  await p.waitForTimeout(900);
+  if (!(await p.locator(".cal-daylist header").count())) { console.log("SKIP phone: a slow drag (no day list)"); return; }
+  const cdp = await p.context().newCDPSession(p), hd = await p.locator(".cal-daylist header").boundingBox(), x = hd.x + 60, y0 = hd.y + 10;
+  const look = () => p.evaluate(() => { const b = document.querySelector(".cal-view .mg-body"), t = b.getBoundingClientRect().top;
+    const days = [...b.querySelectorAll(".mg-day")].filter((d) => d.getBoundingClientRect().top >= t - 1);
+    return [b.getBoundingClientRect().height, days[days.length > 35 ? 35 : days.length - 1]?.getBoundingClientRect().bottom ?? 0]; });
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y: y0 }] });
+  const f = [await look()];
+  const go = async (dy) => { await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y0 + dy }] }); await p.waitForTimeout(20); f.push(await look()); };
+  await go(16); for (let dy = 18; dy <= 70; dy += 2) await go(dy); for (let dy = 68; dy >= 24; dy -= 2) await go(dy);
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }); await p.waitForTimeout(700);
+  const jump = f[1][0] - f[0][0];
+  const steps = f.slice(2).map((v, i) => [Math.abs(v[0] - f[i + 1][0]), Math.abs(v[1] - f[i + 1][1])]);
+  const uneven = steps.filter(([h, w]) => Math.abs(h - 2) > 0.6 || Math.abs(w - 2) > 0.9).length;
+  res(jump <= 8 && uneven === 0, `phone: a slow drag on a day's list, the month follows every move evenly (starts ${jump.toFixed(1)}px on, ${uneven} of ${steps.length} moves uneven)`);
+  if (await p.locator(".dl-hide").count()) { await p.locator(".dl-hide").click(); await p.waitForTimeout(800); }
+}
+
 // Phone: a finger drags the day's list down and lets go: the month carries on from where it was, at the finger's
 // speed, with no wait and no rush (R: "it doesn't just continue on from where i let go"). The finger is driven in the
 // page, one move a frame, 12px each.
@@ -624,6 +647,7 @@ async function phoneMonth(p) {
     await hideDaySmooth(phone);
     await dotsOwnPlaces(phone);
     await dotsEveryTime(phone);
+    await slowDragEven(phone);
     await letGoSmooth(phone);
     await phoneWeeks(phone);
     await monthStates(phone, "phone", true);

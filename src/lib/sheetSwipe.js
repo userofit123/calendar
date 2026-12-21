@@ -53,10 +53,15 @@ export function useSheetSwipe(el, close, { handle, handOff = false, follow } = {
       if (Math.abs(dy) < 6 && Math.abs(dx) < 6) { if (dy > 0 && dy >= Math.abs(dx) && e.cancelable) e.preventDefault(); return; }
       if (dy <= 0 || Math.abs(dx) > dy) { start = null; return; } // up or sideways: a scroll or another gesture
       start.on = true;
+      // (counted from here: a phone sends no moves at all for the first few pixels, then one far along, and the sheet
+      // jumped there at once, R: it snapped. From here it follows the finger evenly, the finger a little ahead.)
+      start.base = dy > 12 ? dy - 6 : 0;
       if (!follow) s.style.transition = "none";
     }
     // the finger's speed over its last moves (for a let-go that carries on at that speed)
-    const now = performance.now(), ny = Math.max(0, dy);
+    // (ny: where the sheet is, counted from where it started following; the finger's own way, raw, decides the let-go)
+    const now = performance.now(), ny = Math.max(0, dy - (start.base ?? 0));
+    start.raw = Math.max(0, dy);
     if (start.last && now > start.last.t) start.v = 0.6 * ((ny - start.last.y) / (now - start.last.t)) + 0.4 * (start.v ?? 0);
     start.last = { t: now, y: ny };
     start.dy = ny;
@@ -68,9 +73,9 @@ export function useSheetSwipe(el, close, { handle, handOff = false, follow } = {
     const s = el(), g = start;
     start = null;
     if (!s || !g?.on) return;
-    const fast = g.dy / Math.max(1, performance.now() - g.at) > 0.6;
+    const way = g.raw ?? g.dy, fast = way / Math.max(1, performance.now() - g.at) > 0.6;
     const ms = motionMs(220);
-    if (g.dy > Math.min(120, s.offsetHeight / 3) || (fast && g.dy > 30)) {
+    if (way > Math.min(120, s.offsetHeight / 3) || (fast && way > 30)) {
       if (follow) { if (follow(g.dy, "close", Math.max(0, g.v ?? 0)) !== false) close(); return; }
       if (!ms) { if (!handOff) reset(s); close(); return; }
       s.style.transition = `transform ${ms}ms ${EASE.drawer}, opacity ${ms}ms ease`;

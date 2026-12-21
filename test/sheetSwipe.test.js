@@ -98,6 +98,16 @@ test("with follow, the finger moves something else and the sheet stays put", () 
   assert.equal(closed, 0);
   seen.length = 0;
   drag(sw, node(sheet), 200);
-  assert.deepEqual(seen.at(-1), ["close", 200]);
+  // (its first move far along: followed from there, 6px in, so the last move is 106 on; the let-go goes by the 200)
+  assert.deepEqual(seen.at(-1), ["close", 106]);
   assert.equal(closed, 1);
+});
+
+test("a first move far along (a phone sends none for the first few pixels) is counted from, not jumped to", () => {
+  const sheet = node(null, { clientH: 500 });
+  const seen = [];
+  const sw = useSheetSwipe(() => sheet, () => {}, { handOff: true, follow: (dy, how) => seen.push([how, dy]) });
+  const t = node(sheet), at = (y) => ({ touches: [{ clientX: 0, clientY: y }], target: t, cancelable: true, preventDefault() {} });
+  sw.onStart(at(100)); sw.onMove(at(116)); sw.onMove(at(118)); sw.onMove(at(120));
+  assert.deepEqual(seen.filter(([h]) => h === "move").map(([, d]) => d), [6, 8, 10]);
 });

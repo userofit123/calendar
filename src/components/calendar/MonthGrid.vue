@@ -154,12 +154,16 @@ const WEEKS = narrow ? 6 : 5;
 // whole number of the screen's (130px at 125% is 162.5: 128 or 132 are whole both ways). A phone: its own pixels.
 const ratio = () => globalThis.devicePixelRatio || 1;
 const evenStep = (r) => { for (let q = 1; q <= 12; q++) if (Math.abs(q * r - Math.round(q * r)) < 0.01) return q; return 1; };
+// the page's height being changed right now: by a finger (its height set on it) or a glide (an animation on it)
+const moving = () => { const b = body.value; return !!b && (!!b.style.height || b.getAnimations().length > 0); };
 const rowFor = (room) => {
   const r = ratio();
   // (a phone: its weeks share the room, each a whole number of CSS pixels. The page only rests on whole CSS pixels, so
   // then every week comes to the top exactly where the weekday names end (snapHead), and nothing of the week before
   // shows by the line there, R. Weeks on the screen's own pixels instead, 2.625 or 3 a CSS pixel, rested a part of one off.)
-  if (narrow) return Math.max(1, Math.round(room / WEEKS));
+  // While a finger or a glide is changing the page's height, though, the weeks share it exactly, so they grow and shrink
+  // with it smoothly (whole pixels then moved them a pixel, six for the last week, every few frames: R, in steps).
+  if (narrow) return moving() ? room / WEEKS : Math.max(1, Math.round(room / WEEKS));
   const q = evenStep(r);
   return Math.max(Math.ceil(96 / q) * q, Math.round(room / WEEKS / q) * q);
 };
