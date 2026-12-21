@@ -139,6 +139,29 @@ async function dotsOwnPlaces(p) {
   }
 }
 
+// Phone: the same day opened and closed again and again, slowly, quickly and cut short: every day's dots show each
+// time it's open (R: after a few times the small month had no dots)
+async function dotsEveryTime(p) {
+  const tap = () => p.evaluate(() => [...document.querySelectorAll(".cal-view .mg-day:not(.out)")].find((x) => x.querySelector(".mg-n")?.textContent.trim() === "15")?.click());
+  const hide = () => p.evaluate(() => document.querySelector(".dl-hide")?.click());
+  const isOpen = () => p.evaluate(() => !!document.querySelector(".dl-hide"));
+  const hidden = () => p.evaluate(() => { let all = 0, off = 0, why = "";
+    for (const d of document.querySelectorAll(".cal-view .mg-day")) { const b = d.getBoundingClientRect(); if (!b.height || b.bottom < 0 || b.top > innerHeight) continue;
+      for (const i of d.querySelectorAll(".mg-pips > i")) { all++; const r = i.getBoundingClientRect(), c = getComputedStyle(i); if (c.visibility !== "visible" || +c.opacity < 0.99 || !r.width) { off++; why = `${d.querySelector(".mg-n")?.textContent.trim()}: ${c.visibility} ${c.opacity} ${Math.round(r.width)} ${c.transform} grid ${d.closest(".mg").className} list ${!!document.querySelector(".cal-daylist")} pips ${getComputedStyle(i.parentElement).visibility}`; } } }
+    return [all, off, why]; });
+  let bad = 0, n = 0, seen = 0, last = "";
+  for (let i = 0; i < 10; i++) {
+    const wait = [700, 120, 40][i % 3];
+    await tap(); await p.waitForTimeout(wait); await hide(); await p.waitForTimeout(wait);
+    // (then it's left to settle, and opened if it ended up closed: a quick tap may be the one that counts)
+    await p.waitForTimeout(1200);
+    for (let t = 0; t < 3 && !(await isOpen()); t++) { await tap(); await p.waitForTimeout(900); }
+    const [all, off, why] = await hidden(); n++; seen = Math.max(seen, all); if (!all || off) { bad++; if (!last) last = `${i}: ${off} of ${all}, ${why}`; }
+    await hide(); await p.waitForTimeout(700);
+  }
+  res(seen > 0 && bad === 0, `phone: a day opened and closed 10 times, slowly, quickly and cut short: its dots show every time (${bad} of ${n} times some hidden${last ? ", first: " + last : ""})`);
+}
+
 // Phone: a finger drags the day's list down and lets go: the month carries on from where it was, at the finger's
 // speed, with no wait and no rush (R: "it doesn't just continue on from where i let go"). The finger is driven in the
 // page, one move a frame, 12px each.
@@ -595,6 +618,7 @@ async function phoneMonth(p) {
     await noCarriedDay(phone, "phone");
     await hideDaySmooth(phone);
     await dotsOwnPlaces(phone);
+    await dotsEveryTime(phone);
     await letGoSmooth(phone);
     await phoneWeeks(phone);
     await monthStates(phone, "phone", true);

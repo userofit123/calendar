@@ -42,13 +42,13 @@
      arrows, Today and the button fade under it. Nothing in the bar moves, opening or closing (R). */
   .cal-bar:not(.two) { position: relative; }
   .cal-bar:not(.two) > .cal-q { position: absolute; inset-block: 0; inset-inline-start: var(--q-s, 30%); inset-inline-end: var(--q-e, 30%);
-    margin: auto 0; z-index: 2; clip-path: inset(0 round 999px); will-change: clip-path;
-    transition: clip-path 380ms cubic-bezier(.4, 0, .2, 1), opacity 260ms ease, transform 380ms cubic-bezier(.4, 0, .2, 1); }
-  @starting-style { .cal-bar:not(.two) > .cal-q { clip-path: inset(0 0 0 calc(100% - 36px) round 999px); opacity: 0; transform: translateX(14px); } }
-  @starting-style { .cal-bar:not(.two) > .cal-q:dir(rtl) { clip-path: inset(0 calc(100% - 36px) 0 0 round 999px); transform: translateX(-14px); } }
-  .cal-bar:not(.two) > .cal-q.q-leave-active { transition: clip-path 260ms cubic-bezier(.4, 0, .2, 1), opacity 200ms ease, transform 260ms cubic-bezier(.4, 0, .2, 1); }
-  .cal-bar:not(.two) > .cal-q.q-leave-to { clip-path: inset(0 0 0 calc(100% - 36px) round 999px); opacity: 0; transform: translateX(14px); }
-  .cal-bar:not(.two) > .cal-q.q-leave-to:dir(rtl) { clip-path: inset(0 calc(100% - 36px) 0 0 round 999px); transform: translateX(-14px); }
+    margin: auto 0; z-index: 2;
+    transition: transform 300ms cubic-bezier(.2, .8, .2, 1), opacity 300ms cubic-bezier(.2, .8, .2, 1); }
+  @starting-style { .cal-bar:not(.two) > .cal-q { opacity: 0; transform: translateX(40px); } }
+  @starting-style { .cal-bar:not(.two) > .cal-q:dir(rtl) { transform: translateX(-40px); } }
+  .cal-bar:not(.two) > .cal-q.q-leave-active { transition: transform 220ms cubic-bezier(.4, 0, 1, 1), opacity 220ms cubic-bezier(.4, 0, 1, 1); }
+  .cal-bar:not(.two) > .cal-q.q-leave-to { opacity: 0; transform: translateX(40px); }
+  .cal-bar:not(.two) > .cal-q.q-leave-to:dir(rtl) { transform: translateX(-40px); }
   .cal-bar:not(.two):has(.cal-q) .cal-title { display: grid; }
   .cal-bar:not(.two):has(.cal-q) > :is(.cal-prev, .cal-next) { display: grid; }
   .cal-bar:not(.two) > :is(.cal-prev, .cal-next, .cal-title, .cal-today, .cal-find) { transition: opacity var(--dur-1) ease; }
@@ -58,12 +58,12 @@
    line, it steps out */
 .cal-bar.two > .cal-find.under { display: none; }
 /* on two lines the box takes the search button's place and opens out of it the same way, in one movement */
-.cal-bar.two > .cal-q { clip-path: inset(0 round 999px); transition: clip-path 380ms cubic-bezier(.4, 0, .2, 1), opacity 260ms ease, transform 380ms cubic-bezier(.4, 0, .2, 1); }
-@starting-style { .cal-bar.two > .cal-q { clip-path: inset(0 0 0 calc(100% - 40px) round 999px); opacity: 0; transform: translateX(14px); } }
-@starting-style { .cal-bar.two > .cal-q:dir(rtl) { clip-path: inset(0 calc(100% - 40px) 0 0 round 999px); transform: translateX(-14px); } }
-.cal-bar.two > .cal-q.q-leave-active { transition: clip-path 260ms cubic-bezier(.4, 0, .2, 1), opacity 200ms ease, transform 260ms cubic-bezier(.4, 0, .2, 1); }
-.cal-bar.two > .cal-q.q-leave-to { clip-path: inset(0 0 0 calc(100% - 40px) round 999px); opacity: 0; transform: translateX(14px); }
-.cal-bar.two > .cal-q.q-leave-to:dir(rtl) { clip-path: inset(0 calc(100% - 40px) 0 0 round 999px); transform: translateX(-14px); }
+.cal-bar.two > .cal-q { transition: transform 300ms cubic-bezier(.2, .8, .2, 1), opacity 300ms cubic-bezier(.2, .8, .2, 1); }
+@starting-style { .cal-bar.two > .cal-q { opacity: 0; transform: translateX(40px); } }
+@starting-style { .cal-bar.two > .cal-q:dir(rtl) { transform: translateX(-40px); } }
+.cal-bar.two > .cal-q.q-leave-active { transition: transform 220ms cubic-bezier(.4, 0, 1, 1), opacity 220ms cubic-bezier(.4, 0, 1, 1); }
+.cal-bar.two > .cal-q.q-leave-to { opacity: 0; transform: translateX(40px); }
+.cal-bar.two > .cal-q.q-leave-to:dir(rtl) { transform: translateX(-40px); }
 /* (while searching on a wide bar, the box takes the name's place and the arrows step out with it: they'd page nothing) */
 .cal-bar:has(.cal-q) > :is(.cal-prev, .cal-next) { display: none; }
 /* Today only where today isn't on show; its place is kept, so the bar's lines and the items after it never move */
@@ -226,11 +226,15 @@
 .dl-ev:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
 @media (hover: hover) and (pointer: fine) { .dl-ev:hover { background: color-mix(in srgb, var(--tx) 9%, transparent); } }
 .cal-daylist .cal-quiet { margin: 8px 0 16px; padding: 18px; border-radius: var(--r-lg); border: 1px dashed var(--ol); }
-.cal-note { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 10px 14px 0; padding: 8px 12px; border-radius: var(--r-md); font-size: var(--fs-small); color: var(--tx2);
-  background: color-mix(in srgb, var(--soon) 12%, transparent); }
+/* a notice over the calendar: its icon beside the first line of its words (R: the icon stood on a line of its own when
+   the words were long), the button at the end of the line, or under the words where the line is short */
+.cal-note { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 4px 10px; margin: 10px 14px 0; padding: 10px 12px;
+  border-radius: var(--r-md); font-size: var(--fs-small); line-height: 1.45; color: var(--tx2); background: color-mix(in srgb, var(--soon) 12%, transparent); container: note / inline-size; }
 .cal-note.bad { background: color-mix(in srgb, var(--down) 12%, transparent); color: var(--tx); }
-.cal-note .btn { margin-inline-start: auto; }
-.cal-note .cal-warn { margin-inline-end: 2px; }
+.cal-note > svg { flex: none; margin-block-start: calc((1.45em - 16px) / 2); }
+.cal-note > span { color: var(--tx); }
+.cal-note .btn { align-self: center; margin-block: -4px; white-space: nowrap; }
+@container note (max-width: 420px) { .cal-note .btn { grid-column: 2; justify-self: start; margin: 2px 0 -4px; margin-inline-start: -8px; } }
 .cal-first { margin: auto; display: grid; justify-items: center; gap: 8px; max-width: 340px; padding: 24px; text-align: center; }
 .cal-first .icon { color: var(--acc); }
 .cal-first h3 { margin: 4px 0 0; font-size: var(--fs-h2); font-weight: var(--fw-bold); }
@@ -813,12 +817,12 @@ html.frameless .cal-bar:dir(rtl) { padding-inline-end: 14px; padding-left: calc(
   /* (contain: the box sizes to the bar, never the first line's columns, or the period shrinks to nothing) */
   /* (margin-block: it lies over the line without making it taller, so nothing below moves, test/layout.test.js) */
   .cal-q { grid-area: 1 / 1 / 2 / -1; z-index: 1; contain: inline-size; margin: 0; margin-inline: -4px -6px; margin-block: -8px; align-self: center;
-    clip-path: inset(0 round 999px); transition: clip-path 380ms cubic-bezier(.4, 0, .2, 1), opacity 260ms ease, transform 380ms cubic-bezier(.4, 0, .2, 1); }
-  @starting-style { .cal-q { clip-path: inset(0 0 0 calc(100% - 40px) round 999px); opacity: 0; transform: translateX(14px); } }
-  @starting-style { .cal-q:dir(rtl) { clip-path: inset(0 calc(100% - 40px) 0 0 round 999px); transform: translateX(-14px); } }
-  .cal-q.q-leave-active { transition: clip-path 260ms cubic-bezier(.4, 0, .2, 1), opacity 200ms ease, transform 260ms cubic-bezier(.4, 0, .2, 1); }
-  .cal-q.q-leave-to { clip-path: inset(0 0 0 calc(100% - 40px) round 999px); opacity: 0; transform: translateX(14px); }
-  .cal-q.q-leave-to:dir(rtl) { clip-path: inset(0 calc(100% - 40px) 0 0 round 999px); transform: translateX(-14px); }
+    transition: transform 300ms cubic-bezier(.2, .8, .2, 1), opacity 300ms cubic-bezier(.2, .8, .2, 1); }
+  @starting-style { .cal-q { opacity: 0; transform: translateX(40px); } }
+  @starting-style { .cal-q:dir(rtl) { transform: translateX(-40px); } }
+  .cal-q.q-leave-active { transition: transform 220ms cubic-bezier(.4, 0, 1, 1), opacity 220ms cubic-bezier(.4, 0, 1, 1); }
+  .cal-q.q-leave-to { opacity: 0; transform: translateX(40px); }
+  .cal-q.q-leave-to:dir(rtl) { transform: translateX(-40px); }
   .cal-bar > :is(.cal-sidebtn, .cal-prev, .cal-next, .cal-title, .cal-today) { transition: opacity var(--dur-1) ease; }
   .cal-bar:has(.cal-q:not(.q-leave-active)) > :is(.cal-sidebtn, .cal-prev, .cal-next, .cal-title, .cal-today) { opacity: 0; pointer-events: none; }
   .cal-bar:has(.cal-q) .cal-title { display: grid; }
@@ -895,7 +899,8 @@ html.phone .cs-embed .cs-swatches { padding-inline-start: 54px; }
   .cal-why { animation: none; }
   .cal-main { transition: none; }
   .cal-panel, .cal-side { transition-property: opacity, visibility; }
-  @starting-style { .cal-q, .cal-q:dir(rtl) { clip-path: inset(0 round 999px); } }
+  @starting-style { .cal-q, .cal-q:dir(rtl) { transform: none; } }
+  .cal-q.q-leave-to, .cal-q.q-leave-to:dir(rtl) { transform: none; }
   @starting-style { .cal-panel, [dir=rtl] .cal-panel { transform: none; } }
   .cal-panel.cp-leave-to, [dir=rtl] .cal-panel.cp-leave-to { opacity: 0; transform: none; }
 }
@@ -926,16 +931,22 @@ html.cal-dragging .wk-ev:active, html.cal-dragging .mg-ev:active { transform: no
    all each frame, and that stays smooth) */
 .mg.scroll .mg-week.edge > .mg-day { border-block-end-color: transparent; } /* MonthGrid markEdge */
 .mg.scroll .mg-day { content-visibility: auto; contain-intrinsic-size: auto 44px auto 44px; }
+/* (not on a phone's page: it keeps both looks drawn and changes between them by style, and a day the browser had
+   skipped kept its dots hidden when its look changed, R: no dots after opening the same day a few times) */
+.mg.scroll.both .mg-day { content-visibility: visible; }
 /* a phone's page of weeks has both looks drawn (MonthGrid.vue: both): the event rows while no day is open, the dots
    while one is; switched here, by style alone */
 /* (both stay laid out, the dots over the rows' place, and only their visibility changes: switching by display, the
    browser had to lay out every day in sight again before the glide could start, R: a delay, then choppy) */
 .mg.both .mg-pips { position: absolute; inset: var(--pips-top, 29px) 0 0; }
-.mg.both.day-open :is(.mg-ev, .mg-more, .mg-cnt, .mg-add) { visibility: hidden; }
-.mg.both:not(.day-open) .mg-pips { visibility: hidden; }
+/* (each part says whether it's seen itself, the dots and the rows' insides too, not by taking it from its box: the
+   browser didn't always pass a change of its box's down to them, and the dots of an open day stayed hidden, R) */
+.mg.both.day-open :is(.mg-ev, .mg-more, .mg-cnt, .mg-add), .mg.both.day-open .mg-ev > * { visibility: hidden; }
+.mg.both:not(.day-open) :is(.mg-pips, .mg-pips > i) { visibility: hidden; }
+.mg.both.day-open :is(.mg-pips, .mg-pips > i), .mg.both:not(.day-open) .mg-ev > * { visibility: visible; }
 /* a day's list opening or closing: the dots become the rows and back (MonthGrid morphStart animates them): both are
    drawn meanwhile, as they are, with nothing of their own fading */
-.mg.both.morph .mm :is(.mg-ev, .mg-more), .mg.both.morph .mm .mg-pips { visibility: visible; animation: none; transition: none; }
+.mg.both.morph .mm :is(.mg-ev, .mg-more, .mg-ev > *), .mg.both.morph .mm :is(.mg-pips, .mg-pips > i) { visibility: visible; animation: none; transition: none; }
 .mg.both.morph .mm .mg-pips { opacity: 1; }
 /* the weeks snap into place: a scroll always comes to rest with a whole week at the top (R). A phone's finger: the
    page's own snap, which ends the fling on a week; a computer's wheel and touchpad glide there themselves (MonthGrid.vue) */
