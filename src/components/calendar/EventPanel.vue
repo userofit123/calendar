@@ -80,17 +80,25 @@ const err = ref("");
 const busy = ref(false);
 const ask = ref(null); // a repeating event: "save" or "delete" waits for which times
 // How it repeats, said with its day: "Every week on Tuesday"
+// How a series repeats, in words ("Every year on April 17"), from a day of it (the weekday, the day of the month)
+function repeatWords(kind, every, d) {
+  const n = (many) => (every > 1 ? `Every ${every} ${many}` : null);
+  return { none: "Doesn't repeat", daily: n("days") ?? "Every day", weekdays: "Every weekday (Monday to Friday)",
+    weekly: `${n("weeks") ?? "Every week"} on ${d.toLocaleDateString(undefined, { weekday: "long" })}`,
+    monthly: `${n("months") ?? "Every month"} on day ${d.getDate()}`,
+    yearly: `${n("years") ?? "Every year"} on ${d.toLocaleDateString(undefined, { month: "long", day: "numeric" })}` }[kind] ?? null;
+}
+// shown under its time (R): how it repeats, not only that it does
+const repeatShown = computed(() => {
+  if (!props.ev.rep) return null;
+  const r = props.ev.repeat;
+  const d = new Date(props.ev.allDay ? fromKey(props.ev.day) ?? props.ev.at : props.ev.at);
+  return (r && repeatWords(r.kind, r.every ?? 1, d)) || "Repeats";
+});
 const repeats = computed(() => {
   const d = new Date(fromKey(f.value?.day) ?? Date.now()), every = props.ev.repeat?.every ?? 1;
-  const n = (one, many) => (every > 1 && props.ev.repeat?.kind === one ? `Every ${every} ${many}` : null);
-  const list = [
-    ["none", "Doesn't repeat"],
-    ["daily", n("daily", "days") ?? "Every day"],
-    ["weekdays", "Every weekday (Monday to Friday)"],
-    ["weekly", `${n("weekly", "weeks") ?? "Every week"} on ${d.toLocaleDateString(undefined, { weekday: "long" })}`],
-    ["monthly", `${n("monthly", "months") ?? "Every month"} on day ${d.getDate()}`],
-    ["yearly", `${n("yearly", "years") ?? "Every year"} on ${d.toLocaleDateString(undefined, { month: "long", day: "numeric" })}`],
-  ];
+  const w = (kind) => repeatWords(kind, props.ev.repeat?.kind === kind ? every : 1, d);
+  const list = ["none", "daily", "weekdays", "weekly", "monthly", "yearly"].map((k) => [k, w(k)]);
   if (props.ev.repeat?.kind === "custom") list.push(["custom", "As it repeats now (set in another app)"]);
   return list;
 });
@@ -271,7 +279,7 @@ const MSG = {
     </div>
     <div v-else-if="mode === 'show'" class="cp-show">
       <h2 :class="{ none: !ev.title }"><i :style="{ background: colorOf(ev.color) }"></i><span dir="auto">{{ ev.title || "(No title)" }}</span></h2>
-      <p class="cp-row"><Icon name="clock" :size="16" /><span>{{ ev.task ? "Due " : "" }}{{ whenText(ev) }}<small>{{ soon }}{{ ev.rep ? " · Repeats" : "" }}</small></span></p>
+      <p class="cp-row"><Icon name="clock" :size="16" /><span>{{ ev.task ? "Due " : "" }}{{ whenText(ev) }}<small>{{ soon }}{{ repeatShown ? ` · ${repeatShown}` : "" }}</small></span></p>
       <p v-if="ev.where" class="cp-row"><Icon name="pin" :size="16" /><span dir="auto">{{ ev.where }}</span>
         <a v-if="whereLink?.label === 'Join'" class="btn ghost sm cp-go" :href="whereLink.href" target="_blank" rel="noopener noreferrer">{{ whereLink.label }}<Icon name="external" :size="13" /></a></p>
       <!-- a place that isn't a web address: on a small map, with Enlarge and Navigate -->

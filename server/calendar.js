@@ -15,7 +15,7 @@ import { parseIcs, upcoming } from "./ics.js";
 import { fold, newEvent, changeEvent, removeEvent, repeatOf, REPEATS } from "./icsEdit.js";
 import { guard, body, bodyJson } from "./net.js";
 import { findServices, KINDS } from "./services.js";
-import { probe, listCalendars, calendarObjects, getObject, putObject, deleteObject } from "./caldav.js";
+import { probe, listCalendars, calendarObjects, repeatingObjects, getObject, putObject, deleteObject } from "./caldav.js";
 import { COUNTRIES, OTHER, suggestCountry } from "./holidays.js";
 import { joinCalendar, splitForImport } from "./icsFile.js";
 import { secretBox } from "./secrets.js";
@@ -30,7 +30,7 @@ const colorIn = (c) => (typeof c === "string" && HEX.test(c) ? c.toLowerCase() :
 const MAX_SOURCES = 30, MAX_EVENTS = 3000, MAX_RANGE = 120 * 86400_000;
 const WORK_STEPS = 1_000_000, WORK_MS = 1500; // working out repeats, for all of one person's calendars together
 // One calendar may take SOURCE_MS to answer; what was read is kept LINK_MS (links) or RANGED_MS (CalDAV, Priore), a failure FAIL_MS.
-const SOURCE_MS = 8000, LINK_MS = 5 * 60_000, RANGED_MS = 2 * 60_000, FAIL_MS = 60_000;
+const REPEAT_MS = 10 * 60_000, SOURCE_MS = 8000, LINK_MS = 5 * 60_000, RANGED_MS = 2 * 60_000, FAIL_MS = 60_000;
 const newId = () => crypto.randomBytes(6).toString("base64url");
 const hash = (s) => crypto.createHash("sha256").update(String(s)).digest();
 const host = (u) => { try { return new URL(u).host; } catch { return ""; } };
@@ -211,7 +211,24 @@ export function createCalendar(dir, opts = {}) {
 
   // A container's address can change when it is recreated: then the calendar is looked for again at its new one
   // (only ever an address Docker gave for the same container), and that is kept.
-  async function davObjects(u, src, from, to) {
+  // A calendar's events for a stretch of time: what its server sends for it, and every repeating event of it besides,
+  // worked out here (a server can miss repeats in later years: R's yearly birthdays showed their first year only).
+  // The repeating ones are kept a while (REPEAT_MS) and read again after any change made through Calendar.
+  const repeating = new Map(); // `${user}:${source}` → { at, list }
+  async function davObjects(u, src, from, to, fresh = false) {
+    const ranged = await davRanged(u, src, from, to);
+    const k = `${u}:${src.id}`;
+    let r = repeating.get(k);
+    if (!r || fresh || Date.now() - r.at > REPEAT_MS) {
+      try { r = { at: Date.now(), list: await repeatingObjects(request, src.url, { user: src.dav.user, pass: src.dav.pass }, tls(src)) }; }
+      catch { r = { at: Date.now() - REPEAT_MS + 60_000, list: r?.list ?? [] }; } // (asked again in a minute; what it had stays)
+      repeating.set(k, r);
+      if (repeating.size > 200) repeating.delete(repeating.keys().next().value);
+    }
+    const have = new Set(ranged.map((o) => o.href));
+    return [...ranged, ...r.list.filter((o) => !have.has(o.href))];
+  }
+  async function davRanged(u, src, from, to) {
     const creds = { user: src.dav.user, pass: src.dav.pass };
     await pin(u, src);
     try { return await calendarObjects(request, src.url, creds, from, to, tls(src)); }
@@ -240,7 +257,7 @@ export function createCalendar(dir, opts = {}) {
   // this month in the app and every calendar widget, so they share one copy; other months are read on their own.
   const kept = new Map(); // `${user}:${source}:…` → { at, value, error, job, started }
   const KEPT_MAX = 300;
-  const forget = (u, id) => { for (const k of [...kept.keys()]) if (k.startsWith(`${u}:${id}:`)) kept.delete(k); };
+  const forget = (u, id) => { for (const k of [...kept.keys()]) if (k.startsWith(`${u}:${id}:`)) kept.delete(k); repeating.delete(`${u}:${id}`); };
   // Something on the calendar changed through Calendar: it is read again, but what was read before still shows until
   // the new copy is in (so a list doesn't lose half its events, and its place, for a moment). Its look waits for it.
   const stale = (u, id) => { for (const [k, c] of kept) if (k.startsWith(`${u}:${id}:`)) { c.at = 0; c.stale = true; } };
@@ -394,7 +411,7 @@ export function createCalendar(dir, opts = {}) {
       return keep(k, RANGED_MS, async () => {
         if (src.kind === "focus") return focusTasks(src, f, t, tz, byDone);
         const list = [], budget = work();
-        for (const o of await davObjects(u, src, f, t)) {
+        for (const o of await davObjects(u, src, f, t, fresh)) {
           // each time knows its file (ref), and a series how it repeats and which time was its first (to change from there on)
           list.push(...expand(o.data, f, t, budget, (m) => ({ ref: { href: o.href, etag: o.etag }, repeat: repeatOf(m),
             first: m.start ? (m.start.allDay ? m.start.day : m.start.at) : null })));

@@ -493,3 +493,34 @@ test("CalDAV: a change can move an event to another calendar, safely", async () 
     assert.deepEqual([ev.title, ev.where, ev.rep, ev.uid], ["Hair appointment", "The mall", true, ev.uid]);
   } finally { s.srv.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("CalDAV: a repeating event shows every year even when the server leaves it out of later years (R's Radicale)", async () => {
+  const PW = "Basic " + Buffer.from("demo:pw").toString("base64");
+  const bday = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:bd\r\nDTSTART;VALUE=DATE:20250417\r\nDTEND;VALUE=DATE:20250418\r\nRRULE:FREQ=YEARLY\r\nSUMMARY:Happy birthday!\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+  const one = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:x\r\nDTSTART:20270510T090000Z\r\nDTEND:20270510T100000Z\r\nSUMMARY:Once\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+  const ms = (rows) => `<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">${rows.map(([p, d]) => `<d:response><d:href>${p}</d:href><d:propstat><d:prop><d:getetag>"1"</d:getetag><c:calendar-data>${d.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</c:calendar-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>`).join("")}</d:multistatus>`;
+  const s = await server((q, res, body) => {
+    if (q.headers.authorization !== PW) { res.writeHead(401); return res.end(); }
+    if (q.method !== "REPORT") { res.writeHead(405); return res.end(); }
+    res.writeHead(207, { "content-type": "application/xml" });
+    // the server's own repeats: the birthday only in 2025; asked for the repeating ones, it gives them
+    if (/prop-filter name="RRULE"/.test(body)) return res.end(ms([["/demo/bd/bd.ics", bday]]));
+    const start = /start="(\d{4})/.exec(body)?.[1];
+    return res.end(ms([...(start === "2025" ? [["/demo/bd/bd.ics", bday]] : []), ...(start === "2027" ? [["/demo/bd/x.ics", one]] : [])]));
+  });
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, "calendar.json"), JSON.stringify({ holidaysChosen: true, sources: [
+    { id: "b", kind: "dav", name: "Birthdays", color: 0, url: s.base + "/demo/bd/", dav: { server: null, user: "demo", pass: "pw" } },
+  ] }));
+  const cal = createCalendar(dir, { dockerHost: "", lookup });
+  try {
+    for (const [y, want] of [[2025, ["Happy birthday!"]], [2027, ["Happy birthday!", "Once"]], [2031, ["Happy birthday!"]]]) {
+      const q = `?from=${Date.UTC(y, 3, 1)}&to=${Date.UTC(y, 5, 1)}&tz=UTC&now`;
+      const evs = (await call(cal, "GET /api/calendar/events", req(null), q)).body.events;
+      assert.deepEqual(evs.map((e) => e.title).sort(), want.sort(), `in ${y}`);
+      const b = evs.find((e) => e.title === "Happy birthday!");
+      assert.equal(b.day, `${y}-04-17`);
+      assert.ok(b.ref?.href.endsWith("/demo/bd/bd.ics"), "it can still be changed");
+    }
+  } finally { s.srv.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});

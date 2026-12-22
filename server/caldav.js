@@ -111,6 +111,24 @@ export async function calendarObjects(request, url, creds, from, to, opts = {}) 
   for (let i = 0; i < hrefs.length; i += BATCH) out.push(...mine(await dav(request, url, "REPORT", MULTIGET(hrefs.slice(i, i + BATCH)), 1, creds, opts)));
   return out;
 }
+// Every repeating event of a calendar, whatever its dates (those with an RRULE): a server's own working out of repeats
+// for a stretch of time can miss some (R's Radicale: a yearly birthday showed its first year only), so the app works
+// them out itself from these. Only the repeating ones are sent, so it stays small.
+const REPEATING = (data = true) => `<?xml version="1.0"?><c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">` +
+  `<d:prop><d:getetag/>${data ? "<c:calendar-data/>" : ""}</d:prop><c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="VEVENT">` +
+  `<c:prop-filter name="RRULE"/></c:comp-filter></c:comp-filter></c:filter></c:calendar-query>`;
+export async function repeatingObjects(request, url, creds, opts = {}) {
+  const origin = new URL(url).origin;
+  const mine = (r) => r.responses.filter((x) => x.data && /\bRRULE[:;]/.test(x.data)).map((x) => ({ href: new URL(x.href, r.url).href, etag: x.etag, data: x.data }))
+    .filter((x) => new URL(x.href).origin === origin);
+  try { return mine(await dav(request, url, "REPORT", REPEATING(), 1, creds, opts)); }
+  catch (e) { if (!/too big/.test(e.message)) throw e; }
+  const list = await dav(request, url, "REPORT", REPEATING(false), 1, creds, opts);
+  const hrefs = list.responses.map((x) => new URL(x.href, list.url)).filter((u) => u.origin === origin && !/\/$/.test(u.pathname)).map((u) => u.pathname);
+  const out = [];
+  for (let i = 0; i < hrefs.length; i += BATCH) out.push(...mine(await dav(request, url, "REPORT", MULTIGET(hrefs.slice(i, i + BATCH)), 1, creds, opts)));
+  return out;
+}
 // The same as one iCalendar text (each event's own text, one after the other).
 export async function calendarText(request, url, creds, from, to, opts = {}) {
   return (await calendarObjects(request, url, creds, from, to, opts)).map((x) => x.data).join("\r\n");
