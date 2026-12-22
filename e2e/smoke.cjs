@@ -605,6 +605,19 @@ async function sideNoSideways(p) {
   res(!!r && (r[0] <= r[1] || r[2] === "hidden"), `desktop: the sidebar's list has no sideways scrollbar (${r})`);
 }
 
+// The app opened in the view it was left in, List included (R: started in List, only the wallpaper showed: a value read
+// before it was made)
+async function startsInEveryView(p, name) {
+  for (const v of ["agenda", "week", "day", "month"]) {
+    const errs = []; const on = (e) => errs.push(e.message); p.on("pageerror", on);
+    await p.evaluate((v) => localStorage.setItem("calendar:view", v), v); await p.reload(); await p.locator(".cal-views").waitFor({ timeout: 15000 }).catch(() => {});
+    await p.waitForTimeout(800);
+    const ok = (await p.locator(".cal-bar").count()) === 1 && (await p.locator(".crash").count()) === 0;
+    p.off("pageerror", on);
+    res(ok && !errs.length, `${name}: the app starts in ${v === "agenda" ? "List" : v} view${errs.length ? ` (${errs[0]})` : ""}`);
+  }
+}
+
 async function searchFromButton(p, name) {
   const r = await p.evaluate(() => new Promise((done) => {
     const f = document.querySelector(".cal-find"), fr = f.getBoundingClientRect(); f.click();
@@ -713,6 +726,7 @@ async function phoneMonth(p) {
     await arrows(desk, "a narrower window");
     await desk.setViewportSize({ width: 1280, height: 800 });
     await searchFromButton(desk, "desktop");
+    await startsInEveryView(desk, "desktop");
     await quickSettings(desk, "desktop");
     await moreOpensDay(desk, "desktop");
     await sideNoSideways(desk);
@@ -725,6 +739,7 @@ async function phoneMonth(p) {
     await phone.goto(U);
     await phone.locator(".cal-views").waitFor({ timeout: 15000 });
     await views(phone, "phone");
+    await startsInEveryView(phone, "phone");
     await quickSettings(phone, "phone");
     await moreOpensDay(phone, "phone");
     await arrows(phone, "phone");

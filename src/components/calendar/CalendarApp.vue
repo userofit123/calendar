@@ -361,6 +361,9 @@ let fromScroll = false;
 function monthInView(m) { if (small.value && dayShown.value) return; fromScroll = true; at.value = m; nextTick(() => (fromScroll = false)); }
 // a day gone to otherwise (Today, the picker, the keys, a new event): the page scrolls there if it's out of sight
 watch(at, (v) => { if (contMonth.value && !fromScroll) monthRef.value?.goTo(v, { ifAway: true }); }, { flush: "post" });
+// (the List view's answer, kept as it scrolls: listScrolled. Made before atToday, which a watch reads at once, so the
+// app can start in List view: it couldn't, R)
+const listTodayInSight = ref(true);
 // Is today in what is on screen (for the month view: is this the current month)? Today only shows when not.
 const atToday = computed(() => {
   if (win.cview === "agenda") return listTodayInSight.value;
@@ -910,7 +913,6 @@ const dragText = (x) => { const b = new Date(startOfDay(x.d)), t = (m) => timeOf
 // ---- The list ----
 // Going to a day: read around it if it's beyond what's read, then that day's row at the top.
 const listEl2 = ref(null);
-const listTodayInSight = ref(true);
 let listBusy = false;
 async function listGo(d, smooth = true) {
   d = startOfDay(d);
