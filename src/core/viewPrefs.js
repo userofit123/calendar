@@ -15,6 +15,12 @@ export function setWeekReviewOn(on) { weekReviewOn.value = !!on; localStorage.se
 const DONE = "calendar:show-done";
 export const showDone = ref(localStorage.getItem(DONE) !== "off");
 export function setShowDone(on) { showDone.value = !!on; localStorage.setItem(DONE, on ? "on" : "off"); }
+// ...on their due day ("due"), or when they were done ("at": every task done in view, at that time), on this device
+const DONE_BY = "calendar:done-by";
+export const doneBy = ref(localStorage.getItem(DONE_BY) === "at" ? "at" : "due");
+export function setDoneBy(v) { doneBy.value = v === "at" ? "at" : "due"; localStorage.setItem(DONE_BY, doneBy.value); }
+// what an ask for events adds for it
+export const doneParam = () => (doneBy.value === "at" ? "&done=at" : "");
 export const withDone = (list) => (showDone.value ? list : list.filter((e) => !(e.task && e.done)));
 
 // Past events dimmed (Settings > Appearance > Calendar view): what has ended shows fainter, still readable and pressable

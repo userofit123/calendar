@@ -553,6 +553,58 @@ async function listLinesUp(p, name) {
   await p.waitForTimeout(700);
 }
 // Desktop: the search box opens out of the search button's own place, not from past it (R)
+// Quick settings (R): the top bar's button opens a small popup under it, inside the window, the period still in the
+// bar's middle; a choice there is kept on this device; Esc and a press outside close it
+async function quickSettings(p, name) {
+  const mid = await p.evaluate(() => { const t = document.querySelector(".cal-title").getBoundingClientRect(), b = document.querySelector(".cal-bar").getBoundingClientRect(); return Math.abs((t.left + t.right) / 2 - (b.left + b.right) / 2); });
+  res(mid < 3, `${name}: the period stays in the bar's middle with Quick settings there (${mid.toFixed(1)}px off)`);
+  await p.locator(".cal-quick").click(); await p.waitForTimeout(400);
+  const r = await p.evaluate(() => { const q = document.querySelector(".qs")?.getBoundingClientRect(), b = document.querySelector(".cal-quick").getBoundingClientRect(); return q && { inside: q.left >= 0 && q.right <= innerWidth && q.bottom <= innerHeight, under: q.top >= b.bottom }; });
+  res(!!r && r.inside && r.under, `${name}: Quick settings opens under its button, inside the window`);
+  await p.locator(".qs button", { hasText: "When done" }).click(); await p.waitForTimeout(200);
+  const kept = await p.evaluate(() => localStorage.getItem("calendar:done-by"));
+  await p.locator(".qs button", { hasText: "On due date" }).click(); await p.waitForTimeout(200);
+  res(kept === "at", `${name}: "When done" is kept on this device (${kept})`);
+  await p.keyboard.press("Escape"); await p.waitForTimeout(400);
+  const a = await p.locator(".qs").count();
+  await p.locator(".cal-quick").click(); await p.waitForTimeout(400);
+  const box = await p.locator(".cal-view").boundingBox();
+  await p.mouse.click(box.x + 20, box.y + box.height - 20); await p.waitForTimeout(400);
+  const b = await p.locator(".qs").count(), panel = await p.locator(".cal-panel").count();
+  res(a === 0 && b === 0 && panel === 0, `${name}: Esc and a press outside close Quick settings, and the press goes no further`);
+}
+
+// "N more" in the month (R): a row like the events, and a press on it opens that day in Day view
+async function moreOpensDay(p, name) {
+  await p.evaluate(() => {
+    window.__realFetch = window.__realFetch || window.fetch; const real = window.__realFetch;
+    window.fetch = async (u, o) => {
+      const r = await real(u, o); if (!String(u).includes("api/calendar/events")) return r;
+      const j = await r.clone().json(), d0 = new Date(); d0.setHours(0, 0, 0, 0);
+      for (let i = 0; i < 9; i++) { const a = d0.getTime() + (8 + i) * 36e5; j.events.push({ title: "Busy " + i, src: "personal", color: 2, at: a, end: a + 18e5, allDay: false, uid: "busy" + i }); }
+      return new Response(JSON.stringify(j), { status: 200, headers: { "content-type": "application/json" } });
+    };
+  });
+  await p.evaluate(() => [...document.querySelectorAll(".cal-views [role=tab]")].find((t) => t.textContent.trim() === "Month")?.click());
+  await p.evaluate(() => document.querySelector(".cal-refresh, .cal-side-refresh")?.click()); await p.waitForTimeout(2500);
+  const m = await p.evaluate(() => { const today = document.querySelector(".cal-view .mg-day.today"), more = today?.querySelector(".mg-more"), ev = today?.querySelector(".mg-ev");
+    return more && ev ? { mh: more.getBoundingClientRect().height, eh: ev.getBoundingClientRect().height, cut: today.scrollHeight > today.clientHeight + 1 } : null; });
+  res(!!m && Math.abs(m.mh - m.eh) <= 1.5, `${name}: a busy day shows "more" as a row the events' height (${m ? m.mh.toFixed(1) + " vs " + m.eh.toFixed(1) : "no more row"})`);
+  if (m) {
+    await p.locator(".cal-view .mg-day.today .mg-more").click(); await p.waitForTimeout(900);
+    const v = await p.evaluate(() => document.querySelector(".cal-views [aria-selected=true]")?.textContent.trim());
+    res(v === "Day", `${name}: pressing "more" opens that day in Day view (${v})`);
+  }
+  await p.evaluate(() => { window.fetch = window.__realFetch; [...document.querySelectorAll(".cal-views [role=tab]")].find((t) => t.textContent.trim() === "Month")?.click(); document.querySelector(".cal-refresh, .cal-side-refresh")?.click(); });
+  await p.waitForTimeout(2000);
+}
+
+// The sidebar's list (R): no sideways scrollbar under it (it had 5px more than its width)
+async function sideNoSideways(p) {
+  const r = await p.evaluate(() => { const l = document.querySelector(".cal-side > .cal-side-list"); return l && [l.scrollWidth, l.clientWidth, getComputedStyle(l).overflowX]; });
+  res(!!r && (r[0] <= r[1] || r[2] === "hidden"), `desktop: the sidebar's list has no sideways scrollbar (${r})`);
+}
+
 async function searchFromButton(p, name) {
   const r = await p.evaluate(() => new Promise((done) => {
     const f = document.querySelector(".cal-find"), fr = f.getBoundingClientRect(); f.click();
@@ -661,6 +713,9 @@ async function phoneMonth(p) {
     await arrows(desk, "a narrower window");
     await desk.setViewportSize({ width: 1280, height: 800 });
     await searchFromButton(desk, "desktop");
+    await quickSettings(desk, "desktop");
+    await moreOpensDay(desk, "desktop");
+    await sideNoSideways(desk);
     await listLinesUp(desk, "desktop");
     await settings(desk, "desktop");
     await sidebar(desk);
@@ -670,6 +725,8 @@ async function phoneMonth(p) {
     await phone.goto(U);
     await phone.locator(".cal-views").waitFor({ timeout: 15000 });
     await views(phone, "phone");
+    await quickSettings(phone, "phone");
+    await moreOpensDay(phone, "phone");
     await arrows(phone, "phone");
     await noCarriedDay(phone, "phone");
     await hideDaySmooth(phone);

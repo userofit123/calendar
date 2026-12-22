@@ -328,11 +328,14 @@ export function createCalendar(dir, opts = {}) {
   // Focus's API is at app.priore.app; priore.app itself is only its website (every /api address there is "not found").
   // Calendars added with the old built-in address are read from the right place.
   const focusBase = (url) => (/^https:\/\/(www\.)?priore\.app\/?$/i.test(url) ? FOCUS_URL : url);
-  async function focusTasks(src, from, to, tz) {
+  // byDone: a done task shows when it was done (at that time, as a short item) in place of on its due day: every task
+  // done in the range then, whatever its due date (R). Priore can't be asked by when a task was done, so the done ones
+  // come newest changed first, page by page, until they changed before the range (a task is done before it last changed).
+  async function focusTasks(src, from, to, tz, byDone = false) {
     // the open tasks and the done ones (a done task stays on its day, faded, with when it was done: R)
-    const page = async (completed) => {
+    const page = async (completed, q = { due_after: Math.floor(from / 1000) - 1, due_before: Math.ceil(to / 1000), sort: "due_date" }) => {
       const u = new URL("/api/v1/tasks", focusBase(src.url));
-      Object.entries({ due_after: Math.floor(from / 1000) - 1, due_before: Math.ceil(to / 1000), completed, archived: "false", sort: "due_date", limit: 200 })
+      Object.entries({ ...q, completed, archived: "false", limit: 200 })
         .forEach(([k, v]) => u.searchParams.set(k, v));
       const r = await request(u.href, { keys: { authorization: `Bearer ${src.key}`, accept: "application/json" }, time: sourceMs, publicOnly: !!src.pub });
       if (r.status === 401 || r.status === 403) throw Object.assign(new Error("key"), { status: r.status, reason: "key" });
@@ -342,7 +345,17 @@ export function createCalendar(dir, opts = {}) {
       if (!Array.isArray(l)) throw Object.assign(new Error("not Focus"), { reason: "not-focus" });
       return l;
     };
-    const [open, finished] = await Promise.all([page("false"), page("true").catch((e) => { if (e.reason) throw e; return []; })]);
+    const doneByTime = async () => {
+      const out = [];
+      for (let off = 0; off < 1000; off += 200) {
+        const l = await page("true", { sort: "updated_at", dir: "desc", offset: off });
+        out.push(...l.filter((t) => Number.isFinite(t?.completed_at) && t.completed_at * 1000 >= from && t.completed_at * 1000 < to));
+        const last = l[l.length - 1];
+        if (l.length < 200 || !Number.isFinite(last?.updated_at) || last.updated_at * 1000 < from) break;
+      }
+      return out;
+    };
+    const [open, finished] = await Promise.all([page("false"), (byDone ? doneByTime() : page("true")).catch((e) => { if (e.reason) throw e; return []; })]);
     const seen = new Set(open.map((t) => t?.id));
     const list = [...open, ...finished.filter((t) => !seen.has(t?.id))];
     // the tasks of an archived list, folder or workspace stay out, as in Priore
@@ -353,7 +366,15 @@ export function createCalendar(dir, opts = {}) {
       if (x.status < 200 || x.status >= 300) throw Object.assign(new Error(`answered ${x.status}`), { status: x.status });
       return JSON.parse(x.body.toString("utf8"));
     });
-    return list.filter((t) => Number.isFinite(t?.due_date) && !inArchived(t, gone)).map((t) => {
+    const when = (t) => (byDone && t.completed_at ? t.completed_at : t.due_date);
+    return list.filter((t) => Number.isFinite(when(t)) && !inArchived(t, gone)).map((t) => {
+      if (byDone && (t.is_done || t.completed_at) && Number.isFinite(t.completed_at)) {
+        const at = t.completed_at * 1000, day = dayIn(at, tz);
+        const place = { client: t.client_name ? str(t.client_name, 100) : null, workspace: t.workspace_name ? str(t.workspace_name, 100) : null,
+          folder: t.folder_name ? str(t.folder_name, 100) : null, list: t.project_name ? str(t.project_name, 100) : null };
+        return { title: str(t.title, 200), where: t.project_name ? str(t.project_name, 100) : null, place, at, end: at + 15 * 60_000, allDay: false, day,
+          task: true, done: true, doneAt: at, due: Number.isFinite(t.due_date) ? t.due_date * 1000 : null, uid: `focus-${t.id}`, pri: PRI_RANK[t.priority] ?? 4, link: /^https:\/\//.test(t.url ?? "") ? t.url : null };
+      }
       const day = dayIn(t.due_date * 1000, tz);
       // where it is in Priore, for the line under its name: client, workspace, folder, list (each may be missing)
       const place = { client: t.client_name ? str(t.client_name, 100) : null, workspace: t.workspace_name ? str(t.workspace_name, 100) : null,
@@ -364,14 +385,14 @@ export function createCalendar(dir, opts = {}) {
   }
 
   // One calendar's cache entry for this look: { value, error, job }. value: a list of events (CalDAV, Priore) or iCalendar text.
-  function sourceEntry(u, src0, from, to, fresh, tz) {
+  function sourceEntry(u, src0, from, to, fresh, tz, byDone = false) {
     const src = src0.kind === "ics" || src0.kind === "focus" ? { ...src0, pub: !homeOk(u) } : src0;
     if (src.kind === "dav" || src.kind === "focus") {
       const [hf, ht] = home();
       const [f, t] = from >= hf && to <= ht ? [hf, ht] : [from, to];
-      const k = `${u}:${src.id}:${f}:${t}${src.kind === "focus" ? ":" + tz : ""}`;
+      const k = `${u}:${src.id}:${f}:${t}${src.kind === "focus" ? ":" + tz + (byDone ? ":done" : "") : ""}`;
       return keep(k, RANGED_MS, async () => {
-        if (src.kind === "focus") return focusTasks(src, f, t, tz);
+        if (src.kind === "focus") return focusTasks(src, f, t, tz, byDone);
         const list = [], budget = work();
         for (const o of await davObjects(u, src, f, t)) {
           // each time knows its file (ref), and a series how it repeats and which time was its first (to change from there on)
@@ -406,7 +427,7 @@ export function createCalendar(dir, opts = {}) {
 
   // Every shown calendar's events between from and to, soonest first. only: the ids to read (else all that are shown).
   // wait: how long to wait for calendars that have nothing kept yet; those still being read are listed in `pending`.
-  async function events(u, from, to, { only = null, fresh = false, tz = "", wait = sourceMs + 500 } = {}) {
+  async function events(u, from, to, { only = null, fresh = false, tz = "", wait = sourceMs + 500, byDone = false } = {}) {
     to = Math.min(to, from + MAX_RANGE);
     const store = read(u);
     const list = store.sources.filter((s) => (only ? only.includes(s.id) : !s.hidden));
@@ -416,7 +437,7 @@ export function createCalendar(dir, opts = {}) {
     const place = new Map(store.sources.map((s, i) => [s.id, i]));
     const until = Date.now() + Math.max(0, wait);
     await Promise.all(list.map(async (src) => {
-      let c = sourceEntry(u, src, from, to, fresh, tz);
+      let c = sourceEntry(u, src, from, to, fresh, tz, byDone);
       // Nothing to show yet, or a newer copy is being read: wait for it, but not past `until`.
       if (c.job && (c.value == null || c.stale)) await Promise.race([c.job, new Promise((r) => setTimeout(r, Math.max(0, until - Date.now())).unref?.())]);
       if (c.value != null) {
@@ -695,7 +716,7 @@ export function createCalendar(dir, opts = {}) {
       if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) return send(res, 400, { error: "bad-request" });
       const w = Number(url.searchParams.get("wait"));
       const wait = url.searchParams.has("wait") && Number.isFinite(w) ? Math.min(Math.max(w, 0), sourceMs + 1000) : undefined;
-      send(res, 200, { ...(await events(req.user.id, from, to, { fresh: url.searchParams.has("now"), tz: str(url.searchParams.get("tz"), 64), wait })), at: Date.now() });
+      send(res, 200, { ...(await events(req.user.id, from, to, { fresh: url.searchParams.has("now"), tz: str(url.searchParams.get("tz"), 64), wait, byDone: url.searchParams.get("done") === "at" })), at: Date.now() });
     },
     // One task of a Priore calendar in full, for the popup a press on it opens (prioreTask.js): ?src=<calendar>&id=<task>.
     "GET /api/calendar/priore-task": async (req, res, url, send) => {

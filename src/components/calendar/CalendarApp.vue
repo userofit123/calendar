@@ -2,7 +2,7 @@
 import { pickCal } from "../../core/defaultCal.js";
 import WeekReview from "./WeekReview.vue";
 import { zone2, zoneShort, timeIn } from "../../core/zone2.js";
-import { hebrewDays, dimmed, showDone, withDone } from "../../core/viewPrefs.js";
+import { hebrewDays, dimmed, showDone, withDone, doneBy, doneParam } from "../../core/viewPrefs.js";
 import { hebrewDate } from "../../lib/hebrewDate.js";
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { call } from "../../core/server.js";
@@ -10,6 +10,7 @@ import Icon from "../Icon.vue";
 import { desktopApp } from "../../core/desktopApp.js";
 import MonthGrid from "./MonthGrid.vue";
 import PeriodPicker from "./PeriodPicker.vue";
+import QuickSettings from "./QuickSettings.vue";
 import UpdateNotice from "../app/UpdateNotice.vue";
 import { incoming, understand } from "../../core/incoming.js";
 import { ask } from "../../core/ask.js";
@@ -236,7 +237,7 @@ function prefetch(from, to) {
     for (const [a, b] of [[to, to + len], [from - len, from]]) {
       if (n !== ahead || fromCache(a, b)) continue;
       try {
-        const rs = await Promise.all(rangePieces(a, b).map(([x, y]) => call(`calendar/events?from=${x}&to=${y}&tz=${tz}&wait=700`)));
+        const rs = await Promise.all(rangePieces(a, b).map(([x, y]) => call(`calendar/events?from=${x}&to=${y}&tz=${tz}${doneParam()}&wait=700`)));
         if (n === ahead && !rs.some((r) => r.pending?.length)) keep(a, b, joinPieces(rs.map((r) => r.events)));
       } catch { return; }
     }
@@ -248,6 +249,8 @@ const same = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
 function put(r, v) { if (r === events) v = withDone(v); if (!same(r.value, v)) r.value = v; }
 // done tasks shown or not (Settings): the days drawn again from what was kept
 watch(showDone, () => loadNow(false));
+// done tasks moved to when they were done, or back to their due day: asked again (the kept days were the other way)
+watch(doneBy, () => { cache.length = 0; loadNow(true); });
 async function loadNow(fresh) {
   const [from, to] = wanted.value, n = ++asked;
   if (fresh) cache.length = 0;
@@ -257,7 +260,7 @@ async function loadNow(fresh) {
   for (let round = 0; round < 4; round++) {
     try {
       // (the server reads at most 120 days per ask: a longer list is asked for in pieces)
-      const rs = await Promise.all(rangePieces(from, to).map(([a, b]) => call(`calendar/events?from=${a}&to=${b}&tz=${tz}&wait=${round ? 9000 : 700}${fresh && !round ? "&now" : ""}`)));
+      const rs = await Promise.all(rangePieces(from, to).map(([a, b]) => call(`calendar/events?from=${a}&to=${b}&tz=${tz}${doneParam()}&wait=${round ? 9000 : 700}${fresh && !round ? "&now" : ""}`)));
       if (n !== asked) return false;
       const r = rs[0];
       put(events, rs.length > 1 ? joinPieces(rs.map((x) => x.events)) : r.events);
@@ -387,6 +390,8 @@ watch(() => win.cview, () => nextTick(() => animate(shown(), [{ opacity: 0, tran
 function pickDay(d) { at.value = d; if (win.cview === "agenda") listGo(d); }
 // the period's name pressed: a picker to go to any month, year or day (PeriodPicker.vue)
 const picking = ref(false);
+// Quick settings (QuickSettings.vue): open under its button in the top bar
+const quickOpen = ref(false), quickEl = ref(null);
 function titleKey(e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); picking.value = !picking.value; } }
 function closePicker() { picking.value = false; nextTick(() => titleEl.value?.focus({ preventScroll: true })); }
 // A day picked in the side's small month: on a narrow window the side closes, so the day is in view.
@@ -829,7 +834,7 @@ async function fresh(ev) {
   const d = startOfDay(span(ev).s), tz = encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone ?? "");
   try {
     // the same event, at the time it was moved to (one time of a repeating one keeps its own mark)
-    const list = ((await call(`calendar/events?from=${addDays(d, -1)}&to=${addDays(d, 2)}&tz=${tz}&now&wait=4000`)).events ?? []).filter((x) => x.uid === ev.uid && x.src === ev.src);
+    const list = ((await call(`calendar/events?from=${addDays(d, -1)}&to=${addDays(d, 2)}&tz=${tz}${doneParam()}&now&wait=4000`)).events ?? []).filter((x) => x.uid === ev.uid && x.src === ev.src);
     return list.find((x) => x.at === ev.at) ?? (list.length === 1 ? list[0] : ev);
   } catch { return ev; }
 }
@@ -976,7 +981,7 @@ async function loadPool() {
   const tz = encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone ?? "");
   try {
     // The server reads at most 120 days per ask, so the year and a half is asked for in pieces.
-    const rs = await Promise.all(rangePieces(from, to).map(([a, b]) => call(`calendar/events?from=${a}&to=${b}&tz=${tz}&wait=6000`)));
+    const rs = await Promise.all(rangePieces(from, to).map(([a, b]) => call(`calendar/events?from=${a}&to=${b}&tz=${tz}${doneParam()}&wait=6000`)));
     if (n === poolAsk) { pool.value = joinPieces(rs.map((r) => r.events)); poolState.value = ""; }
   } catch { if (n === poolAsk) poolState.value = "off"; }
 }
@@ -1257,7 +1262,7 @@ onBeforeUnmount(() => sideRo?.disconnect());
 // would only ask again.
 let barRo, barMo;
 onMounted(() => {
-  const bar = barEl.value, items = () => bar.querySelectorAll(":scope > :is(.cal-sidebtn, .cal-today, .cal-prev, .cal-next, .cal-wrev, .cal-find, .cal-refresh, .cal-cals, .cal-set)").forEach((e) => barRo.observe(e));
+  const bar = barEl.value, items = () => bar.querySelectorAll(":scope > :is(.cal-sidebtn, .cal-today, .cal-prev, .cal-next, .cal-wrev, .cal-find, .cal-quick, .cal-refresh, .cal-cals, .cal-set)").forEach((e) => barRo.observe(e));
   barRo = new ResizeObserver(() => { fitBar(); if (searching.value) placeSearch(); });
   [root.value, bar, nowEl.value, allEl.value].forEach((e) => barRo.observe(e)); // (the bar: it narrows when the side opens)
   items();
@@ -1359,6 +1364,7 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
       </Transition>
       <button v-if="sources?.length" class="ib sm cal-refresh" :class="{ spin: refreshing }" :aria-busy="refreshing" aria-label="Refresh all calendars" :data-tip="refreshing ? 'Refreshing all calendars…' : 'Refresh all calendars and look for updates (R)'" @click="refreshAsked"><Icon name="refresh" :size="17" /></button>
       <button class="ib sm cal-cals" aria-label="Your calendars: add and manage them" data-tip="Calendars" @click="manage"><Icon name="calendarplus" :size="17" /></button>
+      <button ref="quickEl" class="ib sm cal-quick" :class="{ on: quickOpen }" aria-label="Quick settings" aria-haspopup="dialog" :aria-expanded="quickOpen" data-tip="Quick settings" @click="quickOpen = !quickOpen"><Icon name="sliders" :size="17" /></button>
       <button class="ib sm cal-set" aria-label="Settings" data-tip="Settings (Ctrl+,)" @click="emit('settings')"><Icon name="settings" :size="17" /></button>
       <i class="cal-break" aria-hidden="true"></i><!-- the second line starts here (two lines only: calendar.css) -->
       <nav ref="viewsEl" class="seg cal-views" role="tablist" aria-label="View">
@@ -1370,6 +1376,7 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
     <UpdateNotice v-if="narrow ? !sideOpen : !sideShown" bar @settings="emit('settings', 'about')" />
     <WeekReview v-if="sources?.length" ref="weekReviewEl" @week="(d) => { at = d; win.cview = 'week'; }" @open="openFound" />
     <Teleport to="body"><Transition name="pp" :duration="{ enter: 220, leave: 150 }"><PeriodPicker v-if="picking" :at="at" :anchor="titleEl" @go="pickDay" @close="closePicker" /></Transition></Teleport>
+    <Teleport to="body"><Transition name="pp" :duration="{ enter: 220, leave: 150 }"><QuickSettings v-if="quickOpen" :anchor="quickEl" @close="quickOpen = false" @settings="quickOpen = false; emit('settings')" /></Transition></Teleport>
 
     <div class="cal-main" :style="appShift">
 
@@ -1405,7 +1412,7 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
           </template>
         </div>
 
-        <MonthGrid v-else-if="win.cview === 'month'" ref="monthRef" :key="contMonth ? 'page' : 'months'" :scroll="contMonth" @view="monthInView" @range="(r) => (monthNear = r)" :month="at" :events="events" :selected="monthPicked" :rows="4" :no-more="small && dayShown" :held="small && !!panel" :class="{ 'w-loading': state === 'wait', named: small && (!dayShown || contMonth), 'day-open': small && dayShown }" :can-move="movable" @add="(d) => newEvent(d)" @pick="(d) => (small ? pickSmall(d) : openDay(d))" @move="pickDay" @open="openEvent" @shift="shift" />
+        <MonthGrid v-else-if="win.cview === 'month'" ref="monthRef" :key="contMonth ? 'page' : 'months'" :scroll="contMonth" @view="monthInView" @range="(r) => (monthNear = r)" :month="at" :events="events" :selected="monthPicked" :rows="4" :no-more="small && dayShown" :held="small && !!panel" :class="{ 'w-loading': state === 'wait', named: small && (!dayShown || contMonth), 'day-open': small && dayShown }" :can-move="movable" @add="(d) => newEvent(d)" @pick="(d) => (small ? pickSmall(d) : openDay(d))" @move="pickDay" @open="openEvent" @shift="shift" @more="openDay" />
 
         <div v-else-if="win.cview === 'week' || win.cview === 'day'" class="cal-week" :class="{ z2: zone2 }" :style="{ '--cols': cols.length, '--hour': HOUR + 'px' }">
           <div class="wk-heads">

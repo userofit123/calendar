@@ -9,7 +9,7 @@ import { call } from "../../core/server.js";
 import { useBack } from "../../core/back.js";
 import { useSheetSwipe } from "../../lib/sheetSwipe.js";
 import { weekReview, weekKey, reviewDay, FREE_FROM, FREE_TO } from "../../lib/weekReview.js";
-import { weekReviewOn, dimmed, withDone } from "../../core/viewPrefs.js";
+import { weekReviewOn, dimmed, withDone, doneParam } from "../../core/viewPrefs.js";
 import { addDays, startOfDay, startOfWeek, weekStart, eventsOn, span, timeOf, colorOf, sameDay, clockText } from "../../lib/calendar.js";
 
 // A week at a glance, in a popup in the middle of the screen (a full-screen sheet on a phone): how many events, the
@@ -33,7 +33,7 @@ async function load() {
   loading.value = true; failed.value = false;
   try {
     const tz = encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone ?? "");
-    const { events: list } = await call(`calendar/events?from=${at}&to=${addDays(at, 7)}&tz=${tz}&wait=9000`);
+    const { events: list } = await call(`calendar/events?from=${at}&to=${addDays(at, 7)}&tz=${tz}${doneParam()}&wait=9000`);
     if (n !== asked) return false;
     events.value = withDone(list ?? []);
     r.value = weekReview(events.value, at);

@@ -21,7 +21,7 @@ const props = defineProps({ month: Number, events: Array, selected: Number, rows
 // page short, and the days behind the form shrank to "3 more", R); measured again when let go.
 // pick: a day clicked (or Enter); move: the arrow keys went to a day (the view follows it to another month); open: an event.
 // add: a new event on that day (the + a day shows while pointed at, or the + key on a day)
-const emit = defineEmits(["pick", "move", "open", "shift", "add", "view", "range"]);
+const emit = defineEmits(["pick", "move", "open", "shift", "add", "view", "range", "more"]);
 const today = computed(() => startOfDay(Date.now()));
 // How many events a day shows: as many as its cell has room for (measured), so the "N more" line is never cut off.
 // Until the grid has been measured, `rows`.
@@ -39,7 +39,8 @@ const metrics = { closed: null, open: null }; // a look's day: its padding, gap,
 const roomFrom = (m, cellH) => {
   const free = Math.floor(cellH - m.edge - m.pad - m.n);
   const pips = Math.max(0, Math.floor((free - m.gap + PIP_GAP) / (PIP + PIP_GAP))) * Math.max(1, Math.floor((m.w - 4 + PIP_GAP) / (PIP + PIP_GAP)));
-  return { free, step: m.evH + m.gap, more: 16 + m.gap, pips };
+  // (the "N more" row is a row like an event's, R: as tall as one, never shorter than its words)
+  return { free, step: m.evH + m.gap, more: Math.max(16, m.evH) + m.gap, pips };
 };
 const same = (a, b) => !!a && !!b && a.free === b.free && a.step === b.step && a.more === b.more && a.pips === b.pips;
 // cellH: the height the days will have (see sized), instead of the height they have now
@@ -133,6 +134,10 @@ onMounted(() => {
   ro = new ResizeObserver(() => { snapHead(); measure(); });
   ro.observe(body.value);
 });
+// measured again once the weeks have their height and the events have come: the first look can come before either,
+// and nothing changes size after them, so a phone's month drew every event of a busy day, cut off, with no "N more"
+// (found checking R's "N more" row; fixed itself only when the window changed size)
+watch(() => [rowH.value, props.events], () => { if (!props.compact) nextTick(() => requestAnimationFrame(() => measure())); });
 onBeforeUnmount(() => ro?.disconnect());
 const weeks = computed(() => Array.from({ length: days.value.length / 7 }, (_, i) => days.value.slice(i * 7, i * 7 + 7)).filter((w, i) => !props.dots || i < 5 || w.some((x) => inMonth(x.d))));
 const inMonth = (d) => { const a = new Date(d), b = new Date(props.month); return a.getMonth() === b.getMonth() && a.getFullYear() === b.getFullYear(); };
@@ -524,7 +529,7 @@ function onKey(e, x) {
             :style="{ '--c': colorOf(e.color) }" @click.stop="openEv(e)" @pointerdown.stop="dd.down(e, x.d, $event)" @pointermove.stop="dd.move" @pointerup.stop="dd.up" @pointercancel.stop="dd.cancel" :data-i="i">
             <i v-if="!isLong(e)" class="mg-dot"></i><span v-if="!isLong(e)" class="mg-t">{{ timeOf(span(e).s) }}</span><b dir="auto"><PrioreMark v-if="isPrioreEvent(e)" :size="12" />{{ e.title || "(No title)" }}</b>
           </button>
-          <span v-if="x.more" class="mg-more">{{ x.more }} more</span>
+          <button v-if="x.more" type="button" class="mg-more" :aria-label="`${x.more} more on ${new Date(x.d).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}: open the day`" @click.stop="emit('more', x.d)" @pointerdown.stop>{{ x.more }} more</button>
         </template>
         <span v-else-if="compact && x.list.length" class="mg-dots"><i v-for="(e, i) in x.list.slice(0, 3)" :key="i" :style="{ background: colorOf(e.color) }"></i></span>
       </div>

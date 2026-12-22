@@ -386,6 +386,28 @@ test("Priore tasks: read with the API key, by due date, done ones too (with when
   } finally { s.srv.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("Priore done tasks by when they were done: every task done in the range, at that time, newest changed first", async () => {
+  const now = Math.floor(Date.now() / 1000), long = now - 40 * 86400;
+  const s = await server((q, res) => {
+    const u = new URL(q.url, "http://x"), p = u.searchParams;
+    res.writeHead(200, { "content-type": "application/json" });
+    if (u.pathname !== "/api/v1/tasks") return res.end(JSON.stringify({ data: [] }));
+    if (p.get("completed") === "false") return res.end(JSON.stringify({ data: [{ id: 1, title: "Open", due_date: now + 86400 }] }));
+    // done, newest changed first: one done an hour ago though due long ago, one done 40 days ago (out of the range)
+    assert.equal(p.get("sort"), "updated_at"); assert.equal(p.get("dir"), "desc");
+    res.end(JSON.stringify({ data: [{ id: 2, title: "Done late", due_date: long, is_done: true, completed_at: now - 3600, updated_at: now - 3600 },
+      { id: 3, title: "Done long ago", due_date: long, is_done: true, completed_at: long, updated_at: long }] }));
+  });
+  const dir = tmp();
+  const cal = createCalendar(dir, { dockerHost: "", lookup });
+  try {
+    await call(cal, "POST /api/calendar/sources", req({ kind: "focus", url: s.base, key: "k" }));
+    const r = await call(cal, "GET /api/calendar/events", req(null), range + "&tz=UTC&done=at");
+    assert.deepEqual(r.body.events.map((e) => [e.title, e.allDay, e.done ?? false, e.at]).sort(),
+      [["Done late", false, true, (now - 3600) * 1000], ["Open", true, false, (now + 86400) * 1000]]);
+  } finally { s.srv.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("Priore tasks come with their day, in the person's time zone, and midnight UTC stays its own day", async () => {
   const base = (Math.floor(Date.now() / 86400_000) + 3) * 86400; // midnight UTC, 3 days on (seconds)
   const s = await server((q, res) => {
