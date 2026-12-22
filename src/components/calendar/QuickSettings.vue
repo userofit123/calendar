@@ -66,7 +66,7 @@ function keys(e) { if (e.key === "Escape") { e.preventDefault(); e.stopPropagati
         </div>
       </div>
       <div class="qs-foot">
-        <span class="qs-note">On this device</span>
+        <span class="qs-note">This device only</span>
         <button type="button" class="btn ghost sm" @click="emit('settings')"><Icon name="settings" :size="15" />All settings</button>
       </div>
     </div>
