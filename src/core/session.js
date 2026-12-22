@@ -39,7 +39,7 @@ export async function checkSession() {
   clearTimeout(retry);
   if (noServer()) return (session.status = "away");
   try {
-    const res = await fetch(api("auth/status"), { headers: token() ? { authorization: "Bearer " + token() } : {} });
+    const res = await fetch(api("auth/status"), { headers: token() ? { authorization: "Bearer " + token() } : {}, signal: AbortSignal.timeout?.(10_000) } /* (a server that never answers counts as away: never a blank window) */);
     if (!res.ok) throw new Error();
     const s = await res.json();
     session.mode = s.mode;

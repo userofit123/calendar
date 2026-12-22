@@ -1,6 +1,6 @@
 <script setup>
 import { syncClock } from "./core/clock.js";
-import { ref, reactive, watch, onMounted, onUnmounted } from "vue";
+import { ref, reactive, watch, onMounted, onUnmounted, onErrorCaptured } from "vue";
 import { session } from "./core/server.js";
 import { checkSession } from "./core/session.js";
 import { choosing } from "./core/accounts.js";
@@ -33,6 +33,17 @@ watch(() => win.cview, (v) => localStorage.setItem(VIEW, v));
 
 // Settings: null when shut, else the tab to open on ("" = where it was last left).
 const settings = ref(null);
+// Something in the calendar failed to draw (R once saw only the wallpaper): say so, with what failed, so it isn't a
+// blank window, and offer to start again. Settings and the rest keep working.
+const crash = ref(null);
+let crashMore = "";
+onErrorCaptured((e, _i, info) => {
+  console.error("Calendar:", e);
+  if (!crash.value) { crash.value = String(e?.message || e).slice(0, 300); crashMore = String(e?.stack || "").split("\n").slice(0, 6).join("\n"); }
+  return false;
+});
+const copyCrash = () => navigator.clipboard?.writeText(`Calendar ${import.meta.env.VITE_APP_VERSION ?? ""}: ${crash.value}\n${crashMore}`).catch(() => {});
+const restart = () => location.reload();
 function openSettings(tab = "") { settings.value = tab; }
 // Calendars may have changed in Settings: the calendar loads them again.
 function closeSettings() { settings.value = null; tellChanged("calendar"); }
@@ -68,6 +79,11 @@ onUnmounted(() => removeEventListener("keydown", down));
   <div v-else-if="session.status === 'unknown'" class="boot" aria-busy="true" aria-label="Loading your calendar"></div>
   <div v-else class="app">
     <CalendarApp :win="win" @settings="openSettings" />
+    <div v-if="crash" class="crash glass-pop" role="alert">
+      <b>The calendar couldn't show this page.</b>
+      <code>{{ crash }}</code>
+      <div class="crash-acts"><button type="button" class="btn ghost sm" @click="copyCrash">Copy details</button><button type="button" class="btn filled sm" @click="restart">Start again</button></div>
+    </div>
     <SettingsPage v-if="settings !== null" :tab="settings" @close="closeSettings" />
   </div>
   <AskDialog />
