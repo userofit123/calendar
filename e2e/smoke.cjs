@@ -618,6 +618,28 @@ async function startsInEveryView(p, name) {
   }
 }
 
+// Deleting an event asks first (R): a window names it and its calendar; Cancel keeps it
+async function deleteAsks(p, name) {
+  await p.evaluate(() => [...document.querySelectorAll(".cal-views [role=tab]")].find((t) => t.textContent.trim() === "List")?.click());
+  await p.waitForTimeout(1200);
+  const ev = p.locator(".ca-ev").first(); const title = (await ev.locator("b").first().innerText()).trim();
+  await ev.click(); await p.waitForTimeout(800);
+  const del = p.locator(".cal-panel .cp-del");
+  if (!(await del.count())) { res(false, `${name}: an event that can be changed has Delete`); return; }
+  await del.click(); await p.waitForTimeout(500);
+  let which = p.locator(".cal-panel .cp-which button.danger");
+  if (await which.count()) { await which.first().click(); await p.waitForTimeout(500); }
+  const dlg = p.locator(".ask[role=alertdialog]");
+  const text = (await dlg.innerText().catch(() => "")).replace(/\n/g, " ");
+  res(/Delete/.test(text) && text.includes(title.slice(0, 10)), `${name}: Delete asks first, naming it ("${text.slice(0, 80)}")`);
+  await dlg.locator("button", { hasText: /Cancel|Keep|No/ }).first().click().catch(() => p.keyboard.press("Escape"));
+  await p.waitForTimeout(600);
+  res((await dlg.count()) === 0 && (await p.locator(".cal-panel").count()) === 1, `${name}: Cancel keeps the event`);
+  await p.keyboard.press("Escape"); await p.waitForTimeout(400);
+  await p.evaluate(() => [...document.querySelectorAll(".cal-views [role=tab]")].find((t) => t.textContent.trim() === "Month")?.click());
+  await p.waitForTimeout(800);
+}
+
 async function searchFromButton(p, name) {
   const r = await p.evaluate(() => new Promise((done) => {
     const f = document.querySelector(".cal-find"), fr = f.getBoundingClientRect(); f.click();
@@ -727,6 +749,7 @@ async function phoneMonth(p) {
     await desk.setViewportSize({ width: 1280, height: 800 });
     await searchFromButton(desk, "desktop");
     await startsInEveryView(desk, "desktop");
+    await deleteAsks(desk, "desktop");
     await quickSettings(desk, "desktop");
     await moreOpensDay(desk, "desktop");
     await sideNoSideways(desk);
@@ -740,6 +763,7 @@ async function phoneMonth(p) {
     await phone.locator(".cal-views").waitFor({ timeout: 15000 });
     await views(phone, "phone");
     await startsInEveryView(phone, "phone");
+    await deleteAsks(phone, "phone");
     await quickSettings(phone, "phone");
     await moreOpensDay(phone, "phone");
     await arrows(phone, "phone");

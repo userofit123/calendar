@@ -5,6 +5,7 @@ import PrioreTask from "../priore/PrioreTask.vue";
 import EventMap from "./EventMap.vue";
 import { quickAdd, dateOrder } from "../../lib/quickAdd.js";
 import { motusInfo } from "../../lib/motus.js";
+import { ask as askSure } from "../../core/ask.js";
 import Icon from "../Icon.vue";
 import DateField from "../fields/DateField.vue";
 import TimeField from "../fields/TimeField.vue";
@@ -77,7 +78,6 @@ const hm = (t) => { const d = new Date(t); return `${pad(d.getHours())}:${pad(d.
 const f = ref(null);
 const err = ref("");
 const busy = ref(false);
-const sure = ref(false); // "Delete" asks once more
 const ask = ref(null); // a repeating event: "save" or "delete" waits for which times
 // How it repeats, said with its day: "Every week on Tuesday"
 const repeats = computed(() => {
@@ -238,11 +238,14 @@ async function save(scope) {
 }
 async function remove(scope) {
   if (props.ev.rep && typeof scope !== "string") { ask.value = "delete"; return; }
-  if (!props.ev.rep && !sure.value) { sure.value = true; return; }
+  // asked first, always (R): what goes and from which calendar; a repeating one says which of its times
+  const name = props.ev.title?.trim() ? `"${props.ev.title.trim()}"` : "this event";
+  const which = !props.ev.rep ? "" : scope === "one" ? "This time only. " : scope === "following" ? "This time and the ones after it. " : "Every time it happens. ";
+  if (!(await askSure(`Delete ${name}?`, `${which}It's removed from ${src.value?.name ?? "its calendar"} for good.`, "Delete"))) return;
   ask.value = null;
   busy.value = true;
   try { await call("calendar/event", { method: "DELETE", body: { src: props.ev.src, ref: props.ev.ref, uid: props.ev.uid, rid: props.ev.rid, scope: props.ev.rep ? scope : "all" } }); emit("close", true); }
-  catch (e) { err.value = MSG[e.data?.error] ?? "Couldn't delete it. Try again."; sure.value = false; }
+  catch (e) { err.value = MSG[e.data?.error] ?? "Couldn't delete it. Try again."; }
   finally { busy.value = false; }
 }
 const MSG = {
@@ -303,8 +306,7 @@ const MSG = {
       </div>
       <!-- the small actions as icons at the start, the main one (Change, or Copy to my calendar) at the end: one line -->
       <div v-else class="cp-btns cp-acts">
-        <button v-if="editable && !sure" class="ib sm cp-del" aria-label="Delete" data-tip="Delete" :disabled="busy" @click="remove"><Icon name="trash" :size="16" /></button>
-        <button v-else-if="editable" class="btn ghost sm danger" :disabled="busy" @click="remove"><Icon name="trash" :size="15" />Delete for good?</button>
+        <button v-if="editable" class="ib sm cp-del" aria-label="Delete" data-tip="Delete" :disabled="busy" @click="remove"><Icon name="trash" :size="16" /></button>
         <button class="ib sm" :aria-label="copied ? 'Copied' : 'Copy as text'" :data-tip="copied ? 'Copied' : 'Copy as text'" @click="copyText"><Icon :name="copied ? 'check' : 'stack'" :size="16" /></button>
         <button v-if="editable && !ev.task" class="ib sm" aria-label="Duplicate" data-tip="Duplicate" @click="emit('copy', ev)"><Icon name="dup" :size="16" /></button>
         <button v-if="editable" class="btn tonal sm cp-main" data-tip="Shortcut: E" @click="startEdit"><Icon name="edit" :size="15" />Change</button>
