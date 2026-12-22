@@ -66,6 +66,7 @@ function measure(cellH) {
   if (morphs.length) return;
   // a day in sight (on the page of weeks the ones out of sight aren't laid out, so their sizes can't be read)
   const b = body.value, cells = b?.children?.length ? b.querySelectorAll(".mg-day") : [];
+  if (!b) return; // (gone: another view took its place before the frame came)
   const at = props.scroll && rowH.value ? Math.min(cells.length - 1, Math.max(0, Math.round(b.scrollTop / rowH.value) * 7)) : 0;
   const cell = cells[at], n = cell?.querySelector(".mg-n");
   if (!cell || !n || !n.offsetHeight) return;
@@ -137,7 +138,7 @@ onMounted(() => {
 // measured again once the weeks have their height and the events have come: the first look can come before either,
 // and nothing changes size after them, so a phone's month drew every event of a busy day, cut off, with no "N more"
 // (found checking R's "N more" row; fixed itself only when the window changed size)
-watch(() => [rowH.value, props.events], () => { if (!props.compact) nextTick(() => requestAnimationFrame(() => measure())); });
+watch(() => [rowH.value, props.events], () => { if (!props.compact) nextTick(() => requestAnimationFrame(() => body.value && measure())); });
 onBeforeUnmount(() => ro?.disconnect());
 const weeks = computed(() => Array.from({ length: days.value.length / 7 }, (_, i) => days.value.slice(i * 7, i * 7 + 7)).filter((w, i) => !props.dots || i < 5 || w.some((x) => inMonth(x.d))));
 const inMonth = (d) => { const a = new Date(d), b = new Date(props.month); return a.getMonth() === b.getMonth() && a.getFullYear() === b.getFullYear(); };
