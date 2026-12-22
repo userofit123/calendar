@@ -243,6 +243,43 @@ function prefetch(from, to) {
     }
   }, { timeout: 2000 });
 }
+// ---- The saved copy (R) ----
+// Each device keeps last month, this month and next month (repeating events included), so the calendar still shows
+// when its server can't be reached (no internet, the server off). Saved again whenever the server answers, at most
+// every 10 minutes. While it is all there is, the calendar says so and when it was saved; nothing can be changed.
+const SAVED = "calendar:offline";
+const savedCopy = ref((() => { try { return JSON.parse(localStorage.getItem(SAVED) ?? "null"); } catch { return null; } })());
+const offline = ref(false); // what is on screen came from the saved copy
+const savedWindow = () => { const t = new Date(today.value); return [new Date(t.getFullYear(), t.getMonth() - 1, 1).getTime(), new Date(t.getFullYear(), t.getMonth() + 2, 1).getTime()]; };
+let savedTry = 0;
+async function saveCopy() {
+  if (savedCopy.value && Date.now() - savedTry < 10 * 60_000) return;
+  savedTry = Date.now();
+  const [a, b] = savedWindow(), tz = encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone ?? "");
+  try {
+    const rs = await Promise.all(rangePieces(a, b).map(([x, y]) => call(`calendar/events?from=${x}&to=${y}&tz=${tz}${doneParam()}&wait=9000`)));
+    if (rs.some((r) => r.pending?.length || r.failed?.length)) savedTry = Date.now() - 9 * 60_000; // (a calendar still coming or failing: tried again in a minute, what is there is kept)
+    const copy = { at: Date.now(), from: a, to: b, events: joinPieces(rs.map((r) => r.events)), sources: rs[0].sources };
+    localStorage.setItem(SAVED, JSON.stringify(copy));
+    savedCopy.value = copy;
+  } catch { savedTry = Date.now() - 9 * 60_000; }
+}
+// the server can't be reached: the saved copy's events for the days asked (and its calendars, for the side)
+function useSaved(from, to) {
+  const c = savedCopy.value;
+  if (!c) return;
+  offline.value = true;
+  if (!sources.value?.length) put(sources, c.sources);
+  if (!fromCache(from, to)) put(events, c.events.filter((e) => { const x = span(e); return x.s < to && x.e > from; }));
+}
+const savedWhen = computed(() => {
+  const at = savedCopy.value?.at;
+  if (!at) return "";
+  const time = new Date(at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", ...hourOpts });
+  return startOfDay(at) === today.value ? `today at ${time}` : `${new Date(at).toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" })} at ${time}`;
+});
+// the days on screen aren't in what was saved at all (another month than last, this or next)
+const pastSaved = computed(() => !!savedCopy.value && (range.value[1] <= savedCopy.value.from || range.value[0] >= savedCopy.value.to));
 // A list put in only when it differs from what is shown: a look that brings back the same (the 2-minute look, coming
 // back to the app, another device's change elsewhere) then draws nothing again (audit 2026-12-19).
 const same = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
@@ -250,7 +287,7 @@ function put(r, v) { if (r === events) v = withDone(v); if (!same(r.value, v)) r
 // done tasks shown or not (Settings): the days drawn again from what was kept
 watch(showDone, () => loadNow(false));
 // done tasks moved to when they were done, or back to their due day: asked again (the kept days were the other way)
-watch(doneBy, () => { cache.length = 0; loadNow(true); });
+watch(doneBy, () => { cache.length = 0; savedTry = 0; loadNow(true); });
 async function loadNow(fresh) {
   const [from, to] = wanted.value, n = ++asked;
   if (fresh) cache.length = 0;
@@ -266,12 +303,30 @@ async function loadNow(fresh) {
       put(events, rs.length > 1 ? joinPieces(rs.map((x) => x.events)) : r.events);
       put(failed, rs.length > 1 ? [...new Map(rs.flatMap((x) => x.failed ?? []).map((f) => [f.id, f])).values()] : r.failed);
       put(sources, r.sources); put(pending, [...new Set(rs.flatMap((x) => x.pending ?? []))]); state.value = "ok";
-      if (!pending.value.length) { keep(from, to, events.value); prefetch(from, to); break; }
-    } catch { if (n === asked) state.value = "off"; return n === asked; }
+      offline.value = false; misses = 0; clearTimeout(retryT);
+      if (!pending.value.length) { keep(from, to, events.value); prefetch(from, to); (window.requestIdleCallback ? requestIdleCallback(() => saveCopy(), { timeout: 3000 }) : setTimeout(saveCopy, 500)); break; }
+    } catch {
+      if (n !== asked) return false;
+      useSaved(from, to);
+      // a hiccup isn't "can't reach" (R): the note shows only when the device has no internet, or once the server has
+      // missed 3 tries in a row, about 10 seconds; until then it is asked again quietly, the saved copy on screen
+      if (!navigator.onLine || ++misses >= 3) state.value = "off";
+      else { clearTimeout(retryT); retryT = setTimeout(() => load(), misses === 1 ? 2000 : 6000); }
+      return true;
+    }
   }
   return true;
 }
 const pending = ref([]);
+let misses = 0, retryT = 0;
+// the note's Try again: asked at once, and a miss shows the note again straight away
+const retrying = ref(false);
+async function retryNow() {
+  if (retrying.value) return;
+  retrying.value = true; misses = 2;
+  try { let done = await load(true); while (!done) done = await loading; } finally { retrying.value = false; }
+}
+addEventListener("online", () => { if (state.value === "off") { misses = 0; load(); } });
 // Refresh: every calendar is read again now (the server reads each one again, at most every 10 seconds), and the
 // button turns until they are all in. A load started meanwhile (another month, the 2-minute look) takes its place;
 // the server makes that one wait for the new copies too, so the button turns until it is done. A calendar that
@@ -1384,7 +1439,8 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
 
       <section ref="viewEl" class="cal-view" :class="['v-' + win.cview, { small }]"
         @touchstart.passive="swipeStart($event); pullStart($event); $event.target.closest('.mg-head') || monthSwipe.onStart($event)" @touchmove="pullMove($event); holding() || monthSwipe.onMove($event)" @touchend="swipeEnd($event); pullEnd(); monthSwipe.onEnd()" @touchcancel="pullEnd(); monthSwipe.onEnd()" @wheel="wheel">
-        <p v-if="state === 'off'" class="cal-note bad"><Icon name="server" :size="16" />Can't reach the calendar server, so your calendars can't load.</p>
+        <p v-if="state === 'off' && savedCopy" class="cal-note bad"><Icon name="server" :size="16" /><template v-if="pastSaved">Can't reach your calendar server. This device keeps a copy of last month to next month only.</template><template v-else>Can't reach your calendar server. Showing the copy saved on this device {{ savedWhen }}. You can make changes once it's back.</template><button class="btn ghost sm cal-note-btn" :disabled="retrying" @click="retryNow">{{ retrying ? "Trying…" : "Try again" }}</button></p>
+        <p v-else-if="state === 'off'" class="cal-note bad"><Icon name="server" :size="16" />Can't reach the calendar server, so your calendars can't load.<button class="btn ghost sm cal-note-btn" :disabled="retrying" @click="retryNow">{{ retrying ? "Trying…" : "Try again" }}</button></p>
         <p v-else-if="failed.length" class="cal-note"><Icon name="info" :size="16" class="cal-warn" />
           <span>Couldn't read {{ failed.map((f) => f.name).join(", ") }}.</span>
           <button class="btn ghost sm" @click="showWhy">See why</button></p>

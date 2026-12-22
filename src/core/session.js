@@ -4,7 +4,7 @@ import { api, call, token, setToken, session, setServerBase, serverBase, noServe
 // the previous person's setup is cleared from this device first.
 const LAST = "calendar:user";
 // Kept on this device per person; cleared when another person signs in, and on sign-out.
-const PERSONAL = ["calendar:theme", "calendar:view", "calendar:cal-side"];
+const PERSONAL = ["calendar:theme", "calendar:view", "calendar:cal-side", "calendar:offline"];
 const WIPE = "calendar:wipe";
 // What one account (core/accounts.js) keeps apart from the others: the personal keys, plus where its server is,
 // this device's key for it, and who used it last.
