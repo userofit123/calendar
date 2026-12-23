@@ -578,8 +578,22 @@ async function quickSettings(p, name) {
 // choices; on brings them back (skipped where the month has no tasks)
 async function showTasksToggle(p, name) {
   const tasks = () => p.locator(".cal-view .mg-ev.task, .cal-view .wg-ev.task, .cal-daylist .dl-ev.task").count();
+  // two tasks today, one done (as Priore's come), whatever the month has
+  await p.evaluate(() => {
+    window.__realFetch = window.__realFetch || window.fetch; const real = window.__realFetch, was = window.fetch;
+    window.__beforeTasks = was;
+    window.fetch = async (u, o) => {
+      const r = await was(u, o); if (!String(u).includes("api/calendar/events")) return r;
+      const j = await r.clone().json(), d = new Date(), day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+      const n = new Date(d); n.setDate(n.getDate() + 1); const next = `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, "0")}-${String(n.getDate()).padStart(2, "0")}`;
+      const at = new Date(day + "T00:00").getTime();
+      for (const [t, done] of [["Pay the bill", false], ["Call the bank", true]]) j.events.push({ title: t, src: "focus", color: 5, allDay: true, day, endDay: next, at, end: at + 864e5, task: true, done, uid: "t-" + t });
+      return new Response(JSON.stringify(j), { status: 200, headers: { "content-type": "application/json" } });
+    };
+  });
+  await p.evaluate(() => document.querySelector(".cal-refresh, .cal-side-refresh")?.click()); await p.waitForTimeout(2500);
   const before = await tasks();
-  if (!before) { console.log(`SKIP ${name}: Show tasks off hides tasks (no tasks this month)`); return; }
+  if (!before) { res(false, `${name}: the tasks put in for the check show`); return; }
   await p.locator(".cal-quick").click(); await p.waitForTimeout(400);
   const tog = p.locator(".qs .qs-tog", { hasText: "Show tasks" }).locator("input");
   await tog.uncheck(); await p.waitForTimeout(1200);
@@ -589,6 +603,7 @@ async function showTasksToggle(p, name) {
   await tog.check(); await p.waitForTimeout(1200);
   const back = await tasks();
   await p.keyboard.press("Escape"); await p.waitForTimeout(400);
+  await p.evaluate(() => { window.fetch = window.__beforeTasks; });
   res(off === 0 && greyed && kept === "off" && back === before, `${name}: Show tasks off hides every task (${before} → ${off} → ${back}), greys out the completed-task choices, and is kept on this device`);
 }
 
