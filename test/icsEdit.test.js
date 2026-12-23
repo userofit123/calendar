@@ -82,3 +82,31 @@ test("yearly whole-day events (birthdays) and making a single event repeat", () 
   assert.match(rep, /DTSTART;TZID=Europe\/Helsinki:20261201T180000/);
   assert.deepEqual(removeEvent(once, {}), { gone: true });
 });
+
+// R's Jamie bd (KashCal): the whole yearly series saved as a changed time (RECURRENCE-ID), with no series beside it
+const jamie = () => "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:test\r\nBEGIN:VEVENT\r\nUID:jb@kashcal\r\nRECURRENCE-ID;VALUE=DATE:20251127\r\n" +
+  "DTSTART;VALUE=DATE:20251127\r\nDTEND;VALUE=DATE:20251128\r\nDTSTAMP:20260304T172523Z\r\nRRULE:FREQ=YEARLY\r\nSEQUENCE:1\r\nSUMMARY:Jamie bd\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+
+test("a series saved as a changed time, with no series beside it, shows every year (R's Jamie bd)", () => {
+  for (const y of [2025, 2026, 2030]) {
+    const l = times(jamie(), `${y}-11-01T00:00:00Z`, `${y}-12-01T00:00:00Z`);
+    assert.deepEqual(l.map((x) => [x.title, x.day, x.rid]), [["Jamie bd", `${y}-11-27`, `${y}-11-27`]], `in ${y}`);
+  }
+  // a real changed time beside its series stays one time only
+  const both = jamie().replace("BEGIN:VEVENT\r\nUID:jb@kashcal\r\nRECURRENCE-ID;VALUE=DATE:20251127\r\n", "BEGIN:VEVENT\r\nUID:jb@kashcal\r\nRECURRENCE-ID;VALUE=DATE:20261127\r\n").replace("DTSTART;VALUE=DATE:20251127\r\nDTEND;VALUE=DATE:20251128\r\nDTSTAMP", "DTSTART;VALUE=DATE:20261128\r\nDTEND;VALUE=DATE:20261129\r\nDTSTAMP").replace("RRULE:FREQ=YEARLY\r\nSEQUENCE", "SEQUENCE")
+    .replace("END:VCALENDAR", "BEGIN:VEVENT\r\nUID:jb@kashcal\r\nDTSTART;VALUE=DATE:20251127\r\nDTEND;VALUE=DATE:20251128\r\nRRULE:FREQ=YEARLY\r\nSUMMARY:Jamie bd\r\nEND:VEVENT\r\nEND:VCALENDAR");
+  assert.deepEqual(times(both, "2026-11-01T00:00:00Z", "2026-12-01T00:00:00Z").map((x) => x.day), ["2026-11-28"]);
+});
+
+test("such a series can be changed: one time, or every time (which puts it right)", () => {
+  const one = changeEvent(jamie(), { uid: "jb@kashcal", rid: "2026-11-27", scope: "one", e: { title: "Jamie bd (party)", where: "", notes: "", allDay: true, day: "2026-11-28", endDay: "2026-11-29" } }).text;
+  const y26 = times(one, "2026-11-01T00:00:00Z", "2026-12-01T00:00:00Z").map((x) => [x.title, x.day]);
+  assert.deepEqual(y26, [["Jamie bd (party)", "2026-11-28"]]);
+  assert.deepEqual(times(one, "2027-11-01T00:00:00Z", "2027-12-01T00:00:00Z").map((x) => x.day), ["2027-11-27"]);
+  const all = changeEvent(jamie(), { uid: "jb@kashcal", rid: "2026-11-27", scope: "all", repeat: "yearly", e: { title: "Jamie's birthday", where: "", notes: "", allDay: true, day: "2025-11-27", endDay: "2025-11-28" } }).text;
+  assert.doesNotMatch(all, /RECURRENCE-ID/);
+  assert.deepEqual(times(all, "2028-11-01T00:00:00Z", "2028-12-01T00:00:00Z").map((x) => [x.title, x.day]), [["Jamie's birthday", "2028-11-27"]]);
+  const gone = removeEvent(jamie(), { uid: "jb@kashcal", rid: "2026-11-27", scope: "one" }).text;
+  assert.equal(times(gone, "2026-11-01T00:00:00Z", "2026-12-01T00:00:00Z").length, 0);
+  assert.equal(times(gone, "2027-11-01T00:00:00Z", "2027-12-01T00:00:00Z").length, 1);
+});

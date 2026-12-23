@@ -189,7 +189,8 @@ function load(text, uid) {
   const id = uid ?? all[0]?.uid;
   const mine = all.filter((b) => b.uid === id);
   if (!mine.length) throw notFound();
-  const master = mine.find((b) => !b.ev?.recurrenceId) ?? null;
+  // (a changed time with no series beside it is the series itself: see upcoming in ics.js)
+  const master = mine.find((b) => !b.ev?.recurrenceId) ?? mine.find((b) => b.ev?.rrule || b.ev?.rdates?.length) ?? (mine.length === 1 ? mine[0] : null);
   const repeats = !!(master && (master.ev.rrule || master.ev.rdates?.length));
   return { ls, all, mine, master, repeats, uid: id };
 }
@@ -286,7 +287,8 @@ export function changeEvent(text, o) {
   const moved = form.kind !== nf.kind || (form.kind === "date" ? ms.day !== start.day : ms.at !== start.at);
   const old = { title: master.ev.title ?? "", where: master.ev.where ?? "", notes: master.ev.notes ?? "" };
   const keepSeries = kind === "custom" ? (n) => n === "RRULE" || n === "EXRULE" : () => false;
-  const { lines: rest, seq } = body(ls, master, (n) => mineOwn(n) || (SERIES.has(n) && !keepSeries(n) && (n === "RRULE" || moved || kind === "none")), na);
+  // (RECURRENCE-ID: only on a series saved as a changed time; changing the whole series puts it right)
+  const { lines: rest, seq } = body(ls, master, (n) => mineOwn(n) || n === "RECURRENCE-ID" || (SERIES.has(n) && !keepSeries(n) && (n === "RRULE" || moved || kind === "none")), na);
   const count = master.ev.rrule?.COUNT ? Number(master.ev.rrule.COUNT) : null;
   const put = new Map([[master, ["BEGIN:VEVENT", ...rest, ...stamps(now, seq), ...own(start, nf), ...(kind === "custom" ? [] : rrule(master.ev, ends(count))), "END:VEVENT"]]]);
   // The times changed on their own: gone when the series moved or stopped repeating; otherwise they take its new name,

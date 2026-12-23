@@ -393,6 +393,12 @@ function details(e, o) {
   return d;
 }
 export function upcoming(events, from, to, budget = { left: 2_000_000, until: Date.now() + 2000 }) {
+  // A changed time whose series isn't there (some apps, e.g. KashCal, save a whole series that way, RRULE and all):
+  // it is the series itself, as other calendars show it
+  // (the first that repeats, else the only one; its own changed times stay changed times)
+  const series = new Set(events.filter((e) => !e.recurrenceId).map((e) => e.uid)), stand = new Set();
+  for (const e of events) if (e.recurrenceId && !series.has(e.uid) && (e.rrule || e.rdates?.length || events.filter((x) => x.uid === e.uid).length === 1)) { series.add(e.uid); stand.add(e); }
+  events = events.map((e) => (stand.has(e) ? { ...e, recurrenceId: null } : e));
   const moved = new Map();
   for (const e of events) if (e.recurrenceId) moved.set(instanceKey(e.uid, e.recurrenceId), e);
   const list = [];
