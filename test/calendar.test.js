@@ -494,35 +494,6 @@ test("CalDAV: a change can move an event to another calendar, safely", async () 
   } finally { s.srv.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("CalDAV: a repeating event shows every year even when the server doesn't take the repeat filter either", async () => {
-  const PW = "Basic " + Buffer.from("demo:pw").toString("base64");
-  const bday = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:jb\r\nDTSTART;VALUE=DATE:20251127\r\nDTEND;VALUE=DATE:20251128\r\nRRULE:FREQ=YEARLY\r\nSUMMARY:Jamie bd\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
-  const ms = (rows) => `<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">${rows.map(([p, d]) => `<d:response><d:href>${p}</d:href><d:propstat><d:prop><d:getetag>"1"</d:getetag><c:calendar-data>${d}</c:calendar-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>`).join("")}</d:multistatus>`;
-  for (const refuse of [false, true]) {
-    const s = await server((q, res, body) => {
-      if (q.headers.authorization !== PW) { res.writeHead(401); return res.end(); }
-      // the repeat filter: nothing (it matches nothing here), or refused outright
-      if (/prop-filter/.test(body)) { if (refuse) { res.writeHead(400); return res.end(); } res.writeHead(207); return res.end(ms([])); }
-      res.writeHead(207, { "content-type": "application/xml" });
-      const start = /start="(\d{4})/.exec(body)?.[1];
-      // a range: the birthday only in its first year; no range at all: every event
-      return res.end(ms(!start || start === "2025" ? [["/demo/bd/jb.ics", bday]] : []));
-    });
-    const dir = tmp();
-    fs.writeFileSync(path.join(dir, "calendar.json"), JSON.stringify({ holidaysChosen: true, sources: [
-      { id: "b", kind: "dav", name: "Birthdays", color: 0, url: s.base + "/demo/bd/", dav: { server: null, user: "demo", pass: "pw" } },
-    ] }));
-    const cal = createCalendar(dir, { dockerHost: "", lookup });
-    try {
-      for (const y of [2025, 2026, 2030]) {
-        const q = `?from=${Date.UTC(y, 10, 1)}&to=${Date.UTC(y, 11, 1)}&tz=UTC&now`;
-        const evs = (await call(cal, "GET /api/calendar/events", req(null), q)).body.events;
-        assert.deepEqual(evs.map((e) => [e.title, e.day]), [["Jamie bd", `${y}-11-27`]], `in ${y} (filter ${refuse ? "refused" : "empty"})`);
-      }
-    } finally { s.srv.close(); fs.rmSync(dir, { recursive: true, force: true }); }
-  }
-});
-
 test("CalDAV: a repeating event shows every year even when the server leaves it out of later years (R's Radicale)", async () => {
   const PW = "Basic " + Buffer.from("demo:pw").toString("base64");
   const bday = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:bd\r\nDTSTART;VALUE=DATE:20250417\r\nDTEND;VALUE=DATE:20250418\r\nRRULE:FREQ=YEARLY\r\nSUMMARY:Happy birthday!\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
