@@ -143,6 +143,11 @@ export function createCalendar(dir, opts = {}) {
   const feedText = (u, src) => { try { return fs.readFileSync(feedFile(u, src.id), "utf8"); } catch { return src.feed?.ics ?? ""; } };
   // A person's calendars. holidaysChosen: a person who never chose gets their country's holidays (from the device's
   // time zone) the first time they open the calendar.
+  // Switches over the calendars (R): all of them, and each kind (calendar server, holidays, web links, Priore, other
+  // apps). Off hides them (and their reminders) without changing each calendar's own switch, which comes back as it was.
+  const KINDS = ["dav", "holiday", "ics", "focus", "feed"];
+  const offOf = (store) => ({ all: !!store.off?.all, kinds: (store.off?.kinds ?? []).filter((k) => KINDS.includes(k)) });
+  const muted = (store, s) => !!store.off?.all || !!store.off?.kinds?.includes(s.kind);
   function read(u) {
     const had = exists(u);
     if (had) return had;
@@ -448,7 +453,7 @@ export function createCalendar(dir, opts = {}) {
   async function events(u, from, to, { only = null, fresh = false, tz = "", wait = sourceMs + 500, byDone = false } = {}) {
     to = Math.min(to, from + MAX_RANGE);
     const store = read(u);
-    const list = store.sources.filter((s) => (only ? only.includes(s.id) : !s.hidden));
+    const list = store.sources.filter((s) => (only ? only.includes(s.id) : !s.hidden && !muted(store, s)));
     const budget = work();
     const out = [], failed = [], pending = [];
     // so: the calendar's place in the person's order (a day's whole-day events show in that order)
@@ -470,7 +475,7 @@ export function createCalendar(dir, opts = {}) {
       else problems.delete(`${u}:${src.id}`);
     }));
     out.sort((a, b) => a.at - b.at);
-    return { events: out.slice(0, MAX_EVENTS), failed, pending, sources: store.sources.map((s) => shown(s, u)) };
+    return { events: out.slice(0, MAX_EVENTS), failed, pending, sources: store.sources.map((s) => shown(s, u)), off: offOf(store) };
   }
 
   // A link someone typed: checked by the network guard before it is kept.
@@ -568,7 +573,7 @@ export function createCalendar(dir, opts = {}) {
         s.sources.push({ id: newId(), kind: "holiday", name: h.name, color: nextColor(s.sources.length), hidden: false, url: h.url, holiday: h.id });
       }
       if (!s.holidaysChosen) { s.holidaysChosen = true; write(req.user.id, s); }
-      send(res, 200, { sources: s.sources.map((x) => shown(x, req.user.id)), holidays: { suggested, countries: COUNTRIES.map(({ id, name }) => ({ id, name })), other: OTHER.map(({ id, name }) => ({ id, name })) },
+      send(res, 200, { off: offOf(s), sources: s.sources.map((x) => shown(x, req.user.id)), holidays: { suggested, countries: COUNTRIES.map(({ id, name }) => ({ id, name })), other: OTHER.map(({ id, name }) => ({ id, name })) },
         devices: await devices() });
     },
     // Calendar servers running here (slower: each one is asked whether it answers).
@@ -689,6 +694,15 @@ export function createCalendar(dir, opts = {}) {
       write(req.user.id, all);
       forget(req.user.id, src.id);
       send(res, 200, { source: shown(src, req.user.id) });
+    },
+    // The switches over the calendars: { all } and/or { kinds: [the kinds that are off] }.
+    "PUT /api/calendar/sources/off": async (req, res, url, send) => {
+      const b = await bodyJson(req, 10_000);
+      const s = read(req.user.id), was = offOf(s);
+      const next = { all: typeof b?.all === "boolean" ? b.all : was.all, kinds: Array.isArray(b?.kinds) ? [...new Set(b.kinds.filter((k) => KINDS.includes(k)))] : was.kinds };
+      s.off = next; write(req.user.id, s);
+      opts.changed?.(req.user.id, "calendar");
+      send(res, 200, { off: offOf(s) });
     },
     // The calendars in the order given ({ ids }): a day's whole-day events show in this order. Ids not given keep their place after.
     "PUT /api/calendar/sources/order": async (req, res, url, send) => {

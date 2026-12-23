@@ -192,6 +192,33 @@ test("an event's place must be one .ics right inside its calendar's folder, and 
   } finally { s.srv.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("the switches over the calendars hide them without changing each calendar's own switch (R)", async () => {
+  const PW = "Basic " + Buffer.from("demo:pw").toString("base64");
+  const ev = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:a\r\nDTSTART:20270110T090000Z\r\nDTEND:20270110T100000Z\r\nSUMMARY:Standup\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+  const s = await server((q, res) => {
+    if (q.headers.authorization !== PW) { res.writeHead(401); return res.end(); }
+    res.writeHead(207, { "content-type": "application/xml" });
+    res.end(`<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:response><d:href>/demo/w/a.ics</d:href><d:propstat><d:prop><d:getetag>"1"</d:getetag><c:calendar-data>${ev}</c:calendar-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>`);
+  });
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, "calendar.json"), JSON.stringify({ holidaysChosen: true, sources: [
+    { id: "w", kind: "dav", name: "Work", color: 0, url: s.base + "/demo/w/", dav: { server: null, user: "demo", pass: "pw" } }] }));
+  const cal = createCalendar(dir, { dockerHost: "", lookup });
+  const look = async () => (await call(cal, "GET /api/calendar/events", req(null), `?from=${Date.UTC(2027, 0, 1)}&to=${Date.UTC(2027, 1, 1)}&tz=UTC&wait=9000`)).body;
+  const set = (b) => call(cal, "PUT /api/calendar/sources/off", req(b));
+  try {
+    assert.equal((await look()).events.length, 1);
+    assert.deepEqual((await set({ kinds: ["dav", "nonsense"] })).body.off, { all: false, kinds: ["dav"] });
+    let r = await look();
+    assert.deepEqual([r.events.length, r.sources[0].hidden, r.off.kinds], [0, false, ["dav"]], "the kind off: hidden, the calendar's own switch still on");
+    await set({ kinds: [], all: true });
+    assert.equal((await look()).events.length, 0, "all off");
+    await set({ all: false });
+    r = await look();
+    assert.deepEqual([r.events.length, r.off], [1, { all: false, kinds: [] }], "back as it was");
+  } finally { s.srv.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("a deleted repeating event is gone from the calendar at once, not 10 minutes later (R)", async () => {
   const PW = "Basic " + Buffer.from("demo:pw").toString("base64");
   const files = new Map([["/demo/ev/sam.ics", "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:sam\r\nDTSTART:20250101T060000Z\r\nDTEND:20250101T063000Z\r\nRRULE:FREQ=YEARLY\r\nSUMMARY:Sam\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"]]);

@@ -545,7 +545,7 @@ async function views(p, name) {
 async function listLinesUp(p, name) {
   await p.evaluate(() => [...document.querySelectorAll(".cal-views [role=tab]")].find((t) => t.textContent.trim() === "List")?.click());
   await p.waitForTimeout(900);
-  const r = await p.evaluate(() => { const d = [...document.querySelectorAll(".ca-day")]; const t = d.find((x) => x.classList.contains("today")), o = d.find((x) => !x.classList.contains("today"));
+  const r = await p.evaluate(() => { const d = [...document.querySelectorAll(".ca-day")]; const t = d.find((x) => x.classList.contains("today")), o = d.find((x) => !x.classList.contains("today") && !x.classList.contains("ca-month"));
     return t && o ? [t.querySelector("h4 b").getBoundingClientRect().left, o.querySelector("h4 b").getBoundingClientRect().left, t.getBoundingClientRect().width, o.getBoundingClientRect().width] : null; });
   if (!r) res(true, `${name}: list lines up (SKIP: no today row)`);
   else res(Math.abs(r[0] - r[1]) < 0.5 && Math.abs(r[2] - r[3]) < 0.5, `${name}: today's row in the list lines up with the others (${r.map(Math.round)})`);
@@ -640,6 +640,37 @@ async function sideNoSideways(p) {
 
 // The app opened in the view it was left in, List included (R: started in List, only the wallpaper showed: a value read
 // before it was made)
+// List with only a sparse calendar on (R: only Birthdays): it still scrolls, and the month arrows go one month at a time
+async function listSparse(p, name) {
+  await p.evaluate(() => {
+    window.__beforeSparse = window.fetch; const was = window.fetch;
+    window.fetch = async (u, o) => {
+      const r = await was(u, o); if (!String(u).includes("api/calendar/events")) return r;
+      const j = await r.clone().json(), q = new URL(String(u), location.href).searchParams, from = +q.get("from"), to = +q.get("to");
+      j.events = []; j.pending = [];
+      // one birthday a year, on the 9th of March
+      for (let y = new Date(from).getFullYear(); y <= new Date(to).getFullYear(); y++) { const at = new Date(y, 2, 9).getTime(); if (at >= from && at < to) j.events.push({ title: "Birthday", src: "personal", color: 1, allDay: true, day: `${y}-03-09`, endDay: `${y}-03-10`, at, end: at + 864e5, uid: "bd" + y }); }
+      return new Response(JSON.stringify(j), { status: 200, headers: { "content-type": "application/json" } });
+    };
+  });
+  await p.evaluate(() => [...document.querySelectorAll(".cal-views [role=tab]")].find((t) => t.textContent.trim() === "List")?.click());
+  await p.evaluate(() => document.querySelector(".cal-refresh, .cal-side-refresh")?.click()); await p.waitForTimeout(2500);
+  const title = () => p.evaluate(() => document.querySelector(".cal-title")?.childNodes[0]?.textContent?.trim() ?? "");
+  const box = await p.locator(".cal-agenda").boundingBox();
+  const t0 = await title();
+  if (box) { await p.mouse.move(box.x + box.width / 2, box.y + box.height / 2); for (let i = 0; i < 4; i++) { await p.mouse.wheel(0, 900); await p.waitForTimeout(700); } }
+  const t1 = await title();
+  const months = [];
+  for (let i = 0; i < 4; i++) { await p.locator(".cal-next, [aria-label^='Next']").first().click(); await p.waitForTimeout(1100); months.push(await title()); }
+  for (let i = 0; i < 4; i++) { await p.locator(".cal-prev, [aria-label^='Previous']").first().click(); await p.waitForTimeout(1100); months.push(await title()); }
+  const n = (t) => { const d = new Date("1 " + t); return d.getFullYear() * 12 + d.getMonth(); };
+  const steps = months.map((m, i) => n(m) - n(i ? months[i - 1] : t1));
+  const ok = n(t1) > n(t0) && steps.slice(0, 4).every((x) => x === 1) && steps.slice(4).every((x) => x === -1);
+  res(ok, `${name}: List with one sparse calendar scrolls (${t0} → ${t1}) and the arrows go a month at a time (${months.join(", ")})`);
+  await p.evaluate(() => { window.fetch = window.__beforeSparse; });
+  await p.evaluate(() => [...document.querySelectorAll(".cal-views [role=tab]")].find((t) => t.textContent.trim() === "Month")?.click()); await p.waitForTimeout(800);
+}
+
 async function startsInEveryView(p, name) {
   for (const v of ["agenda", "week", "day", "month"]) {
     const errs = []; const on = (e) => errs.push(e.message); p.on("pageerror", on);
@@ -796,6 +827,7 @@ async function phoneMonth(p) {
     await deleteAsks(desk, "desktop");
     await quickSettings(desk, "desktop");
     await showTasksToggle(desk, "desktop");
+    await listSparse(desk, "desktop");
     await moreOpensDay(desk, "desktop");
     await sideNoSideways(desk);
     await listLinesUp(desk, "desktop");
@@ -811,6 +843,7 @@ async function phoneMonth(p) {
     await deleteAsks(phone, "phone");
     await quickSettings(phone, "phone");
     await showTasksToggle(phone, "phone");
+    await listSparse(phone, "phone");
     await moreOpensDay(phone, "phone");
     await arrows(phone, "phone");
     await noCarriedDay(phone, "phone");

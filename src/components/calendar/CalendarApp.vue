@@ -196,6 +196,8 @@ function showView() {
 // ---- Events ----
 const events = ref([]);
 const sources = ref(null);
+// the switches over the calendars (all of them, and each kind): off hides them, each calendar keeping its own switch
+const off = ref({ all: false, kinds: [] });
 const failed = ref([]);
 const state = ref("wait"); // wait | ok | off (the server can't be reached)
 let asked = 0, loading = null; // loading: the latest load, which a Refresh waits for when one takes its place
@@ -311,7 +313,7 @@ async function loadNow(fresh) {
       }
       put(events, got);
       put(failed, rs.length > 1 ? [...new Map(rs.flatMap((x) => x.failed ?? []).map((f) => [f.id, f])).values()] : r.failed);
-      put(sources, r.sources); put(pending, [...new Set(rs.flatMap((x) => x.pending ?? []))]); state.value = "ok";
+      put(sources, r.sources); if (r.off && !offBusy) put(off, r.off); put(pending, [...new Set(rs.flatMap((x) => x.pending ?? []))]); state.value = "ok";
       offline.value = false; misses = 0; clearTimeout(retryT);
       if (!pending.value.length) { keep(from, to, events.value); prefetch(from, to); (window.requestIdleCallback ? requestIdleCallback(() => saveCopy(), { timeout: 3000 }) : setTimeout(saveCopy, 500)); break; }
     } catch {
@@ -394,7 +396,7 @@ const srcRows = computed(() => {
   const list = shownSources.value, x = srcDrag.drag.value, out = [];
   let n = 0, g = -1;
   for (const s of list) {
-    if (groupOf(s) !== g) { g = groupOf(s); out.push({ head: GROUPS[g]?.[1] ?? "Other", key: "h" + g }); }
+    if (groupOf(s) !== g) { g = groupOf(s); out.push({ head: GROUPS[g]?.[1] ?? "Other", key: "h" + g, kind: GROUPS[g]?.[0] }); }
     if (x && s.id !== x.id && n++ === x.index) out.push({ slot: true });
     out.push({ s, lifted: x && s.id === x.id });
   }
@@ -403,6 +405,18 @@ const srcRows = computed(() => {
 });
 const noToggle = (e) => { if (srcDrag.quiet()) { e.preventDefault(); e.stopPropagation(); } };
 const writable = computed(() => shownSources.value.filter((s) => s.writable));
+// whether a calendar shows, with the switches over it: greyed out while one of them is off
+const mutedSrc = (s) => off.value.all || off.value.kinds.includes(s.kind);
+let offBusy = false;
+async function setOff(next) {
+  const was = off.value;
+  off.value = next; offBusy = true;
+  try { put(off, (await call("calendar/sources/off", { method: "PUT", body: next })).off); load(); forgetPool(); }
+  catch { off.value = was; toast("Couldn't change that", { message: "The calendar server isn't answering.", level: "warn" }); }
+  finally { offBusy = false; }
+}
+const toggleAll = () => setOff({ ...off.value, all: !off.value.all });
+const toggleKind = (k) => setOff({ ...off.value, kinds: off.value.kinds.includes(k) ? off.value.kinds.filter((x) => x !== k) : [...off.value.kinds, k] });
 async function toggleSource(s) {
   s.hidden = !s.hidden;
   try { await call(`calendar/sources?id=${encodeURIComponent(s.id)}`, { method: "PATCH", body: { hidden: s.hidden } }); load(); forgetPool(); } catch { s.hidden = !s.hidden; }
@@ -977,9 +991,11 @@ const dragText = (x) => { const b = new Date(startOfDay(x.d)), t = (m) => timeOf
 // ---- The list ----
 // Going to a day: read around it if it's beyond what's read, then that day's row at the top.
 const listEl2 = ref(null);
-let listBusy = false;
+let listBusy = false, going = 0;
 async function listGo(d, smooth = true) {
   d = startOfDay(d);
+  // while it moves to the day, no reading more at either end (that moved it on, a month arrow then skipped months: R)
+  const me = ++going;
   if (d < list.from || d >= list.to) { listAround(d); await load(); }
   await nextTick();
   const box = listEl2.value;
@@ -990,24 +1006,30 @@ async function listGo(d, smooth = true) {
   const top = row.offsetTop - box.offsetTop;
   box.scrollTo({ top, behavior: smooth && moves() && Math.abs(top - box.scrollTop) < 2500 ? "smooth" : "auto" }); // (a long way: at once)
   list.top = d;
+  setTimeout(() => { if (me === going) { going = 0; listScroll(true); } }, smooth ? 700 : 50);
 }
 // Near either end, the list reads more: further back keeps the rows in sight where they are.
 async function listMore(back) {
-  if (listBusy || list.to - list.from >= LIST_MAX * 86_400_000) return;
+  if (listBusy) return;
   listBusy = true;
   const box = listEl2.value, anchor = [...box.querySelectorAll(".ca-day[data-day]")].find((r) => r.offsetTop - box.offsetTop >= box.scrollTop) ?? null;
-  const was = anchor ? anchor.offsetTop - box.scrollTop : 0;
+  const was = anchor ? anchor.offsetTop - box.scrollTop : 0, st0 = box.scrollTop;
   if (back) list.from = addDays(list.from, -LIST_STEP); else list.to = addDays(list.to, LIST_STEP);
-  try { await load(); await nextTick(); if (back && anchor?.isConnected) box.scrollTop = anchor.offsetTop - was; }
+  // at its most, the far end lets go as much (scrolling on for years stays as light as at first)
+  if (list.to - list.from > LIST_MAX * 86_400_000) { if (back) list.to = addDays(list.to, -LIST_STEP); else list.from = addDays(list.from, LIST_STEP); }
+  // (kept in place unless something else moved the list meanwhile: going to a day)
+  try { await load(); await nextTick(); if (anchor?.isConnected && box.scrollTop === st0) box.scrollTop = anchor.offsetTop - was; }
   finally { listBusy = false; }
+  nextTick(listFill); // (and on, until there is a screen's worth below)
 }
-function listScroll() {
+function listScroll(settled = false) {
   const box = listEl2.value;
-  if (!box) return;
+  if (!box || (going && settled !== true)) return;
   const top = box.scrollTop + box.offsetTop;
   const rows = [...box.querySelectorAll(".ca-day[data-day]")];
   const first = rows.find((r) => r.offsetTop + r.offsetHeight > top + 12);
-  if (first) list.top = Number(first.dataset.day);
+  // (right after going to a day, that day stays the month shown: the arrows go on from there)
+  if (first && settled !== true) list.top = Number(first.dataset.day);
   const t = rows.find((r) => Number(r.dataset.day) === today.value);
   listTodayInSight.value = !!t && t.offsetTop + t.offsetHeight > top && t.offsetTop < top + box.clientHeight;
   if (box.scrollTop < 300) listMore(true);
@@ -1021,13 +1043,27 @@ const byDay = computed(() => dayMap(events.value));
 const onThe = (d) => byDay.value.get(startOfDay(d)) ?? [];
 const agenda = computed(() => {
   const out = [];
+  // a month with nothing in it still has its line (R: with only Birthdays on, the list was too short to scroll and the
+  // month arrows had nowhere to go); it goes as soon as the month has a day of its own
+  let month = -1, empty = null;
   for (let d = range.value[0]; d < range.value[1]; d = addDays(d, 1)) {
+    const m = new Date(d).getMonth();
+    if (m !== month) { month = m; empty = { d, list: [], none: true }; out.push(empty); }
     // A long event shows on every day it covers, like Month and Week do ("Day 2 of 3" after its first day).
     const evs = onThe(d);
-    if (evs.length || d === today.value) out.push({ d, list: evs });
+    if (evs.length || d === today.value) {
+      if (empty) { out.splice(out.indexOf(empty), 1); empty = null; }
+      out.push({ d, list: evs });
+    }
   }
   return out;
 });
+// A list too short to scroll (few calendars on) reads on until it can, so scrolling always works (R)
+function listFill() {
+  const box = listEl2.value;
+  if (win.cview === "agenda" && box && state.value === "ok" && box.scrollHeight - box.clientHeight - box.scrollTop < box.clientHeight) listMore(false);
+}
+watch(agenda, () => nextTick(listFill));
 const longText = (e, d) => { const [n, of] = dayOfSpan(e, d); return of > 1 ? `Day ${n} of ${of}` : "All day"; };
 // how many things a day holds, for the count beside each day in every view
 const dayCount = (d) => onThe(d).length;
@@ -1367,18 +1403,24 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
         <MonthGrid ref="miniEl" class="cal-mini" :month="mini" :events="events" :selected="miniSel" compact @pick="pickMini" @move="pickDay" />
       </div>
       <section ref="listEl" class="cal-list" aria-labelledby="cal-yours">
-        <h3 id="cal-yours">Calendars</h3>
+        <div class="cal-list-head">
+          <h3 id="cal-yours">Calendars</h3>
+          <input v-if="sources?.length" type="checkbox" class="switch sm" :checked="!off.all" aria-label="Show all calendars" data-tip="All calendars" @change="toggleAll" />
+        </div>
         <p v-if="!sources" class="w-loading"><i class="sk" /><i class="sk" /></p>
-        <template v-for="{ s, slot, lifted, head, key } in srcRows" :key="slot ? 'slot' : head ? key : s.id">
-          <h4 v-if="head" class="cal-group">{{ head }}</h4>
+        <template v-for="{ s, slot, lifted, head, key, kind } in srcRows" :key="slot ? 'slot' : head ? key : s.id">
+          <div v-if="head" class="cal-group" :class="{ muted: off.all }">
+            <h4>{{ head }}</h4>
+            <input v-if="kind" type="checkbox" class="switch sm" :checked="!off.kinds.includes(kind)" :aria-label="`Show ${head}`" @change="toggleKind(kind)" />
+          </div>
           <div v-else-if="slot" class="cal-slot" data-list-slot aria-hidden="true"></div>
           <template v-else>
-          <div class="cal-src" :data-id="s.id" :class="{ off: s.hidden, lifted }" title="Drag to change the order" @pointerdown="srcDrag.down(s.id, $event)" @click.capture="noToggle">
+          <div class="cal-src" :data-id="s.id" :class="{ off: s.hidden, muted: mutedSrc(s), lifted }" title="Drag to change the order" @pointerdown="srcDrag.down(s.id, $event)" @click.capture="noToggle">
             <label>
               <input type="checkbox" :checked="!s.hidden" @change="toggleSource(s)" :style="{ '--c': colorOf(s.color) }" />
               <span dir="auto">{{ s.name }}</span>
             </label>
-            <i v-if="!s.hidden && pending.includes(s.id)" class="cal-spin" role="img" :aria-label="`${s.name} is loading`"></i>
+            <i v-if="!s.hidden && !mutedSrc(s) && pending.includes(s.id)" class="cal-spin" role="img" :aria-label="`${s.name} is loading`"></i>
             <button v-else-if="failedOf(s)" class="ib cal-warn" :aria-expanded="why === s.id" :aria-controls="`cal-why-${s.id}`"
               :aria-label="`${s.name}: ${problemText(failedOf(s), s).title}. Show why`" :data-tip="problemText(failedOf(s), s).title"
               @click="why = why === s.id ? null : s.id"><Icon name="info" :size="15" /></button>
@@ -1522,7 +1564,12 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
             <p>Nothing in the next 60 days.</p>
             <button v-if="writable.length" class="btn tonal sm" @click="newEvent()"><Icon name="plus" :size="15" />New event</button>
           </div>
-          <section v-for="(g, gi) in agenda" :key="g.d" class="ca-day" :class="{ today: g.d === today }" :data-day="g.d">
+          <template v-for="(g, gi) in agenda" :key="g.d">
+          <section v-if="g.none" class="ca-day ca-month" :data-day="g.d">
+            <h4><span>{{ new Date(g.d).toLocaleDateString(undefined, { month: 'long', year: new Date(g.d).getFullYear() === new Date(today).getFullYear() ? undefined : 'numeric' }) }}</span></h4>
+            <p class="ca-none">Nothing this month</p>
+          </section>
+          <section v-else class="ca-day" :class="{ today: g.d === today }" :data-day="g.d">
             <h4><b>{{ new Date(g.d).getDate() }}</b><span>{{ dayName(g.d) }}<small v-if="g.d === today || gi === 0 || new Date(agenda[gi - 1].d).getMonth() !== new Date(g.d).getMonth()">{{ new Date(g.d).toLocaleDateString(undefined, { month: 'long', day: g.d === today ? 'numeric' : undefined, year: new Date(g.d).getFullYear() === new Date(today).getFullYear() ? undefined : 'numeric' }) }}</small><em class="day-cnt">{{ countText(dayCount(g.d)) }}</em></span></h4>
             <div class="ca-list">
               <p v-if="!g.list.length" class="ca-none">Nothing today</p>
@@ -1532,6 +1579,7 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
               </button>
             </div>
           </section>
+          </template>
         </div>
         <!-- a narrow month (a phone): the days are too small to read their events, so a tap picks the day and its
              events are listed under the month -->

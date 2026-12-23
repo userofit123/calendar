@@ -147,9 +147,19 @@
 .cal-minihead .ib { width: 30px; height: 30px; flex: none; color: var(--tx2); }
 .cal-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; } /* (a long calendar name ends in "…" inside the sidebar, not past its edge) */
 /* the calendars' groups (CalendarApp.vue, GROUPS): a quiet name over each */
-.cal-group { margin: 10px 0 2px; padding-inline: 4px; font-size: var(--fs-label); font-weight: var(--fw-medium); color: var(--tx3); }
-.cal-list h3 + .cal-group { margin-top: 0; }
-.cal-list h3 { margin: 0 0 6px; font-size: var(--fs-label); font-weight: var(--fw-bold); letter-spacing: .06em; text-transform: uppercase; color: var(--tx2); }
+/* each kind of calendar, with its switch at the row's end (R): off greys its calendars out and hides them, each
+   calendar keeping its own switch; "Calendars" has one over all of them */
+.cal-group { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; margin: 10px 0 2px; padding-inline: 4px 2px; font-size: var(--fs-label); font-weight: var(--fw-medium); color: var(--tx3); }
+.cal-group h4 { margin: 0; font: inherit; color: inherit; }
+.cal-list-head + .cal-group { margin-top: 0; }
+.cal-list-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; margin: 0 0 6px; padding-inline-end: 2px; }
+.cal-group.muted h4, .cal-src.muted { opacity: .45; }
+.cal-group.muted .switch { opacity: .6; }
+input[type=checkbox].switch.sm { width: 32px; height: 18px; }
+input[type=checkbox].switch.sm::before { top: 2px; inset-inline-start: 2px; width: 12px; height: 12px; }
+input[type=checkbox].switch.sm:checked::before { translate: 14px 0; }
+[dir="rtl"] input[type=checkbox].switch.sm:checked::before { translate: -14px 0; }
+.cal-list h3 { margin: 0; font-size: var(--fs-label); font-weight: var(--fw-bold); letter-spacing: .06em; text-transform: uppercase; color: var(--tx2); }
 .cal-list .btn { justify-self: start; margin-top: 8px; margin-inline-start: -8px; padding-inline-start: 8px; }
 .cal-list .btn + .btn { margin-top: 0; }
 .cal-list .w-loading .sk { display: block; height: 18px; margin: 11px 0; border-radius: var(--r-xs); }
@@ -308,8 +318,9 @@ html[data-mode="dark"] .mg:not(.compact) .mg-day.out { background: color-mix(in 
 .wk-heb { font-style: normal; font-size: var(--fs-label); color: var(--tx2); }
 /* where a pointer can point, the day's number opens the day (MonthGrid.vue: cellClick): it shows it can be pressed */
 @media (hover: hover) and (pointer: fine) {
-  .mg:not(.compact) .mg-n { cursor: pointer; border-radius: 999px; transition: background-color var(--dur-1) ease; }
-  .mg:not(.compact) .mg-day:not(.today) .mg-n:hover { background: color-mix(in srgb, var(--tx) 10%, transparent); }
+  /* (R, option A: no shape round it, the number itself takes the accent; it stays where it is, one digit or two) */
+  .mg:not(.compact) .mg-n { cursor: pointer; transition: color var(--dur-1) ease; }
+  .mg:not(.compact) .mg-day:not(.today) .mg-n:hover { color: var(--acc); }
 }
 /* the day's +: where a pointer can point, it fades in while the day is pointed at (or focused), in the count's place */
 .mg-add { display: none; }
@@ -470,6 +481,8 @@ html[data-mode="dark"] .mg:not(.compact) .mg-day.out { background: color-mix(in 
   background: color-mix(in srgb, var(--acc) 9%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--acc) 28%, transparent); }
 .ca-day.today h4 span { color: var(--acc); }
 .ca-none { margin: 0; padding: 10px 12px; color: var(--tx2); font-size: var(--fs-small); }
+/* a month with nothing in it (only some calendars on): its name where a day's number would be, then "Nothing this month" */
+.ca-month h4 span { padding-inline-start: 44px; font-weight: var(--fw-medium); color: var(--tx2); }
 .ca-day h4 span { display: grid; padding-top: 1px; font-size: var(--fs-small); font-weight: var(--fw-medium); }
 .ca-day h4 small { font-weight: var(--fw-regular); color: var(--tx2); }
 .ca-list { display: grid; gap: 2px; }
