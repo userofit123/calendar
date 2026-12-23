@@ -258,6 +258,13 @@ input[type=checkbox].switch.sm:checked::before { translate: 14px 0; }
 .cal-note > span { color: var(--tx); }
 .cal-note .btn { align-self: center; margin-block: -4px; white-space: nowrap; }
 @container note (max-width: 420px) { .cal-note .btn { grid-column: 2; justify-self: start; margin: 2px 0 -4px; margin-inline-start: -8px; } }
+/* its close button, at the end of its first line (on a phone too) */
+.cal-note.has-x { grid-template-columns: auto minmax(0, 1fr) auto auto; }
+.cal-note .cal-note-x { grid-column: -2; grid-row: 1; align-self: center; margin: -6px -6px -6px 0; color: var(--tx2); }
+@container note (max-width: 420px) { .cal-note.has-x { grid-template-columns: auto minmax(0, 1fr) auto; } .cal-note .cal-note-x { grid-column: 3; } }
+/* a calendar can't be read: a yellow dot on the sidebar's button */
+.cal-sidebtn { position: relative; }
+.cal-sidebtn.warn::after { content: ""; position: absolute; top: 5px; inset-inline-end: 5px; width: 8px; height: 8px; border-radius: 50%; background: var(--soon); }
 .cal-first { margin: auto; display: grid; justify-items: center; gap: 8px; max-width: 340px; padding: 24px; text-align: center; }
 .cal-first .icon { color: var(--acc); }
 .cal-first h3 { margin: 4px 0 0; font-size: var(--fs-h2); font-weight: var(--fw-bold); }

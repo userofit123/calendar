@@ -111,6 +111,17 @@ export async function calendarObjects(request, url, creds, from, to, opts = {}) 
   for (let i = 0; i < hrefs.length; i += BATCH) out.push(...mine(await dav(request, url, "REPORT", MULTIGET(hrefs.slice(i, i + BATCH)), 1, creds, opts)));
   return out;
 }
+// A whole calendar, every event in it, as it is kept (no stretch of time asked): a CalDAV server answers this at once,
+// where a stretch of time makes it work out every repeat of every event first (R's Radicale: 6 to 11 seconds a stretch
+// for a calendar with many repeating events, and "Couldn't read" while scrolling; this: 0.02 s). "too big" if it is.
+const WHOLE = `<?xml version="1.0"?><c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">` +
+  `<d:prop><d:getetag/><c:calendar-data/></d:prop><c:filter><c:comp-filter name="VCALENDAR"/></c:filter></c:calendar-query>`;
+export async function wholeCalendar(request, url, creds, opts = {}) {
+  const origin = new URL(url).origin;
+  const r = await dav(request, url, "REPORT", WHOLE, 1, creds, opts);
+  return r.responses.filter((x) => x.data && /BEGIN:VEVENT/.test(x.data)).map((x) => ({ href: new URL(x.href, r.url).href, etag: x.etag, data: x.data }))
+    .filter((x) => new URL(x.href).origin === origin);
+}
 // Every repeating event of a calendar, whatever its dates (those with an RRULE): a server's own working out of repeats
 // for a stretch of time can miss some (R's Radicale: a yearly birthday showed its first year only), so the app works
 // them out itself from these. Only the repeating ones are sent, so it stays small.

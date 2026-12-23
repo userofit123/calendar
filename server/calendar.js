@@ -17,7 +17,7 @@ import { parseIcs, upcoming } from "./ics.js";
 import { fold, newEvent, changeEvent, removeEvent, repeatOf, REPEATS } from "./icsEdit.js";
 import { guard, body, bodyJson } from "./net.js";
 import { findServices, KINDS } from "./services.js";
-import { probe, listCalendars, calendarObjects, repeatingObjects, getObject, putObject, deleteObject } from "./caldav.js";
+import { probe, listCalendars, calendarObjects, repeatingObjects, wholeCalendar, getObject, putObject, deleteObject } from "./caldav.js";
 import { COUNTRIES, OTHER, suggestCountry } from "./holidays.js";
 import { joinCalendar, splitForImport } from "./icsFile.js";
 import { secretBox } from "./secrets.js";
@@ -32,7 +32,7 @@ const colorIn = (c) => (typeof c === "string" && HEX.test(c) ? c.toLowerCase() :
 const MAX_SOURCES = 30, MAX_EVENTS = 3000, MAX_RANGE = 120 * 86400_000;
 const WORK_STEPS = 1_000_000, WORK_MS = 1500; // working out repeats, for all of one person's calendars together
 // One calendar may take SOURCE_MS to answer; what was read is kept LINK_MS (links) or RANGED_MS (CalDAV, Priore), a failure FAIL_MS.
-const REPEAT_MS = 10 * 60_000, SOURCE_MS = 8000, LINK_MS = 5 * 60_000, RANGED_MS = 2 * 60_000, FAIL_MS = 60_000;
+const WHOLE_MS = 2 * 60_000, REPEAT_MS = 10 * 60_000, SOURCE_MS = 8000, LINK_MS = 5 * 60_000, RANGED_MS = 2 * 60_000, FAIL_MS = 60_000;
 const newId = () => crypto.randomBytes(6).toString("base64url");
 const hash = (s) => crypto.createHash("sha256").update(String(s)).digest();
 const host = (u) => { try { return new URL(u).host; } catch { return ""; } };
@@ -222,7 +222,27 @@ export function createCalendar(dir, opts = {}) {
   // worked out here (a server can miss repeats in later years: R's yearly birthdays showed their first year only).
   // The repeating ones are kept a while (REPEAT_MS) and read again after any change made through Calendar.
   const repeating = new Map(); // `${user}:${source}` → { at, list }
+  const whole = new Map(); // `${user}:${source}` → { at, list } (a whole calendar), or false: too big, read by stretches
   async function davObjects(u, src, from, to, fresh = false) {
+    // the whole calendar, read once and kept a while (WHOLE_MS) for every stretch of days: scrolling asks it nothing
+    // new (one read at a time: the stretches asked for meanwhile wait for the same one)
+    const k0 = `${u}:${src.id}`;
+    let w = whole.get(k0);
+    if (w !== false) {
+      if (!w?.list || fresh || Date.now() - w.at > WHOLE_MS) {
+        if (!w?.job || fresh) {
+          const job = wholeCalendar(request, src.url, { user: src.dav.user, pass: src.dav.pass }, tls(src));
+          w = { ...(w ?? {}), job }; whole.set(k0, w);
+          job.then((list) => { if (whole.get(k0)?.job === job) whole.set(k0, { at: Date.now(), list }); },
+            (e) => { if (whole.get(k0)?.job !== job) return; if (/too big/.test(e?.message ?? "")) whole.set(k0, false); else whole.delete(k0); });
+          if (whole.size > 200) whole.delete(whole.keys().next().value);
+        }
+        // (any trouble: by stretches of time, as before, which also finds a calendar server that moved)
+        try { await w.job; } catch {}
+        w = whole.get(k0);
+      }
+      if (w?.list) return w.list;
+    }
     const ranged = await davRanged(u, src, from, to);
     const k = `${u}:${src.id}`;
     let r = repeating.get(k);
@@ -264,11 +284,11 @@ export function createCalendar(dir, opts = {}) {
   // this month in the app and every calendar widget, so they share one copy; other months are read on their own.
   const kept = new Map(); // `${user}:${source}:…` → { at, value, error, job, started }
   const KEPT_MAX = 300;
-  const forget = (u, id) => { for (const k of [...kept.keys()]) if (k.startsWith(`${u}:${id}:`)) kept.delete(k); repeating.delete(`${u}:${id}`); };
+  const forget = (u, id) => { for (const k of [...kept.keys()]) if (k.startsWith(`${u}:${id}:`)) kept.delete(k); repeating.delete(`${u}:${id}`); whole.delete(`${u}:${id}`); };
   // Something on the calendar changed through Calendar: it is read again, but what was read before still shows until
   // the new copy is in (so a list doesn't lose half its events, and its place, for a moment). Its look waits for it.
   // (its repeating events too, read again with it: a deleted series stayed on screen for 10 minutes, R)
-  const stale = (u, id) => { for (const [k, c] of kept) if (k.startsWith(`${u}:${id}:`)) { c.at = 0; c.stale = true; } repeating.delete(`${u}:${id}`); };
+  const stale = (u, id) => { for (const [k, c] of kept) if (k.startsWith(`${u}:${id}:`)) { c.at = 0; c.stale = true; } repeating.delete(`${u}:${id}`); whole.delete(`${u}:${id}`); };
   function keep(k, freshMs, loader, force = false) {
     let c = kept.get(k);
     if (!c) { c = { at: 0, value: null, error: null, job: null, started: 0 }; kept.set(k, c); while (kept.size > KEPT_MAX) kept.delete(kept.keys().next().value); }
@@ -278,7 +298,13 @@ export function createCalendar(dir, opts = {}) {
       // A newer copy of one already read (it expired, or Refresh asked for it): the look waits for it and lists it as
       // pending until it is in (land() clears this), so a new event shows on this look and not on the one after.
       if (c.value != null) c.stale = true;
-      const land = (value, error) => { if (c.started !== started) return; c.at = Date.now(); c.error = error; c.stale = false; if (!error) c.value = value; };
+      // (one slow answer or one missed connection isn't "Couldn't read" (R): it is asked again at once, and only a
+      // second miss in a row is told; a refusal, like a wrong password, is told at once)
+      const land = (value, error) => {
+        if (c.started !== started) return;
+        if (error && passing(error) && !c.missed) { c.missed = true; c.at = 0; c.error = null; c.stale = false; return; }
+        c.missed = !!error; c.at = Date.now(); c.error = error; c.stale = false; if (!error) c.value = value;
+      };
       const run = loader().then((v) => land(v, null), (e) => land(null, e));
       c.job = new Promise((resolve) => {
         const t = setTimeout(() => { if (c.started === started && c.at < started) land(null, slow()); resolve(); }, sourceMs);
@@ -288,6 +314,8 @@ export function createCalendar(dir, opts = {}) {
     return c;
   }
   const slow = () => Object.assign(new Error("didn't answer in time"), { reason: "timeout" });
+  // what can pass by itself: too slow, not reached, the server's own trouble (5xx)
+  const passing = (e) => { const r = reason(e); return r === "timeout" || r === "unreachable" || r === "server-error"; };
   // The home window, in whole UTC days so it stays the same all day.
   const home = (now = Date.now()) => { const d = Math.floor(now / 86400_000) * 86400_000; return [d - 44 * 86400_000, d + 76 * 86400_000]; };
 

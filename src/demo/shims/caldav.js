@@ -24,6 +24,7 @@ export async function calendarObjects(request, url) {
 }
 export async function calendarText(request, url) { return (await calendarObjects(request, url)).map((x) => x.data).join("\r\n"); }
 export async function repeatingObjects(request, url) { return (await calendarObjects(request, url)).filter((x) => /\bRRULE[:;]/.test(x.data)); }
+export async function wholeCalendar(request, url) { return calendarObjects(request, url); }
 export async function getObject(request, url) { const o = store[url]; if (!o) throw missing(); return { etag: o.etag, data: o.data }; }
 export async function putObject(request, url, ics, want) {
   const o = store[url];

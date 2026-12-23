@@ -369,8 +369,12 @@ test("a calendar that can't be read says why: sign-in, not found, free/busy, not
   const dir = withSources([k("ok", "/ok.ics"), k("lock", "/demo/cal/"), k("gone", "/gone.ics"), k("fb", "/fb.ics"), k("page", "/page"), k("slow", "/slow.ics"), k("err", "/err.ics")]);
   const cal = createCalendar(dir, { dockerHost: "", lookup, sourceMs: 300 });
   try {
-    const r = await cal.events("me", Date.now() - DAYMS, Date.now() + 5 * DAYMS);
+    let r = await cal.events("me", Date.now() - DAYMS, Date.now() + 5 * DAYMS);
     assert.deepEqual(r.events.map((e) => e.title), ["Fine"]);
+    // a refusal is told at once; too slow or the server's own trouble only when it happens again (R: no false alarms)
+    assert.deepEqual(Object.fromEntries(r.failed.map((f) => [f.id, f.error])), { lock: "login", gone: "not-found", fb: "freebusy", page: "not-calendar" });
+    assert.deepEqual(r.pending.sort(), ["err", "slow"]);
+    r = await cal.events("me", Date.now() - DAYMS, Date.now() + 5 * DAYMS);
     assert.deepEqual(Object.fromEntries(r.failed.map((f) => [f.id, f.error])), { lock: "login", gone: "not-found", fb: "freebusy", page: "not-calendar", slow: "timeout", err: "server-error" });
     // the calendars sheet gets the same reasons
     const list = await call(cal, "GET /api/calendar/sources", req(null));
@@ -599,6 +603,8 @@ test("CalDAV: a repeating event shows every year even when the server leaves it 
     // the server's own repeats: the birthday only in 2025; asked for the repeating ones, it gives them
     if (/prop-filter name="RRULE"/.test(body)) return res.end(ms([["/demo/bd/bd.ics", bday]]));
     const start = /start="(\d{4})/.exec(body)?.[1];
+    // read whole: too big (as a big calendar can be), so read by stretches of time, where the server leaves repeats out
+    if (!start) return res.end("x".repeat(3_100_000));
     return res.end(ms([...(start === "2025" ? [["/demo/bd/bd.ics", bday]] : []), ...(start === "2027" ? [["/demo/bd/x.ics", one]] : [])]));
   });
   const dir = tmp();

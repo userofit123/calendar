@@ -358,6 +358,10 @@ async function refresh() {
   else if (failed.value.length) toast("Couldn't refresh every calendar", { message: `${failed.value.map((f) => f.name).join(", ")} couldn't be read. See why under Calendars.`, level: "warn" });
 }
 const failedOf = (s) => failed.value.find((f) => f.id === s.id);
+// the note about calendars that can't be read can be hidden (R); it shows again when another calendar can't be read,
+// and while any can't, the sidebar's button has a yellow dot, where each one says why
+const failKey = computed(() => failed.value.map((f) => f.id).sort().join(","));
+const hidFail = ref("");
 const why = ref(null); // the calendar whose reason is open in the side
 function showWhy() { const f = failed.value[0]; if (!f) return; why.value = f.id; if (narrow.value) sideOpen.value = true; else sideShown.value = true; }
 // Live: a change made through Calendar (here, in a widget, or on another device) shows at once; a change made
@@ -1448,7 +1452,7 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
     <Transition name="fade"><div v-if="sideOpen" class="cal-scrim side-scrim" @click="sideOpen = false" @touchmove.prevent></div></Transition>
     <div class="cal-body">
     <header ref="barEl" class="cal-bar" :class="{ two: barTwo }" :style="appShift" @touchstart.passive="pullStart" @touchmove="pullMove" @touchend="pullEnd" @touchcancel="pullEnd">
-      <button class="ib sm cal-sidebtn" :class="{ on: sideOn }" :aria-label="sideOn ? 'Hide the sidebar' : 'Show the sidebar'" :data-tip="sideOn ? 'Hide the sidebar' : 'Show the sidebar'" :aria-expanded="sideOn" @click="toggleSide"><Icon name="sidebar" :size="18" /></button>
+      <button class="ib sm cal-sidebtn" :class="{ on: sideOn, warn: failed.length > 0 }" :aria-label="sideOn ? 'Hide the sidebar' : 'Show the sidebar'" :data-tip="sideOn ? 'Hide the sidebar' : 'Show the sidebar'" :aria-expanded="sideOn" @click="toggleSide"><Icon name="sidebar" :size="18" /></button>
       <!-- the week review, in every view: right after the sidebar's button (R) -->
       <button v-if="sources?.length" class="ib sm cal-wrev" :class="{ new: !!weekReviewEl?.note }" :aria-label="weekReviewEl?.note ? `${weekReviewEl.note}. Review this week` : 'Review this week'" :data-tip="weekReviewEl?.note || 'Week review'" @click="reviewWeek"><Icon name="plan" :size="17" /></button>
       <button class="btn plain sm cal-today" :class="{ here: atToday }" data-tip="Shortcut: T" @click="goToday">Today</button>
@@ -1492,9 +1496,10 @@ onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydo
         @touchstart.passive="swipeStart($event); pullStart($event); $event.target.closest('.mg-head') || monthSwipe.onStart($event)" @touchmove="pullMove($event); holding() || monthSwipe.onMove($event)" @touchend="swipeEnd($event); pullEnd(); monthSwipe.onEnd()" @touchcancel="pullEnd(); monthSwipe.onEnd()" @wheel="wheel">
         <p v-if="state === 'off' && savedCopy" class="cal-note bad"><Icon name="server" :size="16" /><template v-if="pastSaved">Can't reach your calendar server. This device keeps a copy of last month to next month only.</template><template v-else>Can't reach your calendar server. Showing the copy saved on this device {{ savedWhen }}. You can make changes once it's back.</template><button class="btn ghost sm cal-note-btn" :disabled="retrying" @click="retryNow">{{ retrying ? "Trying…" : "Try again" }}</button></p>
         <p v-else-if="state === 'off'" class="cal-note bad"><Icon name="server" :size="16" />Can't reach the calendar server, so your calendars can't load.<button class="btn ghost sm cal-note-btn" :disabled="retrying" @click="retryNow">{{ retrying ? "Trying…" : "Try again" }}</button></p>
-        <p v-else-if="failed.length" class="cal-note"><Icon name="info" :size="16" class="cal-warn" />
+        <p v-else-if="failed.length && failKey !== hidFail" class="cal-note has-x"><Icon name="info" :size="16" class="cal-warn" />
           <span>Couldn't read {{ failed.map((f) => f.name).join(", ") }}.</span>
-          <button class="btn ghost sm" @click="showWhy">See why</button></p>
+          <button class="btn ghost sm" @click="showWhy">See why</button>
+          <button class="ib sm cal-note-x" aria-label="Hide this note" data-tip="Hide" @click="hidFail = failKey"><Icon name="close" :size="16" /></button></p>
         <div v-if="sources && !sources.length && state === 'ok'" class="cal-first">
           <Icon name="calendar" :size="28" />
           <h3>Add your first calendar</h3>
