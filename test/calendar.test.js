@@ -192,6 +192,53 @@ test("an event's place must be one .ics right inside its calendar's folder, and 
   } finally { s.srv.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("a deleted repeating event is gone from the calendar at once, not 10 minutes later (R)", async () => {
+  const PW = "Basic " + Buffer.from("demo:pw").toString("base64");
+  const files = new Map([["/demo/ev/sam.ics", "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:sam\r\nDTSTART:20250101T060000Z\r\nDTEND:20250101T063000Z\r\nRRULE:FREQ=YEARLY\r\nSUMMARY:Sam\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"]]);
+  const ms = () => `<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">${[...files].map(([p, d]) => `<d:response><d:href>${p}</d:href><d:propstat><d:prop><d:getetag>"1"</d:getetag><c:calendar-data>${d}</c:calendar-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>`).join("")}</d:multistatus>`;
+  const s = await server((q, res) => {
+    if (q.headers.authorization !== PW) { res.writeHead(401); return res.end(); }
+    const f = files.get(q.url);
+    if (q.method === "REPORT") { res.writeHead(207, { "content-type": "application/xml" }); return res.end(ms()); }
+    if (q.method === "GET") { if (!f) { res.writeHead(404); return res.end(); } res.writeHead(200, { etag: '"1"', "content-type": "text/calendar" }); return res.end(f); }
+    if (q.method === "DELETE") { files.delete(q.url); res.writeHead(204); return res.end(); }
+    res.writeHead(405); res.end();
+  });
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, "calendar.json"), JSON.stringify({ holidaysChosen: true, sources: [
+    { id: "e", kind: "dav", name: "Events", color: 0, url: s.base + "/demo/ev/", dav: { server: null, user: "demo", pass: "pw" } }] }));
+  const cal = createCalendar(dir, { dockerHost: "", lookup });
+  const look = async () => (await call(cal, "GET /api/calendar/events", req(null), `?from=${Date.UTC(2027, 0, 1)}&to=${Date.UTC(2027, 1, 1)}&tz=UTC&wait=9000`)).body.events;
+  try {
+    const [ev] = await look();
+    assert.equal(ev?.title, "Sam");
+    const d = await call(cal, "DELETE /api/calendar/event", req({ src: "e", ref: ev.ref, uid: ev.uid, rid: ev.rid, scope: "all" }));
+    assert.equal(d.status, 200);
+    assert.deepEqual(await look(), [], "gone at once");
+    // deleting it again: it isn't there, said as that
+    const again = await call(cal, "DELETE /api/calendar/event", req({ src: "e", ref: ev.ref, uid: ev.uid, rid: ev.rid, scope: "all" }));
+    assert.deepEqual([again.status, again.body.error], [404, "not-found"]);
+  } finally { s.srv.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a delete the calendar server refuses says so, with its answer, not that it isn't answering (R)", async () => {
+  const s = await server((q, res) => {
+    if (q.method === "GET") { res.writeHead(200, { etag: '"v1"', "content-type": "text/calendar" }); res.end(newIcs("u1", eventInput({ title: "x", at: 0, end: 0 }))); return; }
+    res.writeHead(q.url.includes("gone") ? 404 : 405); res.end();
+  });
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, "calendar.json"), JSON.stringify({ holidaysChosen: true, sources: [
+    { id: "h", kind: "dav", name: "Home", color: 0, url: s.base + "/demo/home/", dav: { server: null, user: "demo", pass: "pw" } }] }));
+  const cal = createCalendar(dir, { dockerHost: "", lookup });
+  const warn = console.warn; console.warn = () => {};
+  try {
+    const r = await call(cal, "DELETE /api/calendar/event", req({ src: "h", ref: { href: s.base + "/demo/home/x.ics", etag: '"v1"' } }));
+    assert.deepEqual([r.status, r.body.error, r.body.status], [502, "refused", 405]);
+    const g = await call(cal, "DELETE /api/calendar/event", req({ src: "h", ref: { href: s.base + "/demo/home/gone.ics", etag: '"v1"' } }));
+    assert.deepEqual([g.status, g.body.error], [404, "not-found"]);
+  } finally { console.warn = warn; s.srv.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("a feed: what it sends is kept apart, and a change made while it sends isn't lost", async () => {
   const dir = tmp();
   const cal = createCalendar(dir, { dockerHost: "", lookup });

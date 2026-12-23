@@ -137,9 +137,11 @@ export async function calendarText(request, url, creds, from, to, opts = {}) {
 // ---- Writing: one event (an .ics file in the calendar's folder) ----
 // Redirects are not followed (the password goes only where it was asked). A 412 means the event changed elsewhere.
 async function one(request, url, method, body, headers, creds, opts) {
-  const r = await request(url, { method, body, headers, keys: auth(creds?.user, creds?.pass), hops: 0, ...opts });
+  // (a change can take a server a while, e.g. one that keeps a history of every change: 30 s, not the usual 12)
+  const r = await request(url, { method, body, headers, keys: auth(creds?.user, creds?.pass), hops: 0, time: 30_000, ...opts });
   if (r.status === 401 || r.status === 403) throw login();
   if (r.status === 412) throw Object.assign(new Error("it changed"), { status: 412, changed: true });
+  if (r.status === 404 || r.status === 410) throw Object.assign(new Error("not there"), { status: r.status, notFound: true });
   if (r.status < 200 || r.status >= 300) throw Object.assign(new Error(`answered ${r.status}`), { status: r.status });
   return { etag: r.headers?.etag ?? null, body: r.body };
 }

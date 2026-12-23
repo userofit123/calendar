@@ -300,7 +300,16 @@ async function loadNow(fresh) {
       const rs = await Promise.all(rangePieces(from, to).map(([a, b]) => call(`calendar/events?from=${a}&to=${b}&tz=${tz}${doneParam()}&wait=${round ? 9000 : 700}${fresh && !round ? "&now" : ""}`)));
       if (n !== asked) return false;
       const r = rs[0];
-      put(events, rs.length > 1 ? joinPieces(rs.map((x) => x.events)) : r.events);
+      let got = rs.length > 1 ? joinPieces(rs.map((x) => x.events)) : r.events;
+      // A calendar still being read for these days (a new stretch while scrolling, Priore's tasks most often) isn't in
+      // this answer yet: what it showed stays until its new copy is in, so nothing already on screen goes (R)
+      const reading = new Set(rs.flatMap((x) => x.pending ?? []));
+      if (reading.size) {
+        const was = [...(fromCache(from, to) ?? []), ...events.value].filter((e) => reading.has(e.src) && (e.end ?? e.at) >= from && e.at < to);
+        const key = (e) => `${e.src}|${e.uid ?? ""}|${e.at}|${e.title}`, seen = new Set(got.map(key));
+        got = [...got, ...was.filter((e) => !seen.has(key(e)) && seen.add(key(e)))].sort((x, y) => x.at - y.at);
+      }
+      put(events, got);
       put(failed, rs.length > 1 ? [...new Map(rs.flatMap((x) => x.failed ?? []).map((f) => [f.id, f])).values()] : r.failed);
       put(sources, r.sources); put(pending, [...new Set(rs.flatMap((x) => x.pending ?? []))]); state.value = "ok";
       offline.value = false; misses = 0; clearTimeout(retryT);

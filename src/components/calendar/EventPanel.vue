@@ -241,7 +241,7 @@ async function save(scope) {
       ev: { ...props.ev, title: x.title, where: x.where, notes: x.notes, allDay: x.allDay, src: body.to ?? x.src, at: start,
         end: body.end ?? fromKey(body.endDay), color: x.color || props.ev.color } });
   }
-  catch (e) { err.value = MSG[e.data?.error] ?? "Couldn't save it. Try again."; }
+  catch (e) { err.value = msgOf(e, "save"); }
   finally { busy.value = false; }
 }
 async function remove(scope) {
@@ -253,14 +253,18 @@ async function remove(scope) {
   ask.value = null;
   busy.value = true;
   try { await call("calendar/event", { method: "DELETE", body: { src: props.ev.src, ref: props.ev.ref, uid: props.ev.uid, rid: props.ev.rid, scope: props.ev.rep ? scope : "all" } }); emit("close", true); }
-  catch (e) { err.value = MSG[e.data?.error] ?? "Couldn't delete it. Try again."; }
+  catch (e) { err.value = msgOf(e, "delete"); }
   finally { busy.value = false; }
 }
+// what went wrong, in words; the server's own answer by its number when it refused (so the reason can be looked up)
+const msgOf = (e, verb) => MSG[e.data?.error] ?? (e.data?.error === "refused" && e.data?.status
+  ? `The calendar server refused to ${verb} it (it answered ${e.data.status}).` : `Couldn't ${verb} it. Try again.`);
 const MSG = {
   changed: "It was changed somewhere else since you opened it. Close it and open it again.",
   "not-found": "It isn't there any more. Close it; the calendar shows what is there now.",
   login: "The calendar server refused the password. Check it under Add or change calendars.",
   unreachable: "The calendar server isn't answering.",
+  timeout: "The calendar server took too long to answer. It may still have done it: the calendar shows what is there now.",
   "read-only": "That calendar can't be changed from here.",
   exists: "That calendar already has this event.",
 };

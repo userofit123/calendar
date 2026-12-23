@@ -260,7 +260,8 @@ export function createCalendar(dir, opts = {}) {
   const forget = (u, id) => { for (const k of [...kept.keys()]) if (k.startsWith(`${u}:${id}:`)) kept.delete(k); repeating.delete(`${u}:${id}`); };
   // Something on the calendar changed through Calendar: it is read again, but what was read before still shows until
   // the new copy is in (so a list doesn't lose half its events, and its place, for a moment). Its look waits for it.
-  const stale = (u, id) => { for (const [k, c] of kept) if (k.startsWith(`${u}:${id}:`)) { c.at = 0; c.stale = true; } };
+  // (its repeating events too, read again with it: a deleted series stayed on screen for 10 minutes, R)
+  const stale = (u, id) => { for (const [k, c] of kept) if (k.startsWith(`${u}:${id}:`)) { c.at = 0; c.stale = true; } repeating.delete(`${u}:${id}`); };
   function keep(k, freshMs, loader, force = false) {
     let c = kept.get(k);
     if (!c) { c = { at: 0, value: null, error: null, job: null, started: 0 }; kept.set(k, c); while (kept.size > KEPT_MAX) kept.delete(kept.keys().next().value); }
@@ -528,8 +529,14 @@ export function createCalendar(dir, opts = {}) {
       return /^[^/\\]+\.ics$/i.test(name) && !name.split(/[/\\]/).includes(".."); // one name, no folder above it
     } catch { return false; }
   };
-  const writeErr = (res, send, e) => send(res, e.changed ? 409 : e.notFound ? 404 : e.bad ? 400 : e.login ? 422 : 502,
-    { error: e.changed ? "changed" : e.notFound ? "not-found" : e.bad ? "bad-request" : e.login ? "login" : "unreachable" });
+  // What went wrong, as it was (R: a delete said "isn't answering" though the server had answered): the server's own
+  // answer (its number), too slow, or truly not reached; and a line in the server's log, for when the reason matters.
+  const writeErr = (res, send, e) => {
+    const code = e.changed ? "changed" : e.notFound ? "not-found" : e.bad ? "bad-request" : e.login ? "login"
+      : /in time/.test(e?.message ?? "") ? "timeout" : e?.status ? "refused" : "unreachable";
+    if (!e.changed && !e.bad) console.warn(`calendar: a change couldn't be saved (${code}${e?.status ? " " + e.status : ""}): ${e?.message ?? e}`);
+    send(res, e.changed ? 409 : e.notFound ? 404 : e.bad ? 400 : e.login ? 422 : 502, { error: code, ...(e?.status ? { status: e.status } : {}) });
+  };
   // How a change applies to a repeating event, and which time it was made on (its day, or its moment).
   const scopeOf = (b) => (["one", "following", "all"].includes(b?.scope) ? b.scope : "all");
   const ridOf = (b) => (typeof b?.rid === "string" && DAY_RE.test(b.rid) ? b.rid : Number.isFinite(b?.rid) ? b.rid : null);
