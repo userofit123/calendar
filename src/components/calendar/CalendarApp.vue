@@ -371,7 +371,7 @@ onBeforeUnmount(() => { clearInterval(every); document.removeEventListener("visi
 // The calendars in groups by where they come from, in the order of the tabs that add them (Settings > Calendars:
 // a calendar server, holidays, a web link, Priore, other apps), each group in the order its calendars were put in.
 const MODES = [["light", "Light", "sun"], ["dark", "Dark", "moon"], ["auto", "Auto: like the device", "auto"], ["schedule", "By the clock", "clock"]];
-const GROUPS = [["dav", "Calendar server"], ["holiday", "Holidays"], ["ics", "Web links"], ["focus", "Priore"], ["feed", "Other apps"]];
+const GROUPS = [["dav", "Calendar server"], ["holiday", "Holidays"], ["ics", "Web links"], ["upload", "Uploaded files"], ["focus", "Priore"], ["feed", "Other apps"]];
 const groupOf = (s) => { const i = GROUPS.findIndex(([k]) => k === s.kind); return i < 0 ? GROUPS.length : i; };
 const shownSources = computed(() => (sources.value ?? []).map((s, i) => [s, i]).sort((a, b) => groupOf(a[0]) - groupOf(b[0]) || a[1] - b[1]).map(([s]) => s));
 // The calendars' order (a day's whole-day events show in it): rows dragged into place in the sidebar.

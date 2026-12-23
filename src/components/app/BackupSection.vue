@@ -16,10 +16,13 @@ const load = async () => { try { sources.value = (await call("calendar/sources")
 onMounted(load);
 const exportable = computed(() => sources.value.filter((s) => s.kind !== "focus"));
 const writable = computed(() => sources.value.filter((s) => s.writable));
-const target = ref("");
-const intoId = computed(() => (writable.value.some((s) => s.id === target.value) ? target.value : writable.value[0]?.id ?? ""));
+// where a file's events go: a calendar of their own, named after the file (R: on its own switch, removable), unless
+// one of the calendars on a calendar server is picked
+const target = ref("own");
+const intoId = computed(() => (writable.value.some((s) => s.id === target.value) ? target.value : "own"));
+const intoChoices = computed(() => [["own", "A calendar of its own"], ...writable.value.map((s) => [s.id, s.name])]);
 const say = (k, text, bad = false) => { msg.value = { ...msg.value, [k]: { text, bad } }; };
-const ERR = { login: "The calendar server refused the password.", "not-calendar": "That file isn't a calendar (.ics) file.", empty: "There are no events in that file.",
+const ERR = { "too-many": "You have as many calendars as Calendar holds (30). Remove one first.", login: "The calendar server refused the password.", "not-calendar": "That file isn't a calendar (.ics) file.", empty: "There are no events in that file.",
   unreachable: "The calendar server isn't answering.", timeout: "The calendar took too long to answer." };
 
 async function exportOne(s) {
@@ -39,9 +42,15 @@ async function importInto(file, into) {
 async function pickImport(ev) {
   const file = ev.target.files?.[0];
   ev.target.value = "";
-  if (!file || !intoId.value) return;
+  if (!file) return;
   busy.value = "import"; say("import", "");
-  try { say("import", await importInto(file, intoId.value)); }
+  try {
+    if (intoId.value === "own") {
+      const r = await call("calendar/upload", { method: "POST", body: { name: file.name, ics: await readFile(file) } });
+      say("import", `${r.count} ${r.count === 1 ? "event" : "events"} added as the calendar "${r.source.name}". It's under Uploaded files, with its own switch.`);
+      load();
+    } else say("import", await importInto(file, intoId.value));
+  }
   catch (e) { say("import", e.big ? "That file is too big (5 MB at most)." : ERR[e.data?.error] ?? "Couldn't add the events. Try again.", true); }
   finally { busy.value = ""; }
 }
@@ -152,15 +161,12 @@ const intoName = computed(() => writable.value.find((s) => s.id === intoId.value
 
       <section class="set-sec" aria-labelledby="bk-in">
         <h3 id="bk-in">Add events from a file</h3>
-        <p v-if="!writable.length" class="muted set-note">Events can go into a calendar from a calendar server. Add one under Calendars first.</p>
-        <template v-else>
-          <p class="muted set-note">The events of an .ics file from another calendar app go into one of your calendars. Events already there are left as they are.</p>
-          <div class="set-acts">
-            <SelectBox v-if="writable.length > 1" v-model="target" :options="writable.map((s) => [s.id, s.name])" :placeholder="intoName" label="Into which calendar" />
-            <label class="btn tonal sm bk-file" :class="{ off: !!busy }"><Icon name="upload" :size="15" />{{ busy === "import" ? "Adding…" : "Choose a file" }}<input type="file" accept=".ics,text/calendar" :disabled="!!busy" @change="pickImport" /></label>
-          </div>
-          <p v-if="msg.import?.text" :class="msg.import.bad ? 'err' : 'muted set-note'" role="status">{{ msg.import.text }}</p>
-        </template>
+        <p class="muted set-note">The events of an .ics file from another calendar app. On their own, they're a calendar named after the file, with its own switch, that you can remove with all its events. Or put them into a calendar on your calendar server, where they can be changed.</p>
+        <div class="set-acts">
+          <SelectBox v-if="writable.length" v-model="target" :options="intoChoices" label="Where they go" />
+          <label class="btn tonal sm bk-file" :class="{ off: !!busy }"><Icon name="upload" :size="15" />{{ busy === "import" ? "Adding…" : "Choose a file" }}<input type="file" accept=".ics,text/calendar" :disabled="!!busy" @change="pickImport" /></label>
+        </div>
+        <p v-if="msg.import?.text" :class="msg.import.bad ? 'err' : 'muted set-note'" role="status">{{ msg.import.text }}</p>
       </section>
     </template>
   </div>

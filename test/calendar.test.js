@@ -192,6 +192,25 @@ test("an event's place must be one .ics right inside its calendar's folder, and 
   } finally { s.srv.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("an uploaded file is a calendar of its own: it shows, switches off, and removing it removes its events (R)", async () => {
+  const dir = tmp();
+  const cal = createCalendar(dir, { dockerHost: "", lookup });
+  const ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:x1\r\nDTSTART;VALUE=DATE:20270312\r\nSUMMARY:Trip\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:x2\r\nDTSTART:20270315T100000Z\r\nDTEND:20270315T110000Z\r\nSUMMARY:Flight\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+  const look = async () => (await call(cal, "GET /api/calendar/events", req(null), `?from=${Date.UTC(2027, 2, 1)}&to=${Date.UTC(2027, 3, 1)}&tz=UTC`)).body;
+  try {
+    assert.equal((await call(cal, "POST /api/calendar/upload", req({ name: "x.txt", ics: "hello" }))).body.error, "not-calendar");
+    const up = (await call(cal, "POST /api/calendar/upload", req({ name: "Spain trip.ics", ics }))).body;
+    assert.deepEqual([up.count, up.source.name, up.source.kind, up.source.writable], [2, "Spain trip", "upload", false]);
+    assert.deepEqual((await look()).events.map((e) => e.title).sort(), ["Flight", "Trip"]);
+    await call(cal, "PATCH /api/calendar/sources", req({ hidden: true }), `?id=${up.source.id}`);
+    assert.equal((await look()).events.length, 0, "switched off");
+    await call(cal, "PATCH /api/calendar/sources", req({ hidden: false }), `?id=${up.source.id}`);
+    assert.equal((await call(cal, "DELETE /api/calendar/sources", req(null), `?id=${up.source.id}`)).status, 200);
+    const r = await look();
+    assert.deepEqual([r.events.length, r.sources.length], [0, 0], "removed with its events");
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("the switches over the calendars hide them without changing each calendar's own switch (R)", async () => {
   const PW = "Basic " + Buffer.from("demo:pw").toString("base64");
   const ev = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:a\r\nDTSTART:20270110T090000Z\r\nDTEND:20270110T100000Z\r\nSUMMARY:Standup\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";

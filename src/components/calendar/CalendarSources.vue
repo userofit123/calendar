@@ -32,7 +32,9 @@ async function patch(s, body) {
 }
 const sure = ref(null);
 async function remove(s) {
-  if (sure.value !== s.id) { sure.value = s.id; return; }
+  // an uploaded file's calendar: asked in a window, since its events go with it and can't come back but by the file
+  if (s.kind === "upload") { if (!(await ask(`Remove "${s.name}"?`, "Its events are removed from Calendar. The file you uploaded isn't changed.", "Remove"))) return; }
+  else if (sure.value !== s.id) { sure.value = s.id; return; }
   await call(`calendar/sources?id=${encodeURIComponent(s.id)}`, { method: "DELETE" }).catch(() => {});
   data.value.sources = list.value.filter((x) => x !== s);
   sure.value = null;

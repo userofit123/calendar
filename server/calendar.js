@@ -4,6 +4,8 @@
 //   holiday  one of the public holiday lists in holidays.js: read only, picked by switches.
 //   focus    tasks with a due date from Priore (app.priore.app) through its API key: read only.
 //   feed     events another app sends here (POST /api/calendar/feed with the calendar's own key): read only.
+//   upload   the events of an .ics file put in once (POST /api/calendar/upload), named after the file: read only;
+//            removing it removes them all.
 // Everything secret (addresses, passwords, keys) stays in calendar.json / calendar-<id>.json; the browser gets names,
 // (what a feed sent is kept apart, in calendar-feeds/<user>.<id>.ics, so calendar.json stays small: it is read on every request)
 // colours and hosts. The CalDAV servers are found among Docker's containers (services.js) and their addresses come only
@@ -145,7 +147,7 @@ export function createCalendar(dir, opts = {}) {
   // time zone) the first time they open the calendar.
   // Switches over the calendars (R): all of them, and each kind (calendar server, holidays, web links, Priore, other
   // apps). Off hides them (and their reminders) without changing each calendar's own switch, which comes back as it was.
-  const KINDS = ["dav", "holiday", "ics", "focus", "feed"];
+  const KINDS = ["dav", "holiday", "ics", "focus", "feed", "upload"];
   const offOf = (store) => ({ all: !!store.off?.all, kinds: (store.off?.kinds ?? []).filter((k) => KINDS.includes(k)) });
   const muted = (store, s) => !!store.off?.all || !!store.off?.kinds?.includes(s.kind);
   function read(u) {
@@ -159,8 +161,8 @@ export function createCalendar(dir, opts = {}) {
   // What the browser sees of a calendar: never its address (only the host), password or key.
   // problem: why it couldn't be read the last time it was (see reason() below), so the calendars sheet can say.
   const shown = (x, u) => ({ id: x.id, kind: x.kind, name: x.name, color: x.color, hidden: !!x.hidden, problem: u ? problems.get(`${u}:${x.id}`) : undefined,
-    host: x.kind === "holiday" || x.kind === "feed" ? undefined : host(x.url), holiday: x.holiday, server: x.dav?.server ?? (x.dav?.address ? `addr:${x.dav.address}` : undefined),
-    writable: x.kind === "dav", hasKey: x.kind === "focus" ? !!x.key : undefined, received: x.kind === "feed" ? x.feed?.at ?? null : undefined });
+    host: x.kind === "holiday" || x.kind === "feed" || x.kind === "upload" ? undefined : host(x.url), holiday: x.holiday, server: x.dav?.server ?? (x.dav?.address ? `addr:${x.dav.address}` : undefined),
+    writable: x.kind === "dav", hasKey: x.kind === "focus" ? !!x.key : undefined, received: x.kind === "feed" ? x.feed?.at ?? null : x.kind === "upload" ? x.at ?? null : undefined });
 
   // ---- Calendar servers here ----
   const LOCAL = { insecure: true };
@@ -425,7 +427,7 @@ export function createCalendar(dir, opts = {}) {
         return list;
       }, fresh);
     }
-    if (src.kind === "feed") return { value: feedText(u, src), error: null, job: null };
+    if (src.kind === "feed" || src.kind === "upload") return { value: feedText(u, src), error: null, job: null };
     // a holiday list is read from where that list is now (a list can move to a better source), not the address saved
     const now = src.kind === "holiday" ? HOLIDAYS.find((h) => h.id === src.holiday)?.url : null;
     return keep(`${u}:${src.id}:`, linkMs, () => linkText(now ? { ...src, url: now } : src), fresh);
@@ -695,6 +697,24 @@ export function createCalendar(dir, opts = {}) {
       forget(req.user.id, src.id);
       send(res, 200, { source: shown(src, req.user.id) });
     },
+    // An .ics file's events as a calendar of their own (R), named after the file: { name, ics } → { source, count }.
+    "POST /api/calendar/upload": async (req, res, url, send) => {
+      const b = await bodyJson(req, 6_000_000);
+      const text = typeof b?.ics === "string" ? b.ics : "";
+      if (!/BEGIN:VCALENDAR/.test(text)) return send(res, 400, { error: "not-calendar" });
+      let count;
+      try { count = parseIcs(text).events.length; } catch { return send(res, 400, { error: "not-calendar" }); }
+      if (!count) return send(res, 400, { error: "empty" });
+      const u = req.user.id, now = read(u);
+      if (now.sources.length >= MAX_SOURCES) return send(res, 400, { error: "too-many" });
+      const name = (str(b?.name ?? "", 60).replace(/\.(ics|ical|ifb|icalendar)$/i, "").trim() || "Uploaded events");
+      const s = { id: newId(), kind: "upload", name, color: nextColor(now.sources.length), hidden: false, at: Date.now() };
+      fs.mkdirSync(feedDir, { recursive: true });
+      fs.writeFileSync(feedFile(u, s.id), text);
+      now.sources.push(s); write(u, now);
+      opts.changed?.(u, "calendar");
+      send(res, 200, { source: shown(s, u), count });
+    },
     // The switches over the calendars: { all } and/or { kinds: [the kinds that are off] }.
     "PUT /api/calendar/sources/off": async (req, res, url, send) => {
       const b = await bodyJson(req, 10_000);
@@ -833,7 +853,7 @@ export function createCalendar(dir, opts = {}) {
         if (src.kind === "dav") {
           const now = Date.now(), Y = 365 * 86400_000;
           texts = (await davObjects(u, src, now - 5 * Y, now + 5 * Y)).map((o) => o.data);
-        } else if (src.kind === "feed") texts = [feedText(u, src)];
+        } else if (src.kind === "feed" || src.kind === "upload") texts = [feedText(u, src)];
         else {
           const at = src.kind === "holiday" ? HOLIDAYS.find((h) => h.id === src.holiday)?.url : null;
           texts = [await linkText(at ? { ...src, url: at } : { ...src, pub: !homeOk(u) })];

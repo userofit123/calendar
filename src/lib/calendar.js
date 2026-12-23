@@ -17,7 +17,7 @@ export const PALETTE = [
 // The colours offered, by their number in PALETTE.
 export const PICKS = PALETTE.map((_, i) => i).slice(8);
 // What kind of calendar it is, in a word (the event panel and the calendars sheet).
-export const KIND_LABEL = { dav: "On this server", ics: "Link", holiday: "Holidays", focus: "Priore", feed: "App" };
+export const KIND_LABEL = { dav: "On this server", ics: "Link", holiday: "Holidays", focus: "Priore", feed: "App", upload: "Uploaded file" };
 // A calendar's colour: one of the palette's (a number) or its own ("#rrggbb", from the colour picker).
 // An event's own colour is written as a colour's name (iCalendar's COLOR), one for each colour offered: the names
 // are the nearest to the offered ones, and shown as the offered ones. A name another app wrote shows as itself.
