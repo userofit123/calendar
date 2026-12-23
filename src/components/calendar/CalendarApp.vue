@@ -2,7 +2,7 @@
 import { pickCal } from "../../core/defaultCal.js";
 import WeekReview from "./WeekReview.vue";
 import { zone2, zoneShort, timeIn } from "../../core/zone2.js";
-import { hebrewDays, dimmed, showDone, withDone, doneBy, doneParam } from "../../core/viewPrefs.js";
+import { hebrewDays, dimmed, showTasks, showDone, withDone, doneBy, doneParam } from "../../core/viewPrefs.js";
 import { hebrewDate } from "../../lib/hebrewDate.js";
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { call } from "../../core/server.js";
@@ -285,7 +285,7 @@ const pastSaved = computed(() => !!savedCopy.value && (range.value[1] <= savedCo
 const same = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
 function put(r, v) { if (r === events) v = withDone(v); if (!same(r.value, v)) r.value = v; }
 // done tasks shown or not (Settings): the days drawn again from what was kept
-watch(showDone, () => loadNow(false));
+watch([showTasks, showDone], () => loadNow(false));
 // done tasks moved to when they were done, or back to their due day: asked again (the kept days were the other way)
 watch(doneBy, () => { cache.length = 0; savedTry = 0; loadNow(true); });
 async function loadNow(fresh) {

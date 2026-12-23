@@ -3,7 +3,7 @@ import { onMounted, ref } from "vue";
 import Icon from "../Icon.vue";
 import { useBack } from "../../core/back.js";
 import { theme } from "../../core/theme.js";
-import { showDone, setShowDone, doneBy, setDoneBy, dimPast, setDimPast, hebrewDays, setHebrewDays } from "../../core/viewPrefs.js";
+import { showTasks, setShowTasks, showDone, setShowDone, doneBy, setDoneBy, dimPast, setDimPast, hebrewDays, setHebrewDays } from "../../core/viewPrefs.js";
 
 // Quick settings: the top bar's sliders button, pressed. A small popup under it with what people change often while
 // looking at their calendar (light or dark, completed tasks and where they sit, past events dimmed, Hebrew dates); the
@@ -45,14 +45,18 @@ function keys(e) { if (e.key === "Escape") { e.preventDefault(); e.stopPropagati
         </div>
       </div>
       <label class="qs-row qs-tog">
-        <span class="qs-l">Show completed tasks</span>
-        <input type="checkbox" class="switch" :checked="showDone" @change="setShowDone($event.target.checked)" />
+        <span class="qs-l">Show tasks</span>
+        <input type="checkbox" class="switch" :checked="showTasks" @change="setShowTasks($event.target.checked)" />
       </label>
-      <div class="qs-row qs-sub" :class="{ off: !showDone }">
+      <label class="qs-row qs-tog" :class="{ off: !showTasks }">
+        <span class="qs-l">Show completed tasks</span>
+        <input type="checkbox" class="switch" :disabled="!showTasks" :checked="showDone" @change="setShowDone($event.target.checked)" />
+      </label>
+      <div class="qs-row qs-sub" :class="{ off: !showTasks || !showDone }">
         <span class="qs-l">Show them</span>
         <div class="seg" role="radiogroup" aria-label="Show completed tasks on">
-          <button type="button" role="radio" :disabled="!showDone" :class="{ on: doneBy === 'due' }" :aria-checked="doneBy === 'due'" @click="setDoneBy('due')">On due date</button>
-          <button type="button" role="radio" :disabled="!showDone" :class="{ on: doneBy === 'at' }" :aria-checked="doneBy === 'at'" @click="setDoneBy('at')">When done</button>
+          <button type="button" role="radio" :disabled="!showTasks || !showDone" :class="{ on: doneBy === 'due' }" :aria-checked="doneBy === 'due'" @click="setDoneBy('due')">On due date</button>
+          <button type="button" role="radio" :disabled="!showTasks || !showDone" :class="{ on: doneBy === 'at' }" :aria-checked="doneBy === 'at'" @click="setDoneBy('at')">When done</button>
         </div>
       </div>
       <label class="qs-row qs-tog">
@@ -87,8 +91,8 @@ function keys(e) { if (e.key === "Escape") { e.preventDefault(); e.stopPropagati
 /* how completed tasks show belongs to the switch above it: a step in, and faint while they're hidden */
 .qs-sub { min-height: 36px; padding-inline-start: 12px; }
 .qs-sub .qs-l { color: var(--tx2); font-size: var(--fs-small); }
-.qs-sub.off { opacity: .45; }
-.qs-sub.off button { cursor: default; }
+.qs-sub.off, .qs-tog.off { opacity: .45; }
+.qs-sub.off button, .qs-tog.off, .qs-tog.off .switch { cursor: default; }
 .qs-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--ol); }
 .qs-note { font-size: var(--fs-small); color: var(--tx2); }
 .qs-foot > .btn { margin-inline-end: -8px; } /* (its words line up with the switches above, not its padding) */

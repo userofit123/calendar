@@ -574,6 +574,24 @@ async function quickSettings(p, name) {
   res(a === 0 && b === 0 && panel === 0, `${name}: Esc and a press outside close Quick settings, and the press goes no further`);
 }
 
+// Show tasks (R): off in Quick settings hides every task in the month (done or not) and greys out the completed-task
+// choices; on brings them back (skipped where the month has no tasks)
+async function showTasksToggle(p, name) {
+  const tasks = () => p.locator(".cal-view .mg-ev.task, .cal-view .wg-ev.task, .cal-daylist .dl-ev.task").count();
+  const before = await tasks();
+  if (!before) { console.log(`SKIP ${name}: Show tasks off hides tasks (no tasks this month)`); return; }
+  await p.locator(".cal-quick").click(); await p.waitForTimeout(400);
+  const tog = p.locator(".qs .qs-tog", { hasText: "Show tasks" }).locator("input");
+  await tog.uncheck(); await p.waitForTimeout(1200);
+  const off = await tasks();
+  const greyed = await p.evaluate(() => { const r = [...document.querySelectorAll(".qs .qs-tog")].find((x) => /completed/.test(x.textContent)); return !!r && r.classList.contains("off") && r.querySelector("input").disabled && [...document.querySelectorAll(".qs .qs-sub button")].every((b) => b.disabled); });
+  const kept = await p.evaluate(() => localStorage.getItem("calendar:show-tasks"));
+  await tog.check(); await p.waitForTimeout(1200);
+  const back = await tasks();
+  await p.keyboard.press("Escape"); await p.waitForTimeout(400);
+  res(off === 0 && greyed && kept === "off" && back === before, `${name}: Show tasks off hides every task (${before} → ${off} → ${back}), greys out the completed-task choices, and is kept on this device`);
+}
+
 // "N more" in the month (R): a row like the events, and a press on it opens that day in Day view
 async function moreOpensDay(p, name) {
   await p.evaluate(() => {
@@ -762,6 +780,7 @@ async function phoneMonth(p) {
     await startsInEveryView(desk, "desktop");
     await deleteAsks(desk, "desktop");
     await quickSettings(desk, "desktop");
+    await showTasksToggle(desk, "desktop");
     await moreOpensDay(desk, "desktop");
     await sideNoSideways(desk);
     await listLinesUp(desk, "desktop");
@@ -776,6 +795,7 @@ async function phoneMonth(p) {
     await startsInEveryView(phone, "phone");
     await deleteAsks(phone, "phone");
     await quickSettings(phone, "phone");
+    await showTasksToggle(phone, "phone");
     await moreOpensDay(phone, "phone");
     await arrows(phone, "phone");
     await noCarriedDay(phone, "phone");

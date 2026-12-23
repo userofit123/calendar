@@ -8,7 +8,7 @@ import TimeField from "../fields/TimeField.vue";
 import SelectBox from "../fields/SelectBox.vue";
 import { ask } from "../../core/ask.js";
 import { zone2, setZone2, zoneShort } from "../../core/zone2.js";
-import { hebrewDays, setHebrewDays, weekReviewOn, setWeekReviewOn, dimPast, setDimPast, showDone, setShowDone, doneBy, setDoneBy } from "../../core/viewPrefs.js";
+import { hebrewDays, setHebrewDays, weekReviewOn, setWeekReviewOn, dimPast, setDimPast, showTasks, setShowTasks, showDone, setShowDone, doneBy, setDoneBy } from "../../core/viewPrefs.js";
 import { setClock } from "../../core/clock.js";
 import { areaState, setArea, deviceArea, canOpenAppSettings, openAppSettings, openLocationSettings, areaAuto, setAreaAuto, refreshArea } from "../../core/places.js";
 import { zoneChoice, setZone, deviceTimeZone, appZone } from "../../core/zone.js";
@@ -237,10 +237,14 @@ const CLOCKS = [["auto", "Auto", autoClock], ["24", "24-hour", "14:30"], ["12", 
         </div>
       </div>
       <label class="srow">
+        <span class="lbl"><b>Show tasks</b><small class="wrap">Priore tasks on their days. Off hides every task. On this device.</small></span>
+        <input type="checkbox" class="switch" :checked="showTasks" @change="setShowTasks($event.target.checked)" />
+      </label>
+      <label v-if="showTasks" class="srow">
         <span class="lbl"><b>Show completed tasks</b><small class="wrap">Done Priore tasks show faded and struck through. On this device.</small></span>
         <input type="checkbox" class="switch" :checked="showDone" @change="setShowDone($event.target.checked)" />
       </label>
-      <div v-if="showDone" class="srow">
+      <div v-if="showTasks && showDone" class="srow">
         <span class="lbl"><b>Show completed tasks on</b><small class="wrap">Their due date, or the day and time they were done: then every task done in the days on show is there.</small></span>
         <div class="seg" role="radiogroup" aria-label="Show completed tasks on">
           <button role="radio" :class="{ on: doneBy === 'due' }" :aria-checked="doneBy === 'due'" @click="setDoneBy('due')">Due date</button>
