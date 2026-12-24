@@ -626,7 +626,12 @@ async function moreOpensDay(p, name) {
   if (m) {
     await p.locator(".cal-view .mg-day.today .mg-more").click(); await p.waitForTimeout(900);
     const v = await p.evaluate(() => document.querySelector(".cal-views [aria-selected=true]")?.textContent.trim());
-    res(v === "Day", `${name}: pressing "more" opens that day in Day view (${v})`);
+    // (R: a computer goes to the day in Day view; a phone opens the day's list under the month, as before)
+    if (name === "phone") {
+      const sheet = await p.locator(".cal-daylist").count();
+      res(v === "Month" && sheet === 1, `phone: pressing "more" opens the day under the month, not Day view (${v}, day list ${sheet})`);
+      if (await p.locator(".dl-hide").count()) { await p.locator(".dl-hide").click(); await p.waitForTimeout(800); }
+    } else res(v === "Day", `${name}: pressing "more" opens that day in Day view (${v})`);
   }
   await p.evaluate(() => { window.fetch = window.__realFetch; [...document.querySelectorAll(".cal-views [role=tab]")].find((t) => t.textContent.trim() === "Month")?.click(); document.querySelector(".cal-refresh, .cal-side-refresh")?.click(); });
   await p.waitForTimeout(2000);
