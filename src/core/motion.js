@@ -10,7 +10,10 @@ export const motionMs = (ms) => Math.round(ms * (SCALE[motionLevel()] ?? 1));
 export const moves = () => { const l = motionLevel(); return l === "normal" || l === "lively"; };
 // How far things travel, px (the --move token), and the curves (tokens.css), for element.animate().
 export const movePx = (px = 12) => ({ lively: px * 4 / 3, normal: px, calm: px / 3, off: 0 })[motionLevel()] ?? px;
-export const EASE = { out: "cubic-bezier(.23, 1, .32, 1)", inOut: "cubic-bezier(.77, 0, .175, 1)", drawer: "cubic-bezier(.32, .72, 0, 1)", settle: "cubic-bezier(.34, 1.18, .64, 1)" };
+export const EASE = { out: "cubic-bezier(.23, 1, .32, 1)", inOut: "cubic-bezier(.77, 0, .175, 1)", drawer: "cubic-bezier(.32, .72, 0, 1)",
+  // a phone's day opening and closing (R: one motion, no slowing down part way): eases in and out, no long tail, and
+  // the month's height, the dots and rows, and the day's list all go along it together
+  day: "cubic-bezier(.4, 0, .2, 1)", settle: "cubic-bezier(.34, 1.18, .64, 1)" };
 // element.animate() that respects the level: no animation at all when off (returns null; run what comes after at once).
 export function animate(el, frames, opts) {
   const ms = motionMs(opts?.duration ?? 200);

@@ -562,8 +562,8 @@ const monthSwipe = useSheetSwipe(() => (small.value && dayShown.value && win.cvi
 // month with two timings of their own, the month's bigger box first, so the days filled in ahead of their own growing
 // (R: "something in the calendar opens or extends before the calendar even extended").
 const drawerEase = (() => {
-  // EASE.drawer, cubic-bezier(.32, .72, 0, 1): x(t) solved for t, then y(t)
-  const [x1, y1, x2, y2] = [0.32, 0.72, 0, 1];
+  // EASE.day, cubic-bezier(.4, 0, .2, 1): x(t) solved for t, then y(t)
+  const [x1, y1, x2, y2] = [0.4, 0, 0.2, 1];
   const at = (a, b, t) => 3 * a * t * (1 - t) ** 2 + 3 * b * t * t * (1 - t) + t ** 3;
   return (x) => { let lo = 0, hi = 1; for (let i = 0; i < 24; i++) { const m = (lo + hi) / 2; if (at(x1, x2, m) < x) lo = m; else hi = m; } return at(y1, y2, (lo + hi) / 2); };
 })();
@@ -591,10 +591,13 @@ function glideClose(from, ms, speed) {
     const k = Math.max(0, Math.min(1, (now - t0) / Math.max(1, ms))), dy = from + left * curve(k);
     if (!dayShown.value) { morphTimed = false; return; }
     followDay(dy, "move");
-    if (morphing) monthRef.value?.morphSet?.(m0k + (1 - m0k) * k * k * (3 - 2 * k));
+    // (the dots and rows along the same curve as the height: R saw two parts, the dots done before the days were)
+    if (morphing) monthRef.value?.morphSet?.(m0k + (1 - m0k) * curve(k));
     if (k < 1) { closing = requestAnimationFrame(frame); return; }
     morphTimed = false;
     followDay(dy, "close");
+    // (the list is already out of sight: no second move of its own, R saw it come back up and go again)
+    dayListEl.value?.classList.add("dl-gone");
     dayShown.value = false;
   };
   frame(t0);
@@ -631,12 +634,12 @@ watch(dayShown, async () => {
   const already = grownBy && morphing;
   stopMorph();
   morphing = !already && !!monthRef.value?.morphStart?.();
-  if (morphing) { monthRef.value.morphPlay(to > monthFrom ? 1 : 0, 320); clearTimeout(morphT); morphT = setTimeout(stopMorph, 340); }
+  if (morphing) { monthRef.value.morphPlay(to > monthFrom ? 1 : 0, 320, EASE.day); clearTimeout(morphT); morphT = setTimeout(stopMorph, 340); }
   else if (!already) swapOn(to > monthFrom ? ["swap-in", "swap-grow"] : ["swap-in"]);
   el.style.height = `${monthFrom}px`; // (held at its old size while the days are filled for the new one, then the glide)
   await nextTick(); el.style.height = "";
   // the same grid, its weeks sharing the height as it changes (calendar.css: .mg.dotted rows are 1fr)
-  const glide = animate(el, [{ height: `${monthFrom}px` }, { height: `${to}px` }], { duration: 320, easing: EASE.drawer });
+  const glide = animate(el, [{ height: `${monthFrom}px` }, { height: `${to}px` }], { duration: 320, easing: EASE.day });
   if (glide) glide.finished.then(settle, settle); else settle();
 });
 // The small month in the side follows the view, and can also be paged on its own to find a day further off.

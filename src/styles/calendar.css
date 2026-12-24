@@ -227,7 +227,8 @@ input[type=checkbox].switch.sm:checked::before { translate: 14px 0; }
 .cal-daylist > .dl-list { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior-y: none; margin-inline: -16px; padding: 2px 16px 16px; }
 /* the day's list slides up from the bottom as the month shrinks above it, and back down when it closes (out of the
    flow then, so the month can grow into its place) */
-.dl-enter-active { transition: transform var(--dur-3) cubic-bezier(.32, .72, 0, 1), opacity var(--dur-2) ease; }
+.dl-enter-active { transition: transform 320ms cubic-bezier(.4, 0, .2, 1), opacity var(--dur-2) ease; } /* (the month's own curve and time: motion.js EASE.day) */
+.dl-gone.dl-leave-active { transition: none; } /* (closed by Hide or a drag: already out of sight) */
 .dl-leave-active { position: absolute; inset-inline: 0; bottom: 0; transition: transform var(--dur-2) ease-in, opacity var(--dur-2) ease; }
 .dl-enter-from, .dl-leave-to { opacity: 0; transform: translateY(calc(var(--move) * 8)); }
 .cal-daylist header { display: flex; align-items: center; gap: 8px; min-height: 36px; }

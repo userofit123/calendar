@@ -404,10 +404,10 @@ function morphSet(k) {
 }
 // The whole change at once, over ms, as the days change size: run by the browser itself, with no work each frame.
 // to 1: dots to rows; to 0: rows to dots.
-function morphPlay(to, ms) {
+function morphPlay(to, ms, easing = "ease-in-out") {
   played = true;
   for (const a of morphs) {
-    a.effect.updateTiming({ duration: ms, easing: "ease-in-out" }); // (evenly, both ways: see glideClose)
+    a.effect.updateTiming({ duration: ms, easing }); // (the month's height's own curve: one motion, R)
     a.playbackRate = to ? 1 : -1; a.currentTime = to ? 0 : ms; a.play();
   }
 }
