@@ -803,6 +803,30 @@ async function phoneMonth(p) {
   res(!(await p.locator(".cal-side.open").count()), "phone: a tap beside the sidebar closes it");
 }
 
+// R: left open over midnight, "today" moves on by itself (it stayed on yesterday, even after Refresh, until a restart);
+// and after the computer slept past midnight, coming back to the window moves it on too
+async function midnightRolls(b) {
+  const pages = [];
+  for (const phone of [false, true]) {
+    const name = phone ? "phone" : "desktop";
+    const p = await b.newPage({ viewport: phone ? { width: 390, height: 844 } : { width: 1280, height: 800 }, isMobile: phone, hasTouch: phone, timezoneId: "Europe/Athens" });
+    await p.clock.install({ time: new Date("2026-12-31T23:58:30+02:00") });
+    await p.goto(U); await p.clock.runFor(3000);
+    const day = () => p.evaluate(() => { const t = document.querySelector(".cal-view .mg-day.today"); return t ? new Date(+t.getAttribute("data-day")).getDate() : null; });
+    const before = await day();
+    await p.clock.runFor(2 * 60_000); await p.waitForTimeout(300);
+    const after = await day();
+    // asleep: the clock jumps on with no timers run, then the window comes back
+    await p.clock.pauseAt(new Date("2027-01-01T23:59:50+02:00")); await p.clock.setSystemTime(new Date("2027-01-02T00:10:00+02:00"));
+    await p.evaluate(() => dispatchEvent(new Event("focus"))); await p.waitForTimeout(300);
+    const woke = await day();
+    res(before === 31 && after === 1 && woke === 2, `${name}: today moves on at midnight with the app open (31 → ${after}) and after sleep on coming back (→ ${woke})`);
+    pages.push(p);
+  }
+  // (closed together at the end: the browser here runs in one process, and a closed page could take it with it)
+  for (const p of pages) await p.close().catch(() => {});
+}
+
 (async () => {
   const b = await chromium.launch();
   try {
@@ -875,6 +899,7 @@ async function phoneMonth(p) {
     await phoneMonth(phone);
     res(errors.length === 0, `no errors in the page${errors.length ? ": " + errors.join(" | ") : ""}`);
     await sameLineEachWeek(b); // (last: its page, scaled, is a window of its own)
+    await midnightRolls(b);
   } catch (e) { fails++; console.log("FAIL " + e.message); }
   await b.close();
   console.log(fails ? `${fails} failed` : "all passed");

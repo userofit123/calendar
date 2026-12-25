@@ -1,4 +1,5 @@
 <script setup>
+import { clockNow } from "../../core/today.js";
 import PrioreMark from "./PrioreMark.vue";
 import { hebrewDays, dimmed, dimPast, nowMin } from "../../core/viewPrefs.js";
 import { hebrewDate } from "../../lib/hebrewDate.js";
@@ -22,7 +23,7 @@ const props = defineProps({ month: Number, events: Array, selected: Number, rows
 // pick: a day clicked (or Enter); move: the arrow keys went to a day (the view follows it to another month); open: an event.
 // add: a new event on that day (the + a day shows while pointed at, or the + key on a day)
 const emit = defineEmits(["pick", "move", "open", "shift", "add", "view", "range", "more"]);
-const today = computed(() => startOfDay(Date.now()));
+const today = computed(() => startOfDay(clockNow.value)); // (moves on at midnight: core/today.js)
 // How many events a day shows: as many as its cell has room for (measured), so the "N more" line is never cut off.
 // Until the grid has been measured, `rows`.
 const body = ref(null);

@@ -1,4 +1,5 @@
 <script setup>
+import { clockNow, tick as tickNow } from "../../core/today.js";
 import { pickCal } from "../../core/defaultCal.js";
 import WeekReview from "./WeekReview.vue";
 import { zone2, zoneShort, timeIn } from "../../core/zone2.js";
@@ -52,8 +53,10 @@ const small = ref(false);
 const smallCal = ref(false); // the whole calendar (not only its view) phone-sized
 const WEEK_DAYS = () => (small.value ? 3 : 7);
 const weekStart = (d) => (small.value ? d : startOfWeek(d));
-const now = ref(Date.now());
+const now = clockNow; // (the time now, shared: it moves on by itself, at midnight too: core/today.js)
 const today = computed(() => startOfDay(now.value));
+// the day turned while the app was open: what showed today shows the new today (a day, a week, a month that held it)
+watch(today, (n, o) => { if (o && n !== o && startOfDay(at.value) === o) at.value = n; });
 
 // ---- What's on screen ----
 // The list: one list of days, no pages. It opens with today at the top; scrolled near either end, it reads further
@@ -346,6 +349,7 @@ const refreshing = ref(false);
 // Refresh as a person asks for it (the top bar's button, R, and a phone's pull): every calendar read again, and a look
 // for a new version of the app too, which is taken when there is one (core/update.js: refreshUpdate).
 function refreshAsked() {
+  tickNow(); // (Refresh also catches up with the date: R)
   refreshUpdate().catch(() => {});
   return refresh();
 }
@@ -1383,9 +1387,9 @@ watch([() => win.cview, searching], showView, { flush: "post" });
 watch(small, fitBar, { flush: "post" });
 const sideOn = computed(() => (narrow.value ? sideOpen.value : sideShown.value));
 function toggleSide() { if (narrow.value) sideOpen.value = !sideOpen.value; else sideShown.value = !sideShown.value; }
-let tick;
-onMounted(() => { tick = setInterval(() => (now.value = Date.now()), 60_000); root.value?.focus({ preventScroll: true }); scrollToNow(); document.addEventListener("keydown", onKey); });
-onBeforeUnmount(() => { clearInterval(tick); document.removeEventListener("keydown", onKey); });
+
+onMounted(() => { root.value?.focus({ preventScroll: true }); scrollToNow(); document.addEventListener("keydown", onKey); });
+onBeforeUnmount(() => { document.removeEventListener("keydown", onKey); });
 </script>
 
 <template>
