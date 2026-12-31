@@ -40,3 +40,12 @@ nothing if any fails.
 
 Nothing in the repository names or identifies a person, other than the GitHub account `userofit123`: no names, email
 addresses, places or languages in code, tests, examples or commit messages.
+
+Switch on the commit checks once in your clone:
+
+```sh
+git config core.hooksPath .githooks
+```
+
+They refuse a commit under any other identity (use the account's GitHub no-reply address) and files that may hold data or
+secrets (`data/`, `.env`, keys, keystores), and save commit times in UTC, because a time zone tells where someone lives.

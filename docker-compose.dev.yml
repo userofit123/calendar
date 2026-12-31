@@ -1,0 +1,61 @@
+# Development: watch Calendar at https://calendar.local while it is being built (docs/development.md).
+#   docker compose -f docker-compose.dev.yml up -d
+# A reverse proxy (Caddy) on the external "proxy" network serves https://calendar.local and forwards to "calendar-dev".
+# Nothing here publishes ports 80/443. Saved changes show live: the page hot-reloads (Vite), the server restarts by itself.
+name: calendar-dev
+
+services:
+  # The volumes start out as root's: hand them to the user the app runs as, then stop.
+  volumes:
+    image: node:22-alpine
+    command: chown 1000:1000 /app/node_modules /data
+    network_mode: none
+    volumes:
+      - node_modules:/app/node_modules
+      - data:/data
+
+  web:
+    image: node:22-alpine
+    container_name: calendar-dev   # the name the proxy forwards to
+    user: "1000:1000"
+    working_dir: /app
+    init: true
+    restart: unless-stopped
+    command: >-
+      sh -c "npm install --no-save --no-audit --no-fund &&
+      (node scripts/dev-server.mjs &
+      exec npx vite --host 0.0.0.0 --port 5173 --strictPort)"
+    environment:
+      HOME: /tmp
+      DATA_DIR: /data                # a volume of its own, never ./data
+      CALENDAR_IN_CONTAINER: "1"
+      BEHIND_HTTPS_PROXY: "1"
+      __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS: calendar.local   # Vite answers only names it knows
+    volumes:
+      # Only what the app is made of, read only. Vite serves any file in its folder to whoever asks, so the rest of the
+      # checkout (./data with real accounts and keys, .env, .git) must never be in here: don't mount "./".
+      - ./src:/app/src:ro
+      - ./server:/app/server:ro
+      - ./public:/app/public:ro
+      - ./scripts:/app/scripts:ro
+      - ./index.html:/app/index.html:ro
+      - ./vite.config.js:/app/vite.config.js:ro
+      - ./package.json:/app/package.json:ro
+      - ./package-lock.json:/app/package-lock.json:ro
+      # the container's own packages (Linux musl builds), apart from the ones in the folder
+      - node_modules:/app/node_modules
+      - data:/data
+    ports:
+      - "127.0.0.1:8797:5173"        # without the proxy: http://127.0.0.1:8797
+    depends_on:
+      volumes: { condition: service_completed_successfully }
+    networks: [default, proxy]
+
+volumes:
+  node_modules:
+  data:   # throw-away accounts and calendars: "down -v" empties it
+
+networks:
+  proxy:
+    external: true
+    name: proxy

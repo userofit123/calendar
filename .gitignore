@@ -4,8 +4,19 @@ dist-demo/
 dist-android/
 data
 .env
+.env.*
+!.env.example
+certs/
+*.pem
+*.jks
+*.keystore
+*.log
 desktop/node_modules
 desktop/dist
 desktop/build
 android/node_modules
 android/www
+# local notes and personal tool settings
+/workflow/
+.claude/settings.local.json
+.claude/worktrees/

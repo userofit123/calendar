@@ -11,3 +11,11 @@ test
 .env
 .env.*
 docker-compose*.yml
+certs
+workflow
+e2e
+docs
+scripts
+.githooks
+.claude
+*.md
