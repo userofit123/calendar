@@ -1,5 +1,5 @@
 import { reactive } from "vue";
-import { ACCOUNT_KEYS } from "./session.js";
+import { ACCOUNT_KEYS, refusedText } from "./session.js";
 import { serverAddress, startState, baseFor, addServerTo, removeFrom, blockedMixed, cleanName, ownName } from "./serverList.js";
 
 // Accounts, in the apps (desktop and Android): the app can hold several side by side and switch between them.
@@ -108,6 +108,7 @@ export async function addServer(input) {
     const r = await fetch(url + "/api/auth/status", { credentials: "omit", referrerPolicy: "no-referrer", cache: "no-store", signal: AbortSignal.timeout(8000) });
     s = await r.json();
   } catch { throw new Error(`Nothing answered at ${url}. Check the address, and that ${thisDevice.toLowerCase()} can reach it.`); }
+  if (s?.error === "host-not-allowed") throw new Error(`That server doesn't know this address. ${refusedText(s.host)}`);
   if (!s || typeof s.mode !== "string") throw new Error(`Something answered at ${url}, but it isn't a Calendar server.`);
   accounts.list = list;
   accounts.chosen = true;

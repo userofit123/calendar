@@ -20,21 +20,38 @@ const sameName = (a, b) => String(a).trim().toLowerCase() === String(b).trim().t
 const plainIp = (a) => String(a ?? "").replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/i, "");
 
 // TRUSTED_PROXIES: "172.18.0.0/16, 10.0.0.5, fd00::/8" → a test for an address, or null when the list is empty.
-export function proxyList(spec) {
+// Anything that isn't an address, or an address and a whole number in range ("10.0.0.5/" isn't), trusts nobody: warn hears of it.
+export function proxyList(spec, warn = () => {}) {
   const list = new net.BlockList();
   let any = false;
   for (const part of String(spec ?? "").split(/[\s,]+/).filter(Boolean)) {
     let [ip, bits] = part.split("/");
-    if (plainIp(ip) !== ip) { ip = plainIp(ip); if (bits !== undefined) bits = Number(bits) - 96; } // ::ffff:a.b.c.d/120
+    if (bits !== undefined) bits = /^\d{1,3}$/.test(bits) && part.split("/").length === 2 ? Number(bits) : -1;
+    if (plainIp(ip) !== ip) { ip = plainIp(ip); if (bits !== undefined) bits -= 96; } // ::ffff:a.b.c.d/120
     const type = net.isIPv6(ip) ? "ipv6" : net.isIPv4(ip) ? "ipv4" : null;
-    if (!type || (bits !== undefined && !(Number(bits) >= 0))) continue;
-    if (bits === undefined) list.addAddress(ip, type); else list.addSubnet(ip, Number(bits), type);
+    if (!type || (bits !== undefined && !(bits >= 0 && bits <= (type === "ipv4" ? 32 : 128)))) {
+      warn(`Calendar: "${part}" in TRUSTED_PROXIES isn't an address like 10.0.0.5 or 172.18.0.0/16, so it is ignored.`);
+      continue;
+    }
+    if (bits === undefined) list.addAddress(ip, type); else list.addSubnet(ip, bits, type);
     any = true;
   }
   if (!any) return null;
   return (addr) => {
     const a = plainIp(addr);
     return net.isIPv4(a) ? list.check(a, "ipv4") : net.isIPv6(a) ? list.check(a, "ipv6") : false;
+  };
+}
+
+// A Host header's name ("Home.lan:8080" → "home.lan", "[::1]:8080" → "::1"), or null when it isn't one.
+const hostName = (h) => { try { return new URL("http://" + String(h).trim().replace(/^https?:\/\//i, "")).hostname.replace(/^\[|\]$|\.$/g, "") || null; } catch { return null; } };
+// The names a server with sign-in off answers to: addresses, names that only a home network has (nobody can own them on
+// the internet and point them here), and the ones listed in ALLOWED_HOSTS ("calendar.example.com, other.example.com").
+export function hostList(spec) {
+  const listed = new Set(String(spec ?? "").split(/[\s,]+/).filter(Boolean).map(hostName));
+  return (host) => {
+    const n = hostName(host);
+    return !!n && (!!net.isIP(n) || !n.includes(".") || /\.(localhost|local|lan|home|home\.arpa|internal)$/.test(n) || listed.has(n));
   };
 }
 
@@ -60,7 +77,7 @@ export async function ensurePassword(dir, name, password) {
 export function createAuth(dir, {
   mode = process.env.AUTH ?? "on", header = process.env.AUTH_HEADER, trustedProxies = process.env.TRUSTED_PROXIES,
   log = () => {}, warn = (m) => console.warn(m), say = (m) => console.log(m),
-  setupCode = process.env.CALENDAR_SETUP_CODE,
+  setupCode = process.env.CALENDAR_SETUP_CODE, allowedHosts = process.env.ALLOWED_HOSTS,
 } = {}) {
   const file = (n) => path.join(dir, n);
   const read = (n, def) => { try { return JSON.parse(fs.readFileSync(file(n), "utf8")); } catch { return def; } };
@@ -81,10 +98,10 @@ export function createAuth(dir, {
   }
 
   const off = mode === "off";
-  const trusted = proxyList(trustedProxies);
+  const trusted = proxyList(trustedProxies, warn);
   const fromProxy = (req) => !!trusted && trusted(req.socket?.remoteAddress);
   if (header && !off && !trusted) {
-    warn(`Calendar: AUTH_HEADER is set but TRUSTED_PROXIES is not, so the ${header} header is ignored and people sign in with a password. ` +
+    warn(`Calendar: AUTH_HEADER is set but TRUSTED_PROXIES has no address, so the ${header} header is ignored and people sign in with a password. ` +
       "Set TRUSTED_PROXIES to your login proxy's address (for example 172.18.0.0/16) to use it.");
     header = null;
   }
@@ -103,11 +120,21 @@ export function createAuth(dir, {
   const blocked = (k) => { const t = tries.get(k); return !!t && t.n >= t.max && Date.now() - t.at < t.win; };
   const failed = (k, max, win) => { const t = tries.get(k); tries.set(k, t && Date.now() - t.at < win ? { ...t, n: t.n + 1 } : { n: 1, at: Date.now(), max, win }); };
 
+  // Every way a sign-in ends comes through here (signing out, a new password, Settings > Devices, not used for long), so
+  // what belongs to it ends too: whoever listens (onEnd) hears which ones ended, and the device or "all" when the
+  // person signed out there or everywhere. Returns how many ended.
+  const enders = [];
+  function end(uid, pick, { dev = null, all = false } = {}) {
+    const keys = Object.entries(sessions).filter(([key, s]) => s.user === uid && pick(key, s)).map(([key]) => key);
+    for (const key of keys) delete sessions[key];
+    if (keys.length) write("sessions.json", sessions);
+    if (keys.length || dev || all) for (const fn of enders) fn(uid, { keys, dev, all });
+    return keys.length;
+  }
+
   // Old sessions and old counts are forgotten, so neither grows forever.
   function prune() {
-    let gone = 0;
-    for (const [t, s] of Object.entries(sessions)) if (Date.now() - s.at > KEEP) { delete sessions[t]; gone++; }
-    if (gone) write("sessions.json", sessions);
+    for (const uid of new Set(Object.values(sessions).map((s) => s.user))) end(uid, (key, s) => Date.now() - s.at > KEEP);
     for (const [k, t] of tries) if (Date.now() - t.at >= t.win) tries.delete(k);
   }
   prune();
@@ -178,6 +205,31 @@ export function createAuth(dir, {
     return { ...pub(u), via: "password", session: sha(t) };
   }
 
+  // Whether something a device left here (its notifications) still belongs to a sign-in: the one it was made with, or,
+  // when it was kept before that was noted, one of the same device. Always so where Calendar has no sign-ins of its own
+  // (sign-in off, or a login service).
+  function signedIn(uid, { session, dev }) {
+    const o = owner();
+    if (off || (header && (!o || o.proxy))) return true;
+    if (o?.id !== uid) return false;
+    return Object.entries(sessions).some(([key, s]) => s.user === uid && Date.now() - s.at <= KEEP && (session ? key === session : (s.dev ?? null) === (dev ?? null)));
+  }
+
+  // With sign-in off, a website could give its own name this server's address and be taken for Calendar's own page, so
+  // only known names are answered. A refused one is said once in the log (at most 50: anyone can make names up).
+  const known = hostList(allowedHosts), refused = new Set();
+  // null when it may be answered, else the name to show.
+  function refusedHost(req) {
+    const host = req.headers.host;
+    if (!off || !host || known(host)) return null;
+    const name = (hostName(host) ?? "").replace(/[^a-z0-9.:-]/gi, "").slice(0, 100) || "(unreadable)";
+    if (!refused.has(name) && refused.size < 50) {
+      refused.add(name);
+      warn(`Calendar: refused a request for ${name}. With sign-in off, only IP addresses, home network names and the names in ALLOWED_HOSTS are answered. If this is your server's name, set ALLOWED_HOSTS=${name}`);
+    }
+    return name;
+  }
+
   const body = (req) => bodyJson(req, 20_000);
   // The visitor's address. X-Forwarded-For is only believed when a trusted proxy sent it (anyone can write one);
   // read from the right, the first address that isn't one of our proxies is the visitor.
@@ -228,15 +280,18 @@ export function createAuth(dir, {
       if (off || users.length || settingUp) return send(res, 409, { error: "already-set-up" });
       const ip = ipOf(req);
       if (blocked("ip:" + ip)) return send(res, 429, { error: "wait" });
+      // read first: a request that is never finished must not keep others out
+      const b = await body(req);
+      if (users.length || settingUp) return send(res, 409, { error: "already-set-up" });
+      if (blocked("ip:" + ip)) return send(res, 429, { error: "wait" });
+      if (!codeOk(b.code)) {
+        failed("ip:" + ip, 8, 60_000);
+        log({ kind: "signin", user: shownName(b.name), what: "Wrong setup code", ip, device: deviceOf(req), level: "warn" });
+        return send(res, 403, { error: "setup-code" });
+      }
+      if (!goodName(b.name) || !goodPw(b.password)) return send(res, 400, { error: "weak" });
       settingUp = true;
       try {
-        const b = await body(req);
-        if (!codeOk(b.code)) {
-          failed("ip:" + ip, 8, 60_000);
-          log({ kind: "signin", user: shownName(b.name), what: "Wrong setup code", ip, device: deviceOf(req), level: "warn" });
-          return send(res, 403, { error: "setup-code" });
-        }
-        if (!goodName(b.name) || !goodPw(b.password)) return send(res, 400, { error: "weak" });
         const salt = crypto.randomBytes(16).toString("hex");
         const u = { id: "me", name: b.name.trim(), salt, hash: await hashOf(b.password, salt), admin: true };
         if (users.length) return send(res, 409, { error: "already-set-up" }); // a login-service account came first
@@ -252,7 +307,7 @@ export function createAuth(dir, {
       const b = await body(req);
       const name = String(b.name ?? "").trim().toLowerCase().slice(0, 40);
       const keys = ["ip:" + ip, "name:" + name];
-      if (blocked(keys[1]) || !take(keys)) return send(res, 429, { error: "wait" });
+      if (keys.some(blocked) || !take(keys)) return send(res, 429, { error: "wait" });
       try {
         failed(keys[0], 8, 60_000);
         failed(keys[1], 20, 15 * 60_000);
@@ -269,18 +324,18 @@ export function createAuth(dir, {
     },
     "POST /api/auth/logout": async (req, res, url, send) => {
       const b = await body(req);
-      const me = who(req, url);
-      if (b.everywhere && me) { for (const [t, s] of Object.entries(sessions)) if (s.user === me.id) delete sessions[t]; }
-      else { const t = tokenOf(req, url); if (t) delete sessions[sha(t)]; }
-      write("sessions.json", sessions);
+      const me = who(req, url), t = tokenOf(req, url), mine = t && sha(t);
+      if (me) end(me.id, (key) => b.everywhere || key === mine, { dev: devOf(req), all: !!b.everywhere });
+      else if (sessions[mine]) end(sessions[mine].user, (key) => key === mine);
       if (me) log({ user: me.name, what: b.everywhere ? "Signed out on every device" : "Signed out" });
       send(res, 200, { ok: true });
     },
     // A new password signs out every other device (someone who knew the old one may be signed in there).
     "POST /api/auth/password": async (req, res, url, send) => {
-      const me = users.find((x) => x.id === who(req, url)?.id);
+      const asker = who(req, url), me = users.find((x) => x.id === asker?.id);
       if (!me?.hash) return send(res, 401, { error: "wrong" });
-      const key = "name:" + me.name.toLowerCase();
+      // counted for this sign-in alone: strangers' tries at the sign-in page don't stop someone already signed in
+      const key = "session:" + (asker.session ?? "none");
       if (blocked(key) || !take([key])) return send(res, 429, { error: "wait" });
       try {
         const b = await body(req);
@@ -292,22 +347,22 @@ export function createAuth(dir, {
         me.hash = await hashOf(b.password, salt); me.salt = salt;
         write("users.json", users);
         const mine = sha(tokenOf(req, url));
-        for (const [t, s] of Object.entries(sessions)) if (s.user === me.id && t !== mine) delete sessions[t];
-        write("sessions.json", sessions);
+        end(me.id, (key) => key !== mine);
         log({ user: me.name, what: "Changed their password" });
         send(res, 200, { ok: true });
       } finally { give([key]); }
     },
   };
   return {
-    routes, who, off, ipOf, setupCode: () => code, devOf,
+    routes, who, off, ipOf, setupCode: () => code, devOf, signedIn, refusedHost, fromProxy,
+    // fn(person, { keys (the ended sign-ins), dev, all }), each time sign-ins end.
+    onEnd: (fn) => { enders.push(fn); },
     // A person's sign-ins, for Settings > Devices: { key (the token's fingerprint, never the token), made, at, ua, dev }.
     sessionsOf: (uid) => Object.entries(sessions).filter(([, s]) => s.user === uid).map(([key, s]) => ({ key, made: s.made, at: s.at, ua: s.device, dev: s.dev ?? null })),
     // Sign out the sign-ins a test picks (a device's, or one by its key): they stop working at once.
     endSessions(uid, pick) {
-      let n = 0;
-      for (const [key, s] of Object.entries(sessions)) if (s.user === uid && pick({ key, dev: s.dev ?? null })) { delete sessions[key]; n++; }
-      if (n) { write("sessions.json", sessions); log({ what: `Signed out ${n === 1 ? "a device" : n + " sign-ins"} from Settings` }); }
+      const n = end(uid, (key, s) => pick({ key, dev: s.dev ?? null }));
+      if (n) log({ what: `Signed out ${n === 1 ? "a device" : n + " sign-ins"} from Settings` });
       return n;
     },
     list: () => (off ? [pub(ME)] : owner() ? [pub(owner())] : []),

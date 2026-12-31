@@ -4,8 +4,10 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import vm from "node:vm";
 import { Readable } from "node:stream";
 import { encrypt, endpointOk, loadKeys, vapidHeader } from "../server/webpush.js";
+import { createAuth } from "../server/auth.js";
 import { createReminders, firesOf } from "../server/reminders.js";
 import { parseIcs, upcoming } from "../server/ics.js";
 import { newEvent, changeEvent } from "../server/icsEdit.js";
@@ -122,4 +124,46 @@ test("reminders: due ones go to the person's browsers once, and a dropped subscr
   assert.equal(sent.length, 2);
   await r["POST /api/reminders/test"](req({}), {}, null, json);
   assert.equal(sent.filter((u) => u.endsWith("gone")).length, 1);
+});
+
+test("web push: every kind the server sends is shown by the browser part", async () => {
+  const at = Date.UTC(2027, 0, 5, 9), b = browser(), sent = [];
+  const calendar = { events: async () => ({ events: [{ uid: "a", src: "s1", title: "Dentist", at, end: at + 3600e3, rid: at }] }) };
+  const r = createReminders(tmp(), { calendar, look: 86400e3, fetcher: async (_, o) => { sent.push(decrypt(o.body, b)); return { status: 201 }; } });
+  const post = (key, body) => new Promise((ok) => r[key](Object.assign(Readable.from([JSON.stringify(body)]), { headers: {}, user: { id: "me" } }), {}, new URL("http://x/"), (_, code, data) => ok(data)));
+  await post("PUT /api/reminders/settings", { tz: "UTC" });
+  await post("POST /api/reminders/push", { subscription: b.sub });
+  await post("POST /api/reminders/test", {});
+  // one look at each: the summary at 8:00, the reminder at 8:50
+  await r.tick(at - 60 * 60_000 - 60_000); await r.tick(at - 60 * 60_000); await r.tick(at - 10 * 60_000);
+  r.stop();
+  assert.deepEqual(sent.map((x) => JSON.parse(x).kind), ["test", "summary", "reminder"]);
+  const on = {}, shown = [];
+  vm.runInNewContext(fs.readFileSync(new URL("../public/sw-push.js", import.meta.url), "utf8"), {
+    self: { addEventListener: (k, f) => (on[k] = f), registration: { showNotification: async (title) => shown.push(title) } } });
+  for (const x of sent) on.push({ data: { json: () => JSON.parse(x) }, waitUntil() {} });
+  assert.deepEqual(shown, ["Calendar", "Today: 1 thing", "Dentist"]);
+});
+
+test("web push: what earlier versions kept for signed-out devices goes, signed-in ones stay", async () => {
+  const d = tmp(), now = Date.now(), sha = (c) => c.repeat(64);
+  const sub = (n, more) => ({ endpoint: "https://fcm.googleapis.com/fcm/send/" + n, keys: { p256dh: "x", auth: "y" }, ...more });
+  const write = (n, v) => fs.writeFileSync(path.join(d, n), JSON.stringify(v));
+  write("users.json", [{ id: "me", name: "owner", hash: "00", salt: "00", admin: true }]);
+  write("sessions.json", { [sha("a")]: { user: "me", at: now, dev: "phone-1234" }, [sha("b")]: { user: "me", at: now } });
+  write("reminders.json", { users: { me: { settings: {}, subs: [sub("in", { dev: "phone-1234" }), sub("out", { dev: "laptop-5678" }), sub("before-ids"), sub("ended", { dev: "phone-1234", session: sha("c") })] } } });
+  const calendar = { events: async () => ({ events: [] }) };
+  const auth = createAuth(d, { mode: "on", say: () => {} });
+  const r = createReminders(d, { calendar, look: 0, signedIn: auth.signedIn });
+  const left = () => JSON.parse(fs.readFileSync(path.join(d, "reminders.json"), "utf8")).users.me.subs.map((x) => x.endpoint.split("/").pop());
+  await r.tick();
+  assert.deepEqual(left(), ["in", "before-ids"]);
+  // with sign-in off, or a login service, there are no sign-ins to go by: nothing is dropped
+  const off = createReminders(d, { calendar, look: 0, signedIn: createAuth(d, { mode: "off" }).signedIn });
+  await off.tick();
+  assert.deepEqual(left(), ["in", "before-ids"]);
+  // the last sign-in without a device's id ends: so does the notification kept without one
+  auth.onEnd((u, e) => r.tidy(u, e));
+  auth.endSessions("me", (s) => !s.dev);
+  assert.deepEqual(left(), ["in"]);
 });

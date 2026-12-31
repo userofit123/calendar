@@ -94,3 +94,12 @@ test("notifications: a calendar can have its own reminders and the day's summary
   assert.equal(reminders.summary("me", PHONE).daily.at, 450);
 });
 
+test("devices: an id is only ever a device's, whatever it is called", async () => {
+  const { devices, call } = setup("off");
+  for (const id of ["__proto__", "constructor", "toString"])
+    assert.equal((await call(devices, "PATCH /api/devices", { dev: PHONE, query: "?id=" + id, body: { name: "Changed" } })).code, 404, id);
+  assert.equal({}.name, undefined);
+  assert.equal((await call(devices, "POST /api/devices/me", { dev: "constructor", body: { name: "Odd" } })).code, 200);
+  assert.equal(Object.auto, undefined);
+  assert.ok((await call(devices, "GET /api/devices", { dev: PHONE })).data.devices.some((d) => d.name === "Odd"));
+});

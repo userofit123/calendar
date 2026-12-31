@@ -69,7 +69,12 @@ const prioreKeys = createPrioreKeys(DATA, {
 const calendar = createCalendar(DATA, { containers: () => dockerGet("/containers/json"), changed: (u, what) => broadcast(what, {}, u), keys: prioreKeys,
   isAdmin: (u) => auth.list().some((x) => x.id === u && x.admin) });
 // Reminders: when they go off, and sent to the browsers that asked (reminders.js).
-const reminders = createReminders(DATA, { calendar });
+const reminders = createReminders(DATA, { calendar, signedIn: auth.signedIn });
+// A sign-in ended: that device gets no more notifications, and its open pages no more live updates.
+auth.onEnd((u, e) => {
+  reminders.tidy(u, e);
+  for (const res of listeners) if (e.keys.includes(res.session)) { listeners.delete(res); res.end(); }
+});
 // Settings > Devices: where the person is signed in, and each device's reminders (devices.js).
 const devices = createDevices(DATA, { auth, reminders });
 // The newest release, so the apps can say there is a newer version (Settings → This device).
@@ -80,13 +85,15 @@ const release = createRelease(DATA, { current: VERSION, isAdmin: (u) => auth.lis
 // Other apps and the Android app ask from another origin, so every answer says it may be read. A browser never sends
 // cookies with "*", and with sign-in on only a real key gets in.
 const CORS = { "access-control-allow-origin": "*", "access-control-allow-headers": "content-type, authorization, x-calendar-key, x-calendar-device", "access-control-allow-methods": "GET,PUT,PATCH,POST,DELETE" };
-// With sign-in off, anyone who can reach the server may use it, but another website open in the same browser must not
-// read or change it for them. So the API then answers only this app: its own page (the browser says so with
+// With sign-in off, anyone who can reach the server may use it, and behind a login service the browser may add the
+// person's login to any request, but another website open in the same browser must not read or change anything for
+// them. So the API then answers only this app: its own page (the browser says so with
 // Sec-Fetch-Site, or names the page asking and that is this server), the desktop app (its page is a file, and Electron
 // sends no Origin), the Android app (its page is https://localhost; http://localhost before) or a script (no browser, no Origin).
 const APP_ORIGINS = new Set(["http://localhost", "https://localhost"]);
+// (A login proxy that passes on another Host says the real one in X-Forwarded-Host.)
 const fromApp = (req) => !req.headers.origin || APP_ORIGINS.has(req.headers.origin) || req.headers["sec-fetch-site"] === "same-origin" ||
-  (() => { try { return new URL(req.headers.origin).host === req.headers.host; } catch { return false; } })();
+  (() => { try { const { host } = new URL(req.headers.origin); return host === req.headers.host || (auth.fromProxy(req) && host === req.headers["x-forwarded-host"]); } catch { return false; } })();
 // Other apps sending their events (POST /api/calendar/feed) prove who they are with the calendar's own key.
 const byKey = { "POST /api/calendar/feed": (req) => calendar.feedKeyOk(req) };
 
@@ -153,12 +160,13 @@ const routes = {
     const f = url.searchParams.get("f") ?? "";
     if (!/^[a-f0-9]{20}\.(jpg|png|webp)$/.test(f) || !fs.existsSync(path.join(DATA, "wallpapers", f))) return send(res, 404, { error: "not-found" });
     res.writeHead(200, { "content-type": `image/${f.endsWith("jpg") ? "jpeg" : f.split(".").pop()}`, "cache-control": "private, max-age=31536000, immutable", ...CORS });
-    fs.createReadStream(path.join(DATA, "wallpapers", f)).pipe(res);
+    fs.createReadStream(path.join(DATA, "wallpapers", f)).on("error", () => res.destroy()).pipe(res);
   },
   "GET /api/events": (req, res) => {
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive", ...CORS });
     res.write("event: hello\ndata: {}\n\n");
     res.user = req.user.id;
+    res.session = req.user.session;
     listeners.add(res);
     req.on("close", () => listeners.delete(res));
   },
@@ -173,23 +181,49 @@ const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inl
 // HTTPS of its own: TLS_CERT and TLS_KEY name a certificate and its key (PEM files), for a server that isn't behind a
 // reverse proxy doing HTTPS. Passwords and sign-in keys then never cross the network as plain text.
 const TLS = process.env.TLS_CERT && process.env.TLS_KEY ? { cert: fs.readFileSync(process.env.TLS_CERT), key: fs.readFileSync(process.env.TLS_KEY) } : null;
-const server = (TLS ? (h) => https.createServer({ ...TLS, minVersion: "TLSv1.2" }, h) : (h) => http.createServer(h))(async (req, res) => {
-  const url = new URL(req.url, "http://x");
+const server = (TLS ? (h) => https.createServer({ ...TLS, minVersion: "TLSv1.2" }, h) : (h) => http.createServer(h))((req, res) => {
+  // Whatever goes wrong with one request ends that request, never the server.
+  const wrong = (e) => failed(req, res, e);
+  res.on("error", wrong);
+  answer(req, res).catch(wrong);
+});
+// What went wrong is said in the log, with where in the code, except when it was the asker's doing: too much sent, or
+// gone before the end. (The path only: the rest of an address can carry a key.)
+function failed(req, res, e) {
+  const big = e?.status === 413;
+  if (!big && !(req.destroyed && e?.code === "ECONNRESET")) console.error(`Calendar: ${req.method} ${String(req.url).split("?")[0].slice(0, 200)} failed:`, e);
+  if (res.headersSent) return res.destroy();
+  send(res, big ? 413 : 503, big ? { error: "too-big" } : { error: "failed", detail: e?.message });
+}
+let toldOrigin = false; // said once in the log, not on every request
+async function answer(req, res) {
+  let url;
+  try { url = new URL(req.url, "http://x"); } catch { return send(res, 400, { error: "bad-address" }); }
   // Requests from another origin with a key are checked first (preflight), remembered for 2 hours.
   if (req.method === "OPTIONS") { res.writeHead(204, { ...CORS, "access-control-max-age": "7200" }); return res.end(); }
   const key = `${req.method} ${url.pathname}`;
-  if (auth.off && url.pathname.startsWith("/api/") && !fromApp(req) && !byKey[key]?.(req, url)) return send(res, 403, { error: "not-from-app" });
+  const inApi = url.pathname.startsWith("/api/"), refused = auth.refusedHost(req);
+  if (refused && !inApi) {
+    res.writeHead(403, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" });
+    return res.end(`Calendar doesn't answer to the name ${refused}.\n\nSign-in is off here, so Calendar only answers to its IP address, home network names and the names in its settings. ` +
+      `If this is your server, add this to its settings and start it again:\n\n    ALLOWED_HOSTS=${refused}\n`);
+  }
+  // Everything needs a signed-in person, except signing in itself, and apps sending events with their key.
+  if (inApi) req.user = auth.who(req, url);
+  if (inApi && (refused || ((auth.off || req.user?.via === "header") && !fromApp(req))) && !byKey[key]?.(req, url)) {
+    if (!refused && !auth.off && !toldOrigin) {
+      toldOrigin = true;
+      console.warn("Calendar: refused a request that came through the login service from another website's page. If it was Calendar's own page, let the proxy pass on the Host header, or send X-Forwarded-Host.");
+    }
+    return send(res, 403, refused ? { error: "host-not-allowed", host: refused } : { error: "not-from-app" });
+  }
   const route = routes[key] ?? calendar[key] ?? reminders[key] ?? devices[key] ?? release[key] ?? geo[key] ?? prioreKeys[key] ?? auth.routes[key];
   if (route) {
-    // Everything needs a signed-in person, except signing in itself, and apps sending events with their key.
-    req.user = auth.who(req, url);
     if (!req.user && !auth.routes[key] && key !== "POST /api/calendar/feed") return send(res, 401, { error: "sign-in" });
     devices.touch(req);
-    try { await route(req, res, url, send); }
-    catch (e) { if (!res.headersSent) send(res, e.status === 413 ? 413 : 503, e.status === 413 ? { error: "too-big" } : { error: "failed", detail: e.message }); }
-    return;
+    return route(req, res, url, send);
   }
-  if (url.pathname.startsWith("/api/")) return send(res, 404, { error: "not-found" });
+  if (inApi) return send(res, 404, { error: "not-found" });
   // The app's files, with index.html for anything else
   let rel;
   try { rel = decodeURIComponent(url.pathname); } catch { rel = "/"; }
@@ -208,7 +242,7 @@ const server = (TLS ? (h) => https.createServer({ ...TLS, minVersion: "TLSv1.2" 
     "cache-control": html || file.endsWith("sw.js") ? "no-cache" : url.pathname.includes("/assets/") ? "public, max-age=31536000, immutable" : "public, max-age=3600" });
   if (how) { try { return res.end(packedFile(file, how)); } catch { return res.destroy(); } }
   fs.createReadStream(file).on("error", () => res.destroy()).pipe(res);
-});
+}
 // LISTEN_HOST: the desktop app keeps its own server to this computer (127.0.0.1). Unset: every address.
 server.listen(PORT, process.env.LISTEN_HOST || undefined, () => console.log(`Calendar on ${TLS ? "https" : "http"} :${PORT}`));
 // Sign-in on, plain http, and open to other computers: passwords would cross the network as plain text.

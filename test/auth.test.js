@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
-import { createAuth } from "../server/auth.js";
+import { createAuth, hostList, proxyList } from "../server/auth.js";
 
 const dir = () => fs.mkdtempSync(path.join(os.tmpdir(), "hd-auth-"));
 function caller(auth) {
@@ -88,4 +88,37 @@ test("the first account needs no code, unless CALENDAR_SETUP_CODE is set", async
   assert.equal((await call("POST /api/auth/setup", { body: { code: "wrong", name: "Eve", password: "a long secret" } })).code, 403);
   assert.equal((await call("POST /api/auth/setup", { body: { code: "ONLY ME", name: "Casey", password: "a long secret" } })).code, 200);
   assert.equal((await call("GET /api/auth/status")).data.code, false, "no code once the account is made");
+});
+
+test("a slip in TRUSTED_PROXIES trusts nobody, and is said", () => {
+  for (const bad of ["10.0.0.5/", "10.0.0.5/x", "10.0.0.5/1.5", "10.0.0.5/33", "10.0.0.5/8/9", "::ffff:10.0.0.5/", "::ffff:10.0.0.5/90", "fd00::/129", "proxy"]) {
+    const said = [];
+    assert.equal(proxyList(bad, (m) => said.push(m)), null, bad);
+    assert.equal(said.length, 1, bad);
+  }
+  const ok = proxyList("10.0.0.5/, 172.18.0.0/16 ::ffff:10.1.0.0/112, fd00::/8, 10.0.0.7");
+  assert.deepEqual(["203.0.113.7", "10.0.0.5", "172.18.4.4", "10.1.2.3", "fd00::1", "10.0.0.7"].map(ok), [false, false, true, true, true, true]);
+});
+
+test("sign-in off: the names that are answered", () => {
+  const ok = hostList("https://Calendar.example.com/, other.example.com:8443");
+  for (const h of ["192.0.2.4:8080", "[::1]:8080", "localhost:8080", "server", "x.local", "x.lan", "x.home", "x.home.arpa", "x.internal", "calendar.example.com", "CALENDAR.example.com.:443", "other.example.com"]) assert.equal(ok(h), true, h);
+  for (const h of ["evil.example", "x.calendar.example.com", "local.example", "xlan.example", "1.2.3.4.example", "", "a b"]) assert.equal(ok(h), false, h);
+});
+
+test("strangers' wrong passwords don't stop someone signed in from changing theirs", async () => {
+  const auth = createAuth(dir(), { mode: "on", say: () => {} });
+  let from = 1;
+  const ask = (key, { body, token }) => new Promise((resolve) => {
+    const req = Object.assign(Readable.from([JSON.stringify(body)]), { headers: token ? { authorization: "Bearer " + token } : {}, socket: { remoteAddress: "10.0.0." + (token ? 200 : from) } });
+    auth.routes[key](req, {}, new URL("http://x/"), (_, code, data) => resolve({ code, data }));
+  });
+  const { token } = (await ask("POST /api/auth/setup", { body: { name: "Casey", password: "a long secret" } })).data;
+  for (let i = 0; i < 20; i++) { from = 1 + Math.floor(i / 5); await ask("POST /api/auth/login", { body: { name: "Casey", password: "wrong guess" } }); }
+  from = 50;
+  assert.equal((await ask("POST /api/auth/login", { body: { name: "Casey", password: "a long secret" } })).code, 429, "the sign-in page still waits");
+  const change = (old) => ask("POST /api/auth/password", { token, body: { old, password: "a new secret" } });
+  assert.equal((await change("a long secret")).code, 200);
+  for (let i = 0; i < 20; i++) await change("wrong guess");
+  assert.equal((await change("a new secret")).code, 429, "its own wrong tries still count");
 });

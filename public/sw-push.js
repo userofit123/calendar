@@ -1,9 +1,10 @@
 // Reminders while Calendar is closed: the server sends them by Web Push (server/reminders.js), and this shows them.
+// Every kind the server sends: a reminder, the day's summary and the test.
 // Loaded into the app's service worker (vite.config.js, workbox importScripts).
 self.addEventListener("push", (e) => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch { /* not ours */ }
-  if (d.kind !== "reminder" && d.kind !== "test") return;
+  if (!["reminder", "summary", "test"].includes(d.kind)) return;
   const title = String(d.title || "Calendar").slice(0, 200), body = String(d.body || "").slice(0, 300);
   // the same tag as the page's own (src/core/reminders.js), so one reminder never shows twice
   e.waitUntil(self.registration.showNotification(title, { body, tag: "reminder-" + String(d.id || "x").slice(0, 60), icon: "icon-192.png", badge: "icon-192.png",

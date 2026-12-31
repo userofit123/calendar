@@ -16,6 +16,9 @@ services:
       # TRUSTED_PROXIES: 172.30.0.10
       # Or turn sign-in off (only if something else already protects Calendar):
       # AUTH: "off"
+      # With sign-in off, Calendar answers only to IP addresses and home network names (one word, or ending in .local,
+      # .lan, .home, .home.arpa or .internal). If you open it by another name, list it (several: with commas):
+      # ALLOWED_HOSTS: calendar.example.com
       # HTTPS (see the README): behind a reverse proxy that does HTTPS, say so:
       # BEHIND_HTTPS_PROXY: "1"
       # or serve HTTPS here with your own certificate (mount it under ./certs):

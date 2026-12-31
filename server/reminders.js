@@ -44,7 +44,8 @@ export function firesOf(e, settings, tz) {
   }));
 }
 
-export function createReminders(dir, { calendar, subject = process.env.PUSH_SUBJECT || "https://github.com/userofit123/calendar", fetcher = safeFetch, look = LOOK_MS } = {}) {
+export function createReminders(dir, { calendar, subject = process.env.PUSH_SUBJECT || "https://github.com/userofit123/calendar", fetcher = safeFetch, look = LOOK_MS,
+  signedIn = () => true } = {}) { // signedIn (auth.js): whether a browser's subscription still belongs to a sign-in
   const file = path.join(dir, "reminders.json");
   let state;
   try { state = JSON.parse(fs.readFileSync(file, "utf8")); if (typeof state?.users !== "object") throw 0; } catch { state = { users: {} }; }
@@ -110,11 +111,20 @@ export function createReminders(dir, { calendar, subject = process.env.PUSH_SUBJ
     return { kind: "reminder", id: r.id, title: r.title, body: [when, r.where].filter(Boolean).join(" · "), at: r.at, start: r.start };
   };
 
+  // Subscriptions whose sign-in has ended go (also ones left by earlier versions, which kept them); dev, all: those of a
+  // device that signed out, or every one.
+  function tidy(u, { dev = null, all = false } = {}) {
+    const me = state.users[u];
+    if (!me?.subs?.length) return;
+    const keep = me.subs.filter((x) => !all && !(dev && x.dev === dev) && signedIn(u, { session: x.session, dev: x.dev }));
+    if (keep.length !== me.subs.length) { me.subs = keep; save(); }
+  }
+
   async function pushTo(u, data, subs) {
     const me = state.users[u];
     if (!me?.subs?.length) return 0;
     let sent = 0, gone = false;
-    await Promise.all((subs ?? me.subs).map(async (sub) => {
+    await Promise.all(subs.filter((x) => me.subs.includes(x)).map(async (sub) => {
       const r = await sendPush(fetcher, keys, sub, data, { subject });
       if (r === "ok") sent++;
       if (r === "gone") { sub.gone = true; gone = true; }
@@ -130,6 +140,7 @@ export function createReminders(dir, { calendar, subject = process.env.PUSH_SUBJ
     busy = true;
     try {
       for (const [u, me] of Object.entries(state.users)) {
+        tidy(u);
         if (!me.subs?.length) continue;
         const last = Math.max(me.last ?? now - look, now - LATE_MS);
         // each device's browser gets its own device's reminders
@@ -182,7 +193,7 @@ export function createReminders(dir, { calendar, subject = process.env.PUSH_SUBJ
         return json(res, 400, { error: "bad-request" });
       const me = userOf(req.user.id);
       const dev = devOf(req);
-      me.subs = [...me.subs.filter((x) => x.endpoint !== sub.endpoint), { endpoint: sub.endpoint, keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth }, added: Date.now(), ...(dev ? { dev } : {}) }].slice(-20);
+      me.subs = [...me.subs.filter((x) => x.endpoint !== sub.endpoint), { endpoint: sub.endpoint, keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth }, added: Date.now(), ...(dev ? { dev } : {}), ...(req.user.session ? { session: req.user.session } : {}) }].slice(-20);
       me.last ??= Date.now();
       save();
       json(res, 200, { ok: true });
@@ -209,6 +220,7 @@ export function createReminders(dir, { calendar, subject = process.env.PUSH_SUBJ
     return { push: !!state.users[u]?.subs?.some((x) => x.dev === dev), calendarsOff: s.off.length, timed: s.timed, allDay: s.allDay,
       calendarsOwn: Object.keys(s.cals ?? {}).length, daily: s.daily ?? DAILY_DEFAULT };
   } });
+  Object.defineProperty(routes, "tidy", { value: tidy });
   Object.defineProperty(routes, "forgetDevice", { value: (u, dev) => {
     const me = state.users[u];
     if (!me) return;

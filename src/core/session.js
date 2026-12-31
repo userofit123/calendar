@@ -1,4 +1,5 @@
 import { api, call, token, setToken, session, setServerBase, serverBase, noServer, setup } from "./server.js";
+import { toast } from "../stores/notes.js";
 
 // Signing in and out. A device remembers who used it last: when someone else signs in,
 // the previous person's setup is cleared from this device first.
@@ -34,12 +35,23 @@ async function healLocal() {
   return true;
 }
 
+// A server with sign-in off answers only to names it knows (server/auth.js hostList). Said once, by the page itself: an
+// installed Calendar opens from its own copy, so the server's page that says the same is never seen there.
+export const refusedText = (host) => `Add ${host} to ALLOWED_HOSTS in the server's settings and start it again. Its IP address works without that.`;
+let told = false;
+function tellRefused(host) {
+  if (told) return;
+  told = true;
+  toast("The server doesn't know this address", { message: refusedText(host), level: "warn", life: 60_000 });
+}
+
 let retry;
 export async function checkSession() {
   clearTimeout(retry);
   if (noServer()) return (session.status = "away");
   try {
     const res = await fetch(api("auth/status"), { headers: token() ? { authorization: "Bearer " + token() } : {}, signal: AbortSignal.timeout?.(10_000) } /* (a server that never answers counts as away: never a blank window) */);
+    if (res.status === 403) { const no = await res.json(); if (no.error === "host-not-allowed") tellRefused(no.host); }
     if (!res.ok) throw new Error();
     const s = await res.json();
     session.mode = s.mode;
@@ -82,8 +94,18 @@ export async function signIn(name, password, { first = false, server } = {}) {
   }
 }
 
+// This device's notifications end with the sign-in, also when the server can't be reached to hear of it: the browser's
+// subscription, and the alarms the Android app has set. (Signing in again turns them back on: core/reminders.js.)
+async function endNotifications() {
+  await window.Capacitor?.Plugins?.CalendarNotify?.setup({ on: false });
+  const reg = await navigator.serviceWorker?.getRegistration();
+  await (await reg?.pushManager?.getSubscription())?.unsubscribe();
+}
 export async function signOut(everywhere = false) {
+  // (at most 3 seconds: a slow push service must not hold up signing out)
+  const ended = Promise.race([endNotifications().catch(() => {}), new Promise((r) => setTimeout(r, 3000))]);
   await call("auth/logout", { method: "POST", body: { everywhere } }).catch(() => {});
+  await ended;
   setToken(null);
   localStorage.removeItem(LAST);
   startOver();

@@ -18,9 +18,11 @@ export function createDevices(dir, { auth, reminders }) {
   const file = path.join(dir, "devices.json");
   let state;
   try { state = JSON.parse(fs.readFileSync(file, "utf8")); if (typeof state?.users !== "object") throw 0; } catch { state = { users: {} }; }
+  // By ids that devices choose: without a prototype, so "constructor" or "__proto__" is only ever a device's id.
+  for (const [u, devs] of Object.entries(state.users)) state.users[u] = Object.assign(Object.create(null), devs);
   let saved = Date.now();
   const save = () => { fs.writeFileSync(file + ".tmp", JSON.stringify(state), { mode: 0o600 }); fs.renameSync(file + ".tmp", file); saved = Date.now(); };
-  const mine = (u) => (state.users[u] ??= {});
+  const mine = (u) => (state.users[u] ??= Object.create(null));
 
   // Every request that comes with a device's id: when it was last used (written now and then, not every time).
   function touch(req) {
