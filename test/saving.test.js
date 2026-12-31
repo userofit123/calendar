@@ -22,12 +22,14 @@ const server = http.createServer(async (req, res) => {
   if (how === "hang") return req.resume();
   if (how === "half") { res.writeHead(200, { "content-type": "application/json" }); return res.write('{"a":'); }
   if (how === 500) return send(res, 500, {});
+  if (how && typeof how === "object") return send(res, 200, how);
   // done, but the answer never comes back
-  const out = how === "lost" ? { writeHead() {}, end() {}, headersSent: false } : res;
+  const out = how === "lost" ? { writeHead() {}, end() {}, headersSent: false }
+    : how === "proxy" ? { writeHead() {}, end() { res.writeHead(502, { "content-type": "text/html" }); res.end("<h1>Bad gateway</h1>"); } } : res;
   const body = async () => { let s = ""; for await (const c of req) s += c; return JSON.parse(s); };
   if (key === "PUT /api/reminders/settings") { const b = await body(); if (b.clock !== undefined) clock = b.clock; settings = { ...settings, ...b }; return send(out, 200, { ...settings, clock }); }
   if (key === "GET /api/reminders/settings") return send(out, 200, { ...settings, clock });
-  if (key === "POST /api/calendar/event") { const b = await body(); events.push({ ...b, uid: `u${events.length}`, ref: { href: "/x" } }); return send(out, 200, { uid: events.at(-1).uid }); }
+  if (key === "POST /api/calendar/event") { const b = await body(); events.push({ ...b, uid: b.uid ?? `u${events.length}`, ref: { href: "/x" } }); return send(out, 200, { uid: events.at(-1).uid }); }
   if (key === "PUT /api/calendar/event") { const b = await body(); Object.assign(events.find((e) => e.uid === b.uid), b, { src: b.to ?? b.src }); return send(out, 200, { uid: b.uid }); }
   if (key === "GET /api/calendar/events") return send(out, 200, { events, pending: [], failed: [] });
   req.user = { id: "me", admin: true };
@@ -47,11 +49,11 @@ globalThis.location = { href: "http://127.0.0.1/", reload: () => reloads++ };
 globalThis.window = globalThis;
 
 const { call, limitOf, noAnswer, whyNot } = await import("../src/core/server.js");
-const { save } = await import("../src/core/save.js");
-const { notes } = await import("../src/stores/notes.js");
+const { save, saver, sourceSaver } = await import("../src/core/save.js");
+const { notes, toast } = await import("../src/stores/notes.js");
 const { setClock } = await import("../src/core/clock.js");
-const { remind, loadSettings, saveSettings } = await import("../src/core/reminders.js");
-const { eventMaker } = await import("../src/lib/createEvent.js");
+const { remind, loadSettings, saveSettings, turnOff } = await import("../src/core/reminders.js");
+const { eventMaker, notSaved, unfinished } = await import("../src/lib/createEvent.js");
 const { fileAdder } = await import("../src/lib/addFile.js");
 
 // lets the clock run to a request's limit, once the request is with the server
@@ -129,7 +131,7 @@ test("a new event saved again after no answer is there once, as the form says by
   await timesOut("calendar/event", () => add(body));
   assert.equal(events.length, 1);
   act = () => null;
-  assert.deepEqual(await add(body), { uid: "u0" });
+  assert.deepEqual(await add(body), { uid: events[0].uid });
   assert.equal(events.length, 1);
   // changed in between, and put in another calendar
   const other = eventMaker();
@@ -139,6 +141,14 @@ test("a new event saved again after no answer is there once, as the form says by
   act = () => null;
   await other({ ...body, src: "b", title: "Dentist, moved" });
   assert.deepEqual(events.map((e) => [e.src, e.title]), [["b", "Dentist, moved"]]);
+  // an equal one that was there before is another event: not taken for the lost one, and not changed
+  const twin = eventMaker();
+  events = [{ ...body, uid: "before", ref: { href: "/y" } }];
+  act = (k) => (k.startsWith("POST") ? "hang" : null);
+  await timesOut("calendar/event", () => twin(body));
+  act = () => null;
+  await twin({ ...body, title: "Dentist, second" });
+  assert.deepEqual(events.map((e) => e.title), ["Dentist", "Dentist, second"]);
   // never arrived: added now
   const third = eventMaker();
   events = [];
@@ -149,17 +159,188 @@ test("a new event saved again after no answer is there once, as the form says by
   assert.equal(events.length, 1);
 });
 
+test("a new event asked for several times while the server is slow, and again after, is there once", async () => {
+  const body = { src: "a", tz: "UTC", title: "Dentist", where: "", notes: "", allDay: false, at: 1_800_000_000_000, end: 1_800_003_600_000, repeat: "none" };
+  events = [];
+  const add = eventMaker();
+  assert.deepEqual(await Promise.all([add(body), add(body), add(body)]), Array(3).fill({ uid: events[0].uid }));
+  assert.deepEqual(await add(body), { uid: events[0].uid });
+  assert.equal(events.length, 1);
+  // one that was refused can be tried again
+  const other = eventMaker();
+  events = [];
+  act = () => 500;
+  await assert.rejects(other(body));
+  act = () => null;
+  await other(body);
+  assert.equal(events.length, 1);
+});
+
+test("a form closed before it was saved: a pop-up says so, and opens it again with all that was in it", () => {
+  notes.toasts = [];
+  const draft = { mode: "new", ev: { src: "a" }, f: { title: "Dentist", where: "Room 4" }, guest: "sam@" };
+  notSaved(draft);
+  assert.deepEqual([notes.toasts[0].title, notes.toasts[0].message], ["The event wasn't saved", "“Dentist”"]);
+  assert.equal(unfinished.value, null);
+  notes.toasts[0].action.run();
+  assert.deepEqual({ ...unfinished.value, id: 0 }, { ...draft, id: 0 });
+  notSaved({ ...draft, mode: "edit", f: { title: " " } });
+  assert.deepEqual([notes.toasts[1].title, notes.toasts[1].message], ["The changes weren't saved", undefined]);
+  notSaved(draft, { data: { error: "timeout" } }, "No answer.");
+  assert.deepEqual([notes.toasts[2].title, notes.toasts[2].message], ["The event may not be saved", "“Dentist”: No answer."]);
+  notes.toasts = []; unfinished.value = null;
+});
+
 test("a backup's events go into a calendar of their own, once, also after no answer", async () => {
   const ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:1\r\nDTSTART:20270105T100000Z\r\nDTEND:20270105T110000Z\r\nSUMMARY:Walk\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
   const list = async () => (await call("calendar/sources")).sources.filter((s) => s.kind === "upload").map((s) => s.name);
   const add = fileAdder();
-  assert.match(await add("Work", ics, "own", []), /^1 event added as the calendar "Work"\./);
+  assert.match((await add("Work", ics, "own", [])).text, /^1 event added as the calendar "Work"\./);
   const had = (await call("calendar/sources")).sources.map((s) => s.id);
   act = (k) => (k === "POST /api/calendar/upload" ? "lost" : null);
   await timesOut("calendar/upload", () => add("Home.ics", ics, "own", had));
   act = () => null;
-  assert.match(await add("Home.ics", ics, "own", had), /^Added as the calendar "Home"\./);
+  assert.match((await add("Home.ics", ics, "own", had)).text, /^Added as the calendar "Home"\./);
   assert.deepEqual(await list(), ["Work", "Home"]);
+  // names the server cuts or empties: found again by the name it gave
+  const names = ["n".repeat(58) + ".ics", "m".repeat(59) + " and more.ics", ".ics", "k".repeat(59) + "\u{1F600}.ics"];
+  for (const name of names) {
+    const before = (await call("calendar/sources")).sources.map((s) => s.id);
+    act = (k) => (k === "POST /api/calendar/upload" ? "lost" : null);
+    await timesOut("calendar/upload", () => add(name, ics, "own", before));
+    act = () => null;
+    assert.match((await add(name, ics, "own", before)).text, /^Added as the calendar/, name);
+  }
+  assert.equal((await list()).length, 2 + names.length);
+});
+
+test("events that couldn't be added are counted, so they can be tried again", async () => {
+  let failed = 2;
+  act = (k) => (k === "POST /api/calendar/import" ? { added: 3, existed: 0, failed, skipped: 0 } : null);
+  const add = fileAdder();
+  assert.deepEqual(await add("Work", "x", "cal1", []), { text: "3 added, 2 couldn't be added.", failed: 2 });
+  failed = 0;
+  assert.equal((await add("Work", "x", "cal1", [])).failed, 0);
+  act = () => null;
+});
+
+test("a proxy's own 502 or 504 leaves it open whether it was done; Calendar's own answer doesn't", () => {
+  for (const status of [502, 504]) {
+    assert.equal(noAnswer({ status, data: {} }), true);
+    assert.equal(whyNot({ status, data: {} }), "The calendar server isn't answering.");
+    assert.equal(noAnswer({ status, data: { error: "refused" } }), false);
+  }
+  assert.equal(noAnswer({ status: 500, data: {} }), false);
+});
+
+test("a new event a proxy lost the answer to is there once after saving again", async () => {
+  const body = { src: "a", tz: "UTC", title: "Dentist", where: "", notes: "", allDay: false, at: 1_800_000_000_000, end: 1_800_003_600_000, repeat: "none" };
+  events = [];
+  const add = eventMaker();
+  act = (k) => (k.startsWith("POST") ? "proxy" : null);
+  await assert.rejects(add(body), { status: 502 });
+  act = () => null;
+  assert.deepEqual(await add(body), { uid: events[0].uid });
+  assert.equal(events.length, 1);
+});
+
+// a server whose answers are given by hand: sent, one entry per save it has got
+function byHand() {
+  const sent = [];
+  return { sent, send: (patch, kept) => new Promise((ok, no) => sent.push({ patch, ok: () => ok({ ...kept, ...patch }), no: () => no(new Error()) })) };
+}
+const soon = () => new Promise((r) => setImmediate(r));
+
+test("a switch pressed twice, both not saved, goes back to what the server has", async () => {
+  const { sent, send } = byHand(), shown = [];
+  let now = { hidden: false };
+  const change = saver(send, (v, busy) => { now = v; shown.push([v.hidden, busy]); });
+  const a = change({ hidden: true }, { was: now }), b = change({ hidden: false }, { was: now });
+  a.catch(() => {}); b.catch(() => {});
+  assert.equal(now.hidden, false);
+  await soon();
+  assert.equal(sent.length, 1); // one after another
+  sent[0].no(); await soon();
+  sent[1].no(); await soon();
+  await assert.rejects(a); await assert.rejects(b);
+  assert.deepEqual(shown.at(-1), [false, false]);
+  // the other way round: on, then off again fails: it stays on
+  const c = change({ hidden: true }, { was: now }), d = change({ hidden: false }, { was: now });
+  d.catch(() => {});
+  await soon(); sent[2].ok(); await c; await soon(); sent[3].no();
+  await assert.rejects(d);
+  assert.equal(now.hidden, true);
+});
+
+test("two of a list switched quickly are both kept, and one that fails doesn't take the other along", async () => {
+  const { sent, send } = byHand();
+  let now = { ids: [] };
+  const change = saver(send, (v) => (now = v)), on = (id) => change(({ ids }) => ({ ids: [...ids, id] }), { was: now });
+  const a = on("a"), b = on("b");
+  assert.deepEqual(now.ids, ["a", "b"]);
+  await soon(); sent[0].ok(); await a; await soon();
+  assert.deepEqual(sent[1].patch, { ids: ["a", "b"] });
+  sent[1].ok(); await b;
+  const c = on("c"), d = on("d");
+  c.catch(() => {});
+  await soon(); sent[2].no(); await soon();
+  assert.deepEqual(sent[3].patch, { ids: ["a", "b", "d"] });
+  sent[3].ok(); await d;
+  assert.deepEqual(now.ids, ["a", "b", "d"]);
+});
+
+test("a calendar's colour and its switch, changed together and not saved, both go back, also in a list read again", async () => {
+  let list = [{ id: "s1", color: 3, hidden: false }];
+  const change = sourceSaver(() => list), s = list[0];
+  act = () => 500;
+  const both = Promise.allSettled([change(s, { hidden: true }), change(s, { color: 5 })]);
+  list = [{ id: "s1", color: 5, hidden: true }];
+  assert.deepEqual((await both).map((r) => r.status), ["rejected", "rejected"]);
+  assert.deepEqual(list[0], { id: "s1", color: 3, hidden: false });
+  act = () => null;
+});
+
+test("reminder choices made quickly reach the server in order, each with the one before", async () => {
+  act = () => null;
+  await loadSettings();
+  const off = (id) => saveSettings((now) => ({ off: [...now.off.filter((x) => x !== id), id] }));
+  await Promise.all([saveSettings({ timed: [5] }), saveSettings({ timed: [15] }), off("x"), off("y")]);
+  assert.deepEqual(settings.timed, [15]);
+  assert.deepEqual(settings.off.slice(-2), ["x", "y"]);
+  assert.deepEqual([remind.settings.timed, remind.settings.off], [settings.timed, settings.off]);
+});
+
+test("the same message again keeps one pop-up; one with a button is never replaced", () => {
+  notes.toasts = [];
+  for (let i = 0; i < 5; i++) toast("Couldn't save that change", { message: "Try again in a moment.", level: "warn" });
+  assert.equal(notes.toasts.length, 1);
+  toast("Couldn't save that change", { message: "Another reason.", level: "warn" });
+  assert.equal(notes.toasts.length, 2);
+  for (let i = 0; i < 2; i++) toast("The event wasn't saved", { action: { label: "Open again", run() {} } });
+  assert.equal(notes.toasts.length, 4);
+  notes.toasts = [];
+});
+
+test("something that failed on this computer doesn't blame the server", async () => {
+  notes.toasts = [];
+  await save(Promise.reject(new Error()), { message: "Try again in a moment." });
+  assert.equal(notes.toasts[0].message, "Try again in a moment.");
+  notes.toasts = [];
+});
+
+test("turning reminders off when the server can't let go of this browser: said, and they stay on", async () => {
+  let gone = 0;
+  const sub = { endpoint: "https://push.example/1", unsubscribe: async () => { gone++; return true; } };
+  Object.defineProperty(globalThis.navigator, "serviceWorker", { configurable: true, value: { ready: Promise.resolve({ pushManager: { getSubscription: async () => sub } }) } });
+  Object.assign(remind, { on: true, how: "push" });
+  act = () => 500;
+  await assert.rejects(turnOff());
+  assert.deepEqual([remind.on, remind.busy, gone], [true, false, 0]);
+  act = (k) => (k === "DELETE /api/reminders/push" ? { ok: true } : null);
+  await turnOff();
+  assert.deepEqual([remind.on, gone], [false, 1]);
+  act = () => null; remind.how = "inpage";
+  delete globalThis.navigator.serviceWorker;
 });
 
 test("the server's own reasons have their own words", async () => {

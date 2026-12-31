@@ -39,16 +39,16 @@ async function exportOne(s) {
 
 const adder = fileAdder();
 async function addEvents(name, file, into) {
-  const text = await adder(name, await readFile(file), into, sources.value.map((s) => s.id));
+  const r = await adder(name, await readFile(file), into, sources.value.map((s) => s.id));
   if (into === "own") load();
-  return text;
+  return r;
 }
 async function pickImport(ev) {
   const file = ev.target.files?.[0];
   ev.target.value = "";
   if (!file) return;
   busy.value = "import"; say("import", "");
-  try { say("import", await addEvents(file.name, file, intoId.value)); }
+  try { const r = await addEvents(file.name, file, intoId.value); say("import", r.text, !!r.failed); }
   catch (e) { say("import", e.big ? "That file is too big (5 MB at most)." : ERR[e.data?.error] ?? `Couldn't add the events. ${whyNot(e)}`, true); }
   finally { busy.value = ""; }
 }
@@ -107,7 +107,8 @@ async function restoreSettings() {
 async function restoreEvents(c, i) {
   const into = backId.value, b = restored.value, say = (x) => { b.done = { ...b.done, [i]: x }; };
   busy.value = "r" + i;
-  try { say({ text: await addEvents(c.name, new Blob([c.ics]), into), into }); }
+  // (into: all of them are there. Some couldn't be added: the button stays, those already there are left as they are)
+  try { const r = await addEvents(c.name, new Blob([c.ics]), into); say(r.failed ? { text: r.text, bad: true } : { text: r.text, into }); }
   catch (e) { say({ text: e.big ? "It's too big to add (5 MB at most)." : ERR[e.data?.error] ?? `Couldn't add them. ${whyNot(e)}`, bad: true }); }
   finally { busy.value = ""; }
 }

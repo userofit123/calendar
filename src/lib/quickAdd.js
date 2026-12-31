@@ -11,6 +11,7 @@
 //             (24 dec, dec 24, january 1st, the 1st, 24/12 in your own date order, 24/12/2027, 2027-12-24); several days ("24-26 dec",
 //             "24 dec to 26 dec"), all day when no time is said
 //       time: any way it's written, with or without "at": 11am, 12am, 2:30pm, 12:00, 14:20, at 7, noon, midnight;
+//             after "at", 7.10 is a time and not a date ("at 24.12" can only be a date);
 //             a range (9-11am, from 9 to 10:30, 19:00-20:30; "9am-5" ends at 5 in the afternoon); how long (for 2h, for
 //             90 min); from now (in 2 hours, in an hour); a number ending the part right after the day ("monday 9"). The first time said is the event's (a number that can't be one, "room 12", is passed over); a later
 //             part with another time goes to the notes.
@@ -106,6 +107,9 @@ export function quickAdd(text, { now = Date.now(), calendars = [], order = "dmy"
 
   const range = new RegExp(`\\s(?:from\\s|at\\s|@)?${CLOCK}\\s?(?:-|–|to|until|till)\\s?${CLOCK}(?=\\s)`, "i");
   const one = new RegExp(`\\s(at\\s|@\\s?)?${CLOCK}(?:\\s?o'?clock)?(?=\\s)`, "i");
+  // "at 7.10", "at 7.10-8.30": times, though each could be a date (24.12 can't be a time)
+  const dotted = (t) => { const m = /^(\d{1,2})\.(\d{2})$/.exec(t ?? ""); return !!m && Number(m[1]) < 24 && minutes(m[1], m[2]) != null; };
+  const afterAt = (m) => /(?:\sat|@)$/i.test(m.input.slice(0, m.index));
   const isTime = (m) => !!(m && (m[1] || m[3] || m[4]) && minutes(m[2], m[3], m[4]) != null);
 
   for (const [i, part] of parts.entries()) {
@@ -140,7 +144,7 @@ export function quickAdd(text, { now = Date.now(), calendars = [], order = "dmy"
     let hourNext = false; // a number right after the day, ending the part ("next monday 9"): the hour
     if (out.day == null) {
       const dayWords = [
-        [DATES, (m) => severalDays(m.groups.a, m.groups.b)],
+        [DATES, (m) => (afterAt(m) && dotted(m.groups.a) && (dotted(m.groups.b) || BARE_DAY.test(m.groups.b)) ? null : severalDays(m.groups.a, m.groups.b))],
         [/\s(?:on\s)?(?:the\s)?day\safter\stomorrow(?=\s)/i, () => plusDays(today, 2)],
         [/\s(?:tomorrow|tmrw|tmr|tmw)(?=\s)/i, () => plusDays(today, 1)],
         [/\s(?:today|tonight)(?=\s)/i, () => today],
@@ -163,6 +167,7 @@ export function quickAdd(text, { now = Date.now(), calendars = [], order = "dmy"
         // 24/12, 24.12.2027; with "-" only year first (2027-12-24), as "9-11" is a time
         [/\s(?:on\s)?(\d{1,4})(?:[/.]|(?<=\d{4})-)(\d{1,2})(?:(?:[/.]|(?<=\d{4}-\d{1,2})-)(\d{1,4}))?(?=\s)/, (m) => {
           if (m[3]?.length === 1 && m[1].length !== 4) return null; // "1.2.3" isn't a date; "2027-1-5" is
+          if (afterAt(m) && dotted(m[0].trim())) return null;
           const [a, b] = [Number(m[1]), Number(m[2])];
           if (order === "ymd" || m[1].length === 4) { if (!m[3]) return null; return makeDay(Number(m[3]), b, a, true); }
           const [d, mo] = order === "mdy" ? [b, a] : [a, b];

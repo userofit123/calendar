@@ -49,8 +49,6 @@
   .cal-bar:not(.two) > .cal-q.q-leave-active { transition: clip-path 220ms cubic-bezier(.4, 0, 1, 1), opacity 220ms cubic-bezier(.4, 0, 1, 1); }
   .cal-bar:not(.two) > .cal-q.q-leave-to { opacity: 0; clip-path: var(--q-from); }
   .cal-bar:not(.two) > .cal-q.q-leave-to:dir(rtl) { clip-path: var(--q-from-rtl); }
-  .cal-bar:not(.two):has(.cal-q) .cal-title { display: grid; }
-  .cal-bar:not(.two):has(.cal-q) > :is(.cal-prev, .cal-next) { display: grid; }
   .cal-bar:not(.two) > :is(.cal-prev, .cal-next, .cal-title, .cal-today) { transition: opacity var(--dur-1) ease; }
   .cal-bar:not(.two):has(.cal-q:not(.q-leave-active)) > :is(.cal-prev, .cal-next, .cal-title, .cal-today, .cal-find) { opacity: 0; pointer-events: none; }
 }
@@ -64,8 +62,6 @@
 .cal-bar.two > .cal-q.q-leave-active { transition: clip-path 220ms cubic-bezier(.4, 0, 1, 1), opacity 220ms cubic-bezier(.4, 0, 1, 1); }
 .cal-bar.two > .cal-q.q-leave-to { opacity: 0; clip-path: var(--q-from); }
 .cal-bar.two > .cal-q.q-leave-to:dir(rtl) { clip-path: var(--q-from-rtl); }
-/* (while searching on a wide bar, the box takes the name's place and the arrows step out with it: they'd page nothing) */
-.cal-bar:has(.cal-q) > :is(.cal-prev, .cal-next) { display: none; }
 /* Today only where today isn't on show; its place is kept, so the bar's lines and the items after it never move */
 .cal-today.here { visibility: hidden; }
 /* right to left, Back is on the right and points right, Forward the other way */
@@ -83,13 +79,16 @@
 .cal-set, .cal-cals, .cal-quick, .cal-refresh, .cal-wrev { flex: none; }
 .cal-q { flex: 1 1 200px; min-width: 0; display: flex; align-items: center; gap: 8px; height: 36px; margin-inline-start: 4px; padding: 0 2px 0 12px; border-radius: 999px; background: var(--fill); color: var(--tx2); }
 
-/* Search. On a wide bar the box takes the period's place; on a narrow one it takes the search button's (below) */
-.cal-bar:has(.cal-q) .cal-title { display: none; }
-/* the hidden copies of the period's name that CalendarApp.vue (fitBar) measures: at two lines' size (the name on show)
-   and at one line's (every name it may show, one per line); in the title's own type otherwise */
+/* Search. The first line never changes: on one line the box lies over the period, on two it is on the second line (below) */
+/* the hidden copies of the period's name that CalendarApp.vue (fitBar) measures, one name per line: this view's in each
+   form, in the title's own type, and every view's at one line's size */
 .cal-names { position: absolute; inset-block-start: 0; inset-inline-start: 0; display: flex; flex-direction: column; align-items: flex-start; visibility: hidden; pointer-events: none; }
 .cal-names > span { width: max-content; }
-.cal-name-two { font-size: var(--fs-title); }
+/* the shortest form, on two lines: as tall as a button, so the bar keeps its height (--name-k: fitBar) */
+.cal-title .stack { white-space: pre; font-size: calc(var(--fs-body) * var(--name-k, 1)); line-height: 1.1; }
+.cal-names .stack { --name-k: 1; }
+.cal-title:has(> .cal-name.stack) { border-radius: 4px; } /* (its box is as tight as its two lines: rounder corners cut the letters) */
+.cal-today > svg { display: none; } /* (in the word's place where that has no room: the narrowest phones, below) */
 .cal-name-one { font-size: var(--fs-h2); }
 .cal-break { display: none; }
 .cal-q { clip-path: inset(0 0 0 0 round 999px); }
@@ -324,6 +323,7 @@ html[data-mode="dark"] .mg:not(.compact) .mg-day.out { background: color-mix(in 
 }
 .mg-day.out .mg-heb { opacity: .75; }
 .wk-heb { font-style: normal; font-size: var(--fs-label); color: var(--tx2); }
+.wk-heb-s { display: none; } /* (its day alone, where the name of its month has no room: a phone held sideways) */
 /* where a pointer can point, the day's number opens the day (MonthGrid.vue: cellClick): it shows it can be pressed */
 @media (hover: hover) and (pointer: fine) {
   /* (R, option A: no shape round it, the number itself takes the accent; it stays where it is, one digit or two) */
@@ -366,6 +366,7 @@ html[data-mode="dark"] .mg:not(.compact) .mg-day.out { background: color-mix(in 
    goes (the day's list and the event say it); the name used to shrink to a letter beside a whole time */
 .mg-day { container: mgday / inline-size; }
 @container mgday (max-width: 140px) { .mg-t { display: none; } }
+@container mgday (max-width: 200px) { .mg-t.until { display: none; } } /* ("Until 2:00 AM" is longer) */
 .mg-ev:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
 .mg-ev:active { transform: scale(.97); }
 @media (hover: hover) and (pointer: fine) { .mg-ev:not(.long):hover { background: color-mix(in srgb, var(--tx) 7%, transparent); } .mg-ev.long:hover { background: color-mix(in srgb, var(--c) 30%, var(--bg)); } }
@@ -694,6 +695,8 @@ html.phone .set label.tog.cs-show > span, html.phone .cal label.tog.cs-show > sp
 .cs-form label { display: grid; gap: 4px; font-size: var(--fs-small); color: var(--tx2); }
 .cs-inline { grid-template-columns: minmax(0, 1fr) auto; align-items: end; }
 .cs-cert { display: grid; gap: 8px; justify-items: start; }
+.cs-row > .cs-cert, .cs-row > .cs-newcert.cs-newcert { grid-column: 1 / -1; justify-self: start; margin: 4px 0 8px; } /* a calendar's changed certificate, under its row */
+.cs-cert:focus-visible { outline: var(--focus-ring); outline-offset: 4px; border-radius: var(--r-sm); }
 .cs-cert code { overflow-wrap: anywhere; font-size: var(--fs-label); }
 .cs-other { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--ol); }
 .cs-other .cs-inline { display: grid; gap: 8px; }
@@ -740,6 +743,9 @@ html.phone .cw-login > * { flex: 1 1 100%; }
   /* the side opens over the whole window, the top bar too (so .cal-main isn't what it is placed in), and the
      window behind it stays still: a tap there or a swipe toward the edge closes it */
   .cal-main { position: static; }
+  /* (the side out of the way, the bar and the view have both columns: in the first alone they were only as wide as what is
+     in them, and the bar's lines, which follow its width, never came to rest) */
+  .cal-body { grid-column: 1 / -1; }
   .cal-side { position: absolute; inset-block: 0; inset-inline-start: 0; z-index: 6; width: min(320px, 86%); padding-top: 6px; background: var(--pop); -webkit-backdrop-filter: var(--pop-fx); backdrop-filter: var(--pop-fx);
     border-inline-end: 1px solid var(--ol); transform: translateX(-104%); visibility: hidden; transition: transform var(--dur-3) var(--ease-drawer), visibility 0s var(--dur-3); }
   [dir=rtl] .cal-side:not(.open) { transform: translateX(104%); }
@@ -799,7 +805,6 @@ html.phone .cw-login > * { flex: 1 1 100%; }
 :where(.cal-bar.two) > .cal-break { display: block; order: 1; flex: 0 0 100%; height: 8px; }
 :where(.cal-bar.two) .cal-title { flex: 0 1 auto; min-width: 0; margin: 0; font-size: var(--fs-title); }
 /* searching: the period stays, the box takes the search button's place and the views give way to it */
-.cal-bar:where(.two):has(.cal-q) .cal-title { display: grid; }
 .cal-bar:where(.two):has(.cal-q) .cal-views { display: none; }
 :where(.cal-bar.two) .cal-views { order: 2; flex: 1 1 200px; display: flex; min-width: 0; margin: 0; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
 :where(.cal-bar.two) .cal-q { order: 3; margin: 0; }
@@ -832,6 +837,29 @@ html.frameless .cal-bar { padding-inline-end: calc(14px + var(--winbtns-w) + 4px
 html.frameless .cal-bar:dir(rtl) { padding-inline-end: 14px; padding-left: calc(14px + var(--winbtns-w) + 4px); }
 @container cal (max-width: 560px) { html.frameless .cal-bar, html.frameless .cal-bar:dir(rtl) { padding-top: 52px; padding-inline: 16px; } }
 
+/* a phone held sideways: the height goes to the hours. One line in the bar (Refresh, the calendars and Settings are in the
+   sidebar): the sidebar's button, the week review, Quick settings, search and Today before the period, the views and +
+   after it, so its two sides are near the same. The day names beside their numbers, and two whole-day events in sight,
+   the rest scrolled to. */
+@container cal (min-width: 561px) {
+  html.phone.landscape .cal-bar { padding: 6px 10px; gap: 6px; }
+  html.phone.landscape .cal-bar > :is(.cal-refresh, .cal-cals, .cal-set) { display: none; }
+  html.phone.landscape .cal-bar:not(.two) > .cal-quick { order: -2; }
+  html.phone.landscape .cal-bar:not(.two) > .cal-find { order: -1; margin-inline-start: 0; }
+  html.phone.landscape .cal-bar:not(.two) > .cal-views { order: 1; margin-inline-start: var(--bal-r, 0px); }
+  html.phone.landscape .cal-bar:not(.two):dir(rtl) > .cal-views { margin-inline-start: var(--bal-l, 0px); }
+  html.phone.landscape .cal-bar:not(.two) > .cal-new { order: 2; width: var(--ph-ib); height: var(--ph-ib); padding: 0; justify-content: center; }
+  html.phone.landscape .cal-bar:not(.two) > .cal-new span { display: none; }
+  html.phone.landscape .cal-views button { padding-inline: 8px; }
+  html.phone.landscape .cal-title { min-width: 0; }
+  html.phone.landscape .wk-head { display: flex; align-items: center; justify-content: center; gap: 4px; min-height: 36px; padding: 0; }
+  html.phone.landscape .wk-head b { min-width: 28px; height: 28px; font-size: var(--fs-title); }
+  html.phone.landscape :is(.wk-head .day-cnt, .wk-heb-l) { display: none; }
+  html.phone.landscape .wk-heb-s { display: inline; }
+  html.phone.landscape .wk-allday { max-height: 62px; }
+}
+@container cal (min-width: 561px) and (max-width: 700px) { html.phone.landscape .wk-head small { letter-spacing: 0; } }
+
 /* a phone: the period in the middle of the top line between its arrows (‹ December 2026 ›); Refresh at the
    end of that line, and Today just before it, seen only when the current month (or day, or days) isn't the one shown;
    under it the views, then search and +. The sidebar's button at the start of the top line.
@@ -839,8 +867,8 @@ html.frameless .cal-bar:dir(rtl) { padding-inline-end: 14px; padding-left: calc(
 @container cal (max-width: 560px) {
   /* the arrows stay where they are whatever the period's name: its column is a set width, and Today's place is kept
      while it is hidden. The outer columns share what is left, so the period is in the middle where there is room, and
-     are never narrower than the sidebar's button and Today. A period too long for its column shows its short form
-     (CalendarApp.vue, shortTitle: the longest, "Sep 30 – Nov 28", needs about 125px) */
+     are never narrower than the sidebar's button and Today. A period too long for its column shows a shorter form
+     (CalendarApp.vue, fitBar) */
   .cal-bar { --cal-tw: 150px; display: grid; grid-template-columns: minmax(var(--cal-sw, max-content), 1fr) 44px minmax(0, var(--cal-tw)) 44px minmax(var(--cal-sw, max-content), 1fr);
     grid-template-areas: "side prev title next today";
     align-items: center; --cal-nw: 36px; gap: 10px 4px; padding: 10px 16px 6px; border: 0; }
@@ -867,9 +895,7 @@ html.frameless .cal-bar:dir(rtl) { padding-inline-end: 14px; padding-left: calc(
   .cal-q.q-leave-to:dir(rtl) { clip-path: var(--q-from-rtl); }
   .cal-bar > :is(.cal-sidebtn, .cal-prev, .cal-next, .cal-title, .cal-today) { transition: opacity var(--dur-1) ease; }
   .cal-bar:has(.cal-q:not(.q-leave-active)) > :is(.cal-sidebtn, .cal-prev, .cal-next, .cal-title, .cal-today) { opacity: 0; pointer-events: none; }
-  .cal-bar:has(.cal-q) .cal-title { display: grid; }
   .cal-bar:has(.cal-q) .cal-views { display: flex; }
-  .cal-bar:has(.cal-q) > :is(.cal-prev, .cal-next) { display: grid; } /* (they only fade under the box here) */
   /* Search at the end of the period's line, as far into the edge as the sidebar's button at its start; Today just
      before it (its place kept: the arrows stay put). No refresh button: a pull down on the view refreshes (CalendarApp.vue:
      pullMove), and the sidebar has its Refresh */
@@ -923,7 +949,15 @@ html.frameless .cal-bar:dir(rtl) { padding-inline-end: 14px; padding-left: calc(
   .cal-bar { grid-template-columns: minmax(var(--cal-sw, max-content), 1fr) 36px minmax(0, var(--cal-tw)) 36px minmax(var(--cal-sw, max-content), 1fr); column-gap: 2px; padding-inline: 12px; }
   .cal-bar > .cal-today.btn.sm, html.phone .cal .cal-bar > .cal-today.btn.sm { padding-inline: 8px; }
 }
-/* narrower still */
+/* narrower still: a smaller Today, then only its icon, so the period keeps the room it needs */
+@container cal (max-width: 400px) {
+  .cal-bar > .cal-today.btn.sm, html.phone .cal .cal-bar > .cal-today.btn.sm { padding-inline: 6px; font-size: var(--fs-small); }
+}
+@container cal (max-width: 340px) {
+  .cal-bar > .cal-today.btn.sm, html.phone .cal .cal-bar > .cal-today.btn.sm { width: 36px; padding: 0; justify-content: center; }
+  .cal-today > span { display: none; }
+  .cal-today > svg { display: block; }
+}
 @container cal (max-width: 300px) { .cal-bar { padding-inline: 8px; } }
 /* on a phone, the phone's sizes (phone.css): the search box a field, the view tabs segments; the colour swatches a
    finger's size */

@@ -57,7 +57,7 @@ async function signOut(d) {
   catch (e) { toast("Couldn't sign it out", { message: whyNot(e), level: "warn" }); }
 }
 
-const autostart = (box) => save(setAutostart(box.checked), { put: () => (box.checked = desk.autostart) });
+const autostart = (box) => save(setAutostart(box.checked), { message: "Try again in a moment.", put: () => (box.checked = desk.autostart) });
 
 // ---- the apps (in a browser): this device's first, then the others, from the newest release
 const inApp = !!(desktopApp || window.calendarApp?.android);

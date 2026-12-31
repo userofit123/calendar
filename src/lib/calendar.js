@@ -112,11 +112,19 @@ export function problemText(f, s = {}) {
     skipped: s.skipped === 1
       ? ["1 event left out", "Its date or length can't be read. Correct it in the app it was made in."]
       : [`${s.skipped} events left out`, "Their dates or lengths can't be read. Correct them in the app they were made in."],
+    "cert-changed": ["Its certificate changed", `${where} doesn't show the certificate it had, so your password wasn't sent. If you renewed the certificate, look at the new one and trust it in Settings → Calendars.`],
+    "cert-expired": ["Its certificate has expired", `Renew the certificate on ${where}. Then trust the new one here, if Calendar asks.`],
     blocked: ["Address not allowed", "Calendar doesn't read calendars from that address."],
     elsewhere: ["Sent to another server", "The calendar server pointed somewhere else, so the password wasn't sent there. Add the calendar again under This server."],
   };
   const [title, fix] = T[code] ?? T.unreachable;
   return { title, fix: f?.stale ? `${fix} Until then you see what it had last time.` : fix };
+}
+
+// The calendars that couldn't be read, and apart from them the ones read but too full to show whole, in one line.
+export function failedText(failed) {
+  const of = (part) => failed.filter((f) => !!f.part === part).map((f) => f.name), none = of(false), some = of(true);
+  return [none.length && `Couldn't read ${none.join(", ")}.`, some.length && `Only ${some.length > 1 ? "parts" : "part"} of ${some.join(", ")} ${some.length > 1 ? "are" : "is"} shown.`].filter(Boolean).join(" ");
 }
 
 const DAY = 86400_000;
@@ -248,12 +256,43 @@ export function layoutDay(list, d) {
 
 const tf = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit", ...hourOpts });
 export const timeOf = (t) => tf.format(t);
+// An event's time as one of its days says it: when it starts, or on a later day (a party past midnight) when it ends.
+export const timeOn = (e, d) => { const { s, e: end } = span(e); return s < d ? `Until ${timeOf(end)}` : timeOf(s); };
+// The same with its end: "9:00 PM – 2:00 AM", and "Until 2:00 AM" on the day after.
+export const timesOn = (e, d) => { const { s, e: end } = span(e); return s < d || end <= s ? timeOn(e, d) : `${timeOf(s)} – ${timeOf(end)}`; };
+
+// The year a date is said with: only when it isn't this one (as toLocaleDateString's `year` option).
+export const yearOf = (t, now = Date.now()) => (new Date(t).getFullYear() === new Date(now).getFullYear() ? undefined : "numeric");
+// The period's name in the top bar: a month, a day, or a range of days (a range within one month is named as its month).
+// form: 0 the whole of it (Wednesday, September 30; Sep 28 – Oct 4, 2026), 1 shorter (Wed, Sep 30; Sep 28 – Oct 4),
+// 2 the shorter one on two lines, for the narrowest bars. CalendarApp.vue (fitBar) picks the first that fits.
+export function periodName(view, from, days = 1, form = 0, now = Date.now()) {
+  const last = addDays(from, days - 1), say = (t, o) => new Date(t).toLocaleDateString(undefined, o);
+  const length = form ? "short" : "long", other = yearOf(from, now);
+  if (view === "day") {
+    // (on two lines a day of another year has its year in the weekday's place: the day's own heading has the weekday)
+    if (form === 2) return [other ? "" : say(from, { weekday: "short" }), say(from, { month: "short", day: "numeric" }), other ? say(from, { year: "numeric" }) : ""].filter(Boolean).join("\n");
+    return say(from, { weekday: length, month: length, day: "numeric", year: other });
+  }
+  if (view === "month" || new Date(from).getMonth() === new Date(last).getMonth()) {
+    return form === 2 ? `${say(from, { month: "short" })}\n${say(from, { year: "numeric" })}` : say(from, { month: length, year: "numeric" });
+  }
+  // (a range's year always in its whole name; in the shorter ones only when none of it is in this year)
+  const day = { month: "short", day: "numeric" }, end = say(last, { ...day, year: !form || (other && yearOf(last, now)) ? "numeric" : undefined });
+  return `${say(from, day)} –${form === 2 ? "\n" : " "}${end}`;
+}
+
+// What New event says when no calendar can take it: none read yet (sources null), none at all, or none that can be written to.
+export const noPlaceText = (sources) => (!sources ? { title: "Your calendars haven't loaded yet", message: "Try again in a moment." }
+  : !sources.length ? { title: "Add a calendar first", message: "You don't have any calendars yet." }
+  : { title: "Add a calendar you can write to first", message: "Your calendars are all read only." });
+
 // A time never breaks across lines ("3:00" here, "PM" on the next): its own spaces don't break, the ones around it do.
 const timeNb = (t) => timeOf(t).replace(/\s/g, "\u00a0");
 export function whenText(e) {
   const { s, e: end } = span(e);
   const timeOf = timeNb;
-  const date = (t, o = {}) => new Date(t).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric", ...o });
+  const date = (t, o = {}) => new Date(t).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric", year: yearOf(t), ...o });
   if (e.allDay) {
     const last = addDays(end, -1);
     return sameDay(s, last) ? date(s) : `${date(s, { weekday: "short", month: "short" })} – ${date(last, { weekday: "short", month: "short" })}`;

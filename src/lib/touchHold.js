@@ -29,5 +29,12 @@ export function touchHold(e, start) {
   addEventListener("touchmove", block, { capture: true, passive: false });
   addEventListener("contextmenu", menu, true);
 }
+// fn once the button (or finger) held down now is let go: a drag ended with Escape stays quiet until then, however long
+// it is held, so letting go doesn't count as a press.
+export function onRelease(fn) {
+  const end = () => { removeEventListener("pointerup", end, true); removeEventListener("pointercancel", end, true); fn(); };
+  addEventListener("pointerup", end, true);
+  addEventListener("pointercancel", end, true);
+}
 // While something is dragged: the page says so (no hover marks, no text being selected, the grabbing hand).
 export function dragging(on) { document.documentElement.classList.toggle("cal-dragging", on); }

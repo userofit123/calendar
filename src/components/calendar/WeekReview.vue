@@ -10,7 +10,7 @@ import { useBack } from "../../core/back.js";
 import { useSheetSwipe } from "../../lib/sheetSwipe.js";
 import { weekReview, weekKey, reviewDay, FREE_FROM, FREE_TO } from "../../lib/weekReview.js";
 import { weekReviewOn, dimmed, withDone, doneParam } from "../../core/viewPrefs.js";
-import { addDays, startOfDay, startOfWeek, weekStart, eventsOn, span, timeOf, colorOf, sameDay, clockText } from "../../lib/calendar.js";
+import { addDays, startOfDay, startOfWeek, weekStart, eventsOn, span, timeOf, timeOn, colorOf, sameDay, clockText } from "../../lib/calendar.js";
 
 // A week at a glance, in a popup in the middle of the screen (a full-screen sheet on a phone): how many events, the
 // busiest day, overlaps and free time, then each day's events, overlaps marked; each event opens. The arrows go to the
@@ -99,7 +99,7 @@ const days = computed(() => Array.from({ length: 7 }, (_, i) => {
 function when(e, day) {
   if (e.allDay) return "All day";
   const { s, e: t } = span(e);
-  if (s < day) return t > addDays(day, 1) ? "All day" : `Until ${timeOf(t)}`;
+  if (s < day) return t > addDays(day, 1) ? "All day" : timeOn(e, day);
   return t > s ? `${timeOf(s)} – ${timeOf(Math.min(t, addDays(day, 1)))}` : timeOf(s);
 }
 const others = (e) => clashOf.value.get(e)?.map((x) => x.title || "(No title)").join(", ");

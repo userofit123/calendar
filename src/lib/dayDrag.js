@@ -1,6 +1,6 @@
 import { onBeforeUnmount, ref } from "vue";
 import { motionMs, EASE } from "../core/motion.js";
-import { touchHold, dragging } from "./touchHold.js";
+import { touchHold, dragging, onRelease } from "./touchHold.js";
 
 // Dragging an event to another day (the month, the week's all-day row), lifted off the page: a copy of
 // it comes up off the page (tilted, with a deep shadow, on a solid fill) and follows the pointer; the event stays faint
@@ -14,7 +14,7 @@ import { touchHold, dragging } from "./touchHold.js";
 export function useDayDrag({ can, dayAt, drop, slotAt, timeAt, place }) {
   const drag = ref(null); // { ev, from, to } while dragging
   let start = null, ghost = null, gliding = null, quietUntil = 0;
-  const esc = (e) => { if (e.key === "Escape" && drag.value) { e.stopPropagation(); land(false); } };
+  const esc = (e) => { if (e.key === "Escape" && drag.value) { e.stopPropagation(); land(false); quietUntil = Infinity; onRelease(() => (quietUntil = Date.now() + 400)); } };
 
   // el: the event's own element, when the press came to something around it (a phone's month day)
   function down(ev, day, e, el = e.currentTarget) {
@@ -65,6 +65,7 @@ export function useDayDrag({ can, dayAt, drop, slotAt, timeAt, place }) {
   }
   // The copy glides to where it lands (or back), then the move is made and the event shows there.
   function land(ok) {
+    if (gliding) return; // (Escape has let it go already: it is on its way back, and the release isn't a drop)
     const x = drag.value, s = start, el = ghost;
     window.removeEventListener("keydown", esc, true);
     start = null;

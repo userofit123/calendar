@@ -23,7 +23,10 @@ left or right, in every view, on a computer and a phone. Adding, removing or hid
   `--bal-two`), counting the desktop app's window buttons too.
 - A phone: the bar is a grid whose two outer columns are as wide as the wider of the two groups (`--cal-sw`).
 
-Checked by `e2e/smoke.cjs` ("the period is in the middle of the bar").
+It stays there while searching. The name is never cut: `fitBar` shows the first of its forms (`periodName` in
+`src/lib/calendar.js`: whole, shorter, on two lines) in which every name of the view fits.
+
+Checked by `e2e/smoke.cjs` ("the period is in the middle of the bar", "the period's name is whole").
 
 ## The month shows the same weeks in every state
 
@@ -34,7 +37,8 @@ Checked by `e2e/smoke.cjs` ("the month shows 6 whole weeks ...").
 ## Before a release
 
 The Release workflow runs the tests and the screen checks (`e2e/smoke.cjs`, phone and computer) first, and publishes
-nothing if any fails.
+nothing if any fails. The screen checks take some minutes; `node e2e/smoke.cjs <part>` runs one part, and parts can run
+side by side. A check that can't be made says `SKIP`, and the last line counts them.
 
 ## No personal details
 

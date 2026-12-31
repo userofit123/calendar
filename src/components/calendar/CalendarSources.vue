@@ -2,14 +2,16 @@
 import { defaultCal, setDefaultCal } from "../../core/defaultCal.js";
 import SelectBox from "../fields/SelectBox.vue";
 import { candlesUrl, CANDLE_MINUTES } from "../../lib/candles.js";
-import { computed, onMounted, reactive, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { call, api, serverBase, noAnswer, whyNot } from "../../core/server.js";
 import Icon from "../Icon.vue";
 import { prioreKeys, forgetPrioreKeys, keyLabel, keyProblem } from "../../lib/prioreKeys.js";
 import ColorPop from "../fields/ColorPop.vue";
+import CertQuestion from "./CertQuestion.vue";
 import { PALETTE, PICKS, colorOf, KIND_LABEL as KIND, problemText, netReason, hourOpts } from "../../lib/calendar.js";
 import { ask } from "../../core/ask.js";
-import { save } from "../../core/save.js";
+import { save, saver, sourceSaver } from "../../core/save.js";
+import { toast } from "../../stores/notes.js";
 import { incoming } from "../../core/incoming.js";
 
 // Your calendars, and where to add more: a CalDAV calendar server, holidays (switched on and off), any calendar link,
@@ -28,16 +30,27 @@ const defaultNow = computed({ get: () => (canWrite.value.some((s) => s.id === de
 const others = computed(() => list.value.filter((s) => s.kind !== "holiday"));
 
 // was: what the server has, put back when the change isn't saved
-async function patch(s, body, was = Object.fromEntries(Object.keys(body).map((k) => [k, s[k]]))) {
-  Object.assign(s, body); err.value = "";
-  try { await call(`calendar/sources?id=${encodeURIComponent(s.id)}`, { method: "PATCH", body }); } catch (e) { Object.assign(s, was); err.value = `Couldn\'t save that change. ${whyNot(e)}`; }
+const saveSource = sourceSaver(() => list.value);
+const patch = (s, body, was) => save(saveSource(s, body, was));
+// a calendar always has a name: left empty, the box shows the one it has again
+function rename(s, box) {
+  const name = box.value.trim();
+  box.value = name || s.name;
+  if (name && name !== s.name) patch(s, { name });
 }
+// Remove asks by turning into a bin that the next press uses. It turns back by itself after a few seconds, when the
+// focus leaves it, and when something else is pressed.
 const sure = ref(null);
+let sureT = 0;
+const pressedElsewhere = (e) => { if (!e.target.closest?.(".cs-sure")) unsure(); };
+function unsure() { sure.value = null; clearTimeout(sureT); removeEventListener("pointerdown", pressedElsewhere, true); }
+function askSure(id) { unsure(); sure.value = id; sureT = setTimeout(unsure, 4000); addEventListener("pointerdown", pressedElsewhere, true); }
+onBeforeUnmount(unsure);
 async function remove(s) {
   // an uploaded file's calendar: asked in a window, since its events go with it and can't come back but by the file
   if (s.kind === "upload") { if (!(await ask(`Remove "${s.name}"?`, "Its events are removed from Calendar. The file you uploaded isn't changed.", "Remove"))) return; }
-  else if (sure.value !== s.id) { sure.value = s.id; return; }
-  sure.value = null;
+  else if (sure.value !== s.id) { askSure(s.id); return; }
+  unsure();
   // (404: another device removed it already)
   const gone = call(`calendar/sources?id=${encodeURIComponent(s.id)}`, { method: "DELETE" }).catch((e) => { if (e.status !== 404) throw e; });
   if (await save(gone, { title: `Couldn't remove ${s.name}` })) data.value.sources = list.value.filter((x) => x.id !== s.id);
@@ -64,7 +77,9 @@ const holidays = computed(() => {
   const n = countries[0]?.id === h.suggested ? 1 : 0;
   return [...countries.slice(0, n), ...faiths, ...countries.slice(n)];
 });
-const holidayOn = (id) => list.value.some((s) => s.holiday === id);
+const holidaysNow = () => list.value.filter((s) => s.holiday).map((s) => s.holiday);
+const holidaysNext = ref(null); // the ones on, as switched, while that's being saved
+const holidayOn = (id) => (holidaysNext.value ?? holidaysNow()).includes(id);
 const allCountries = ref(false);
 const holFind = ref("");
 const shownHolidays = computed(() => {
@@ -72,12 +87,13 @@ const shownHolidays = computed(() => {
   if (allCountries.value && q) return holidays.value.filter((h) => h.label.toLowerCase().includes(q));
   return holidays.value.filter((h) => allCountries.value || h.faith || h.id === data.value.holidays.suggested || holidayOn(h.id));
 });
-async function toggleHoliday(id, box) {
-  const ids = list.value.filter((s) => s.holiday).map((s) => s.holiday);
-  const next = ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id];
-  err.value = "";
-  try { data.value.sources = (await call("calendar/holidays", { method: "PUT", body: { ids: next } })).sources; } catch (e) { err.value = `Couldn\'t save that change. ${whyNot(e)}`; box.checked = holidayOn(id); }
-}
+const saveHolidays = saver(async (body) => {
+  const { sources } = await call("calendar/holidays", { method: "PUT", body });
+  const here = new Map(list.value.map((s) => [s.id, s])); // (those already here stay as they are: a change may be on its way)
+  data.value.sources = sources.map((s) => here.get(s.id) ?? s);
+  return { ids: holidaysNow() };
+}, (v, busy) => (holidaysNext.value = busy ? v.ids : null));
+const toggleHoliday = (id, on) => save(saveHolidays(({ ids }) => ({ ids: on ? [...new Set([...ids, id])] : ids.filter((x) => x !== id) }), { was: { ids: holidaysNow() } }));
 
 // ---- The calendar server here ----
 const servers = ref(null);
@@ -114,7 +130,31 @@ const remote = computed(() => {
 const allServers = computed(() => (servers.value ? [...servers.value, ...remote.value] : null));
 const other = reactive({ url: "", err: "" });
 // A server with its own certificate (a home server's): trusted once you've seen its fingerprint; nothing is sent before.
-function trustCert(s) { const b = browse[s.id]; b.trust = b.cert.fingerprint; showCalendars(s); }
+// The calendars already here from that server are put right with it.
+function trustCert(s) {
+  const b = browse[s.id], x = list.value.find((c) => c.server === s.id && c.problem === "cert-changed");
+  b.trust = b.cert.fingerprint;
+  showCalendars(s);
+  if (x) newCert(x, b.trust, false);
+}
+// A calendar whose server has another certificate now: first the question, then (trust: the fingerprint seen) the new one
+// is kept, for every calendar of that server. Its list of calendars below is asked for again with it.
+const certs = reactive({}); // calendar id → { cert, busy, err }
+async function newCert(s, trust, below = true) {
+  certs[s.id] ??= { cert: null, busy: false, err: "" };
+  const c = certs[s.id]; // (read back: the one the page watches)
+  if (c.busy) return;
+  Object.assign(c, { busy: true, err: "" });
+  try {
+    const { ids } = await call(`calendar/sources/cert?id=${encodeURIComponent(s.id)}`, { method: "POST", body: { trust } });
+    for (const x of list.value) if (ids.includes(x.id)) { delete x.problem; delete certs[x.id]; }
+    const server = below && allServers.value?.find((x) => x.id === s.server);
+    if (server) { if (browse[server.id]) browse[server.id].trust = trust; showCalendars(server); }
+  } catch (e) {
+    if (e.data?.error === "cert") c.cert = e.data;
+    else c.err = `Couldn't check the certificate. ${e.data?.detail ? netReason(e.data.detail) : whyNot(e)}`;
+  } finally { c.busy = false; }
+}
 function connect() {
   const a = addressOf(other.url);
   other.err = a ? "" : "Type the server's address, starting with https:// or http://.";
@@ -132,6 +172,7 @@ async function addAll(s) { for (const x of notAdded(s)) if (!(await addDav(s, x)
 async function addDav(s, x) {
   if (added(s.id, x)) return true;
   const b = browse[s.id];
+  addingTo.value = s.id;
   return add({ kind: "dav", name: x.name, dav: { ...(s.address ? { address: s.address } : { server: s.id }), trust: b.trust || undefined, url: x.url, ...(b.user ? { user: b.user, pass: b.pass } : {}) } });
 }
 
@@ -141,32 +182,34 @@ const link = reactive({ name: "", url: "" });
 onMounted(() => { if (incoming.link) { tab.value = "link"; link.url = incoming.link; incoming.link = ""; } });
 const feed = reactive({ name: "", key: "", copied: false });
 const busy = ref(false);
+// why a calendar couldn't be added: said in the form (or under the server) it was sent from, where it was pressed
+const addErr = ref(""), addingTo = ref(null); // (addingTo: the server whose calendar was pressed)
 const focus = reactive({ url: "https://app.priore.app", key: "" });
-const ERR = { "bad-key": "Priore said no to that key. Check it, and that it can read.", key: "Paste the API key.", blocked: "That address can't be used.", "home-only": "Only an admin can add an address on the home network.", name: "Give it a name.", exists: "That calendar is already in your list.", "too-many": "You can have up to 30 calendars.", address: "That calendar isn't on this server any more.",
+const ERR = { "bad-key": "Priore said no to that key. Check it, and that it can read.", key: "Paste the API key.", blocked: "That address can't be used.", "home-only": "Only an admin can add an address on the home network.", name: "Give it a name.", exists: "That calendar is already in your list.", "too-many": "You can have up to 30 calendars.", slow: "Too many tries. Wait a minute, then add it again.", login: "The server didn't accept that name or password.", address: "That calendar isn't on this server any more.",
   timeout: "The calendar server took too long to answer. If the calendar isn't in your list, add it again." };
 async function add(body) {
-  busy.value = true; err.value = "";
+  busy.value = true; addErr.value = "";
   try {
     const r = await call("calendar/sources", { method: "POST", body });
     data.value.sources = [...list.value, r.source];
     return r;
   } catch (e) {
     if (noAnswer(e)) load(); // (it may be in the list all the same)
-    err.value = (ERR[e.data?.error] ?? `Couldn't add it. ${whyNot(e)}`) + (e.data?.detail ? ` ${netReason(e.data.detail)}` : "");
+    addErr.value = (ERR[e.data?.error] ?? `Couldn't add it. ${whyNot(e)}`) + (e.data?.detail ? ` ${netReason(e.data.detail)}` : "");
     return null;
   }
   finally { busy.value = false; }
 }
 // Candle-lighting for a place: found on the map service (server/geo.js), then Hebcal's link for it (lib/candles.js),
 // in your own time zone
-const candles = reactive({ place: "", minutes: 18, err: "" });
+const candles = reactive({ place: "", minutes: 18 });
 async function addCandles() {
-  candles.err = "";
+  addErr.value = "";
   const place = candles.place.trim();
   if (!place) return;
   let found = null;
   try { found = (await call(`geo?q=${encodeURIComponent(place)}`)).found; } catch {}
-  if (!found) { candles.err = `Couldn't find “${place}”. Try the city's name, or the city and country.`; return; }
+  if (!found) { addErr.value = `Couldn't find “${place}”. Try the city's name, or the city and country.`; return; }
   const tzid = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const url = candlesUrl({ lat: found.lat, lon: found.lon, tzid, minutes: candles.minutes });
   if (await add({ kind: "ics", name: `Candle-lighting · ${place}`.slice(0, 60), url })) candles.place = "";
@@ -186,8 +229,9 @@ async function newKey(s) {
   await save(call(`calendar/sources/key?id=${encodeURIComponent(s.id)}`, { method: "POST" }).then((r) => Object.assign(feed, { key: r.key, copied: false })), { title: "Couldn't make a new key" });
 }
 const feedUrl = computed(() => new URL(api("calendar/feed"), location.href).href);
-async function copy(text) { try { await navigator.clipboard.writeText(text); feed.copied = true; } catch {} }
+async function copy(text) { try { await navigator.clipboard.writeText(text); feed.copied = true; } catch { toast("Couldn't copy the key", { message: "Select it and copy it yourself.", level: "warn" }); } }
 const tab = ref("server");
+watch(tab, () => (addErr.value = ""));
 // Other apps send events to a server's address: the phone's own account has none they can reach.
 const onPhone = !!window.calendarPhone && serverBase() === window.calendarPhone.url;
 const TABS = [{ id: "server", label: "Calendar server" }, { id: "holidays", label: "Holidays" }, { id: "link", label: "Web link" }, { id: "focus", label: "Priore" },
@@ -210,14 +254,19 @@ onMounted(() => { load(); loadServers(); loadKeys(); });
         <div v-for="s in list" :key="s.id" class="cs-row">
           <button class="cs-color" :style="{ '--c': colorOf(s.color) }" :aria-label="`Colour of ${s.name}`" :aria-expanded="swatch === s.id" @click="swatch = swatch === s.id ? null : s.id"></button>
           <span class="cs-name">
-            <input :value="s.name" :aria-label="`Name of ${s.name}`" maxlength="60" dir="auto" @change="patch(s, { name: $event.target.value })" />
+            <input :value="s.name" :aria-label="`Name of ${s.name}`" maxlength="60" dir="auto" @change="rename(s, $event.target)" />
             <small>{{ KIND[s.kind] }}<template v-if="s.host"> · {{ s.host }}</template><template v-if="s.kind === 'feed'"> · {{ sent(s.received) }}</template></small>
           </span>
           <button v-if="s.kind === 'feed'" class="btn ghost sm" @click="newKey(s)">New key</button>
           <label class="tog cs-show"><span>Show</span><input type="checkbox" class="switch" :aria-label="`Show ${s.name}`" :checked="!s.hidden" @change="patch(s, { hidden: !$event.target.checked })" /></label>
-          <button class="ib sm" :class="{ danger: sure === s.id }" :aria-label="sure === s.id ? `Remove ${s.name} for good` : `Remove ${s.name}`" :data-tip="sure === s.id ? 'Click again to remove' : 'Remove'" @click="remove(s)"><Icon :name="sure === s.id ? 'trash' : 'close'" :size="15" /></button>
+          <button class="ib sm" :class="{ 'danger cs-sure': sure === s.id }" @blur="sure === s.id && unsure()" :aria-label="sure === s.id ? `Remove ${s.name} for good` : `Remove ${s.name}`" :data-tip="sure === s.id ? 'Click again to remove' : 'Remove'" @click="remove(s)"><Icon :name="sure === s.id ? 'trash' : 'close'" :size="15" /></button>
           <!-- under the row, on a line of its own (it spans every column) -->
           <p v-if="(s.problem || s.skipped) && !s.hidden" class="cs-problem" role="note"><Icon name="info" :size="15" /><span><b>{{ problemText(s.problem ?? "skipped", s).title }}.</b> {{ problemText(s.problem ?? "skipped", s).fix }}</span></p>
+          <template v-if="s.problem === 'cert-changed' && !s.hidden">
+            <CertQuestion v-if="certs[s.id]?.cert" changed :name="s.host || s.name" :cert="certs[s.id].cert" :busy="certs[s.id].busy" @trust="newCert(s, certs[s.id].cert.fingerprint)" />
+            <button v-else class="btn tonal sm cs-newcert" :disabled="certs[s.id]?.busy" @click="newCert(s)">See the new certificate</button>
+            <p v-if="certs[s.id]?.err" class="srv-err cs-newcert" role="alert">{{ certs[s.id].err }}</p>
+          </template>
           <div v-if="swatch === s.id" class="cs-swatches" role="radiogroup" :aria-label="`Colour of ${s.name}`">
             <button v-for="(i, n) in PICKS" :key="i" role="radio" :aria-checked="s.color === i" :aria-label="`Colour ${n + 1}`" :class="{ on: s.color === i }" :style="{ '--c': PALETTE[i] }" @click="patch(s, { color: i }); swatch = null"></button>
             <!-- any colour: the app's colour popup; the calendar shows it as you move, and keeps it when the popup closes -->
@@ -250,11 +299,7 @@ onMounted(() => { load(); loadServers(); loadKeys(); });
               <p class="cs-hint">{{ browse[s.id]?.why || `${s.product} isn't answering.` }}</p>
               <button class="btn ghost sm" @click="showCalendars(s)">Try again</button>
             </div>
-            <div v-else-if="browse[s.id]?.state === 'cert'" class="cs-cert">
-              <p class="cs-hint"><b>{{ s.name }} uses its own certificate</b><template v-if="browse[s.id].cert.name"> ({{ browse[s.id].cert.name }})</template>, so it can't be checked the usual way. Trust it only if this is the fingerprint your server shows:</p>
-              <code>{{ browse[s.id].cert.fingerprint }}</code>
-              <button class="btn tonal sm" @click="trustCert(s)">Trust this certificate</button>
-            </div>
+            <CertQuestion v-else-if="browse[s.id]?.state === 'cert'" :name="s.name" :cert="browse[s.id].cert" @trust="trustCert(s)" />
             <form v-else-if="['login', 'bad', 'slow'].includes(browse[s.id]?.state)" class="cw-login" @submit.prevent="showCalendars(s, true)">
               <input v-model="browse[s.id].user" placeholder="User name" aria-label="User name" autocomplete="username" />
               <input v-model="browse[s.id].pass" type="password" placeholder="Password" aria-label="Password" autocomplete="current-password" />
@@ -270,10 +315,11 @@ onMounted(() => { load(); loadServers(); loadKeys(); });
                 <Icon :name="added(s.id, x) ? 'check' : 'plus'" :size="13" /><span dir="auto">{{ x.name }}</span>
               </button>
             </div>
+            <p v-if="addErr && addingTo === s.id" class="srv-err" role="alert">{{ addErr }}</p>
           </div>
           <form class="cs-other" @submit.prevent="connect">
             <h5><Icon name="link" :size="14" />A calendar server by its address</h5>
-            <p class="cs-hint">Radicale, Nextcloud, Baïkal or any CalDAV server, on this network or elsewhere. Its address, then your user name and password for it: every calendar on that account is listed to add.</p>
+            <p class="cs-hint">Radicale, Nextcloud, Baïkal or any CalDAV server, on this network or elsewhere. Its address, then your user name and password for it: every calendar on that account is listed to add. For iCloud: https://caldav.icloud.com, your Apple Account's email and an app-specific password from account.apple.com.</p>
             <div class="cs-inline">
               <label><span class="sr-only">Server address</span><input v-model="other.url" placeholder="https://radicale.example/" inputmode="url" autocomplete="url" /></label>
               <button class="btn tonal sm" :disabled="!other.url.trim()">Connect</button>
@@ -296,7 +342,7 @@ onMounted(() => { load(); loadServers(); loadKeys(); });
           <p class="cs-hint">Turn on the holidays you want to see.</p>
           <input v-if="allCountries" v-model="holFind" class="cs-holfind" type="search" placeholder="Find a country" aria-label="Find a country" />
           <div class="cs-hol">
-            <label v-for="h in shownHolidays" :key="h.id" class="tog cs-holrow"><span>{{ h.label }}<small v-if="h.id === data?.holidays.suggested">Where you are</small></span><input type="checkbox" :checked="holidayOn(h.id)" @change="toggleHoliday(h.id, $event.target)" /></label>
+            <label v-for="h in shownHolidays" :key="h.id" class="tog cs-holrow"><span>{{ h.label }}<small v-if="h.id === data?.holidays.suggested">Where you are</small></span><input type="checkbox" :checked="holidayOn(h.id)" @change="toggleHoliday(h.id, $event.target.checked)" /></label>
           </div>
           <p v-if="allCountries && !shownHolidays.length" class="cs-hint">No country by that name.</p>
           <button v-if="!allCountries" class="btn ghost sm" @click="allCountries = true"><Icon name="plus" :size="14" />Other countries</button>
@@ -305,7 +351,7 @@ onMounted(() => { load(); loadServers(); loadKeys(); });
             <p class="cs-hint">Candle-lighting and Havdalah times for a city, in your time zone. Times from Hebcal.com.</p>
             <label><span>City</span><input v-model="candles.place" placeholder="Like London" maxlength="80" autocomplete="off" /></label>
             <label><span>Minutes before sunset</span><SelectBox v-model="candles.minutes" :options="CANDLE_MINUTES.map((m) => [m, `${m} minutes`])" label="Minutes before sunset" /></label>
-            <p v-if="candles.err" class="srv-err" role="alert">{{ candles.err }}</p>
+            <p v-if="addErr" class="srv-err" role="alert">{{ addErr }}</p>
             <button class="btn filled sm" :disabled="busy || !candles.place.trim()">Add</button>
           </form>
         </div>
@@ -314,6 +360,7 @@ onMounted(() => { load(); loadServers(); loadKeys(); });
           <p class="cs-hint">Paste a link that ends in .ics or starts with webcal://. For Google Calendar: Settings → your calendar → “Secret address in iCal format”. For Outlook: Settings → Calendar → Shared calendars → Publish.</p>
           <label><span>Name</span><input v-model="link.name" placeholder="Like Work" maxlength="60" /></label>
           <label><span>Link</span><input v-model="link.url" placeholder="https://… .ics" inputmode="url" required /></label>
+          <p v-if="addErr" class="srv-err" role="alert">{{ addErr }}</p>
           <button class="btn filled sm" :disabled="busy || !link.url.trim()">Add</button>
         </form>
 
@@ -331,6 +378,7 @@ onMounted(() => { load(); loadServers(); loadKeys(); });
           <p class="cs-hint">In Priore, open Settings → API keys and make a key that can read. It is kept on the calendar server, to pick again for other calendars.</p>
           <label><span>Priore address</span><input v-model="focus.url" inputmode="url" required /></label>
           <label><span>API key</span><input v-model="focus.key" placeholder="fcs_…" autocomplete="off" required /></label>
+          <p v-if="addErr" class="srv-err" role="alert">{{ addErr }}</p>
           <button class="btn filled sm" :disabled="busy || !focus.key.trim()">Add</button>
         </form>
 
@@ -340,6 +388,7 @@ onMounted(() => { load(); loadServers(); loadKeys(); });
             <label><span>Name</span><input v-model="feed.name" placeholder="Like Bills" maxlength="60" required /></label>
             <button class="btn filled sm" :disabled="busy || !feed.name.trim()">Add calendar</button>
           </form>
+          <p v-if="addErr" class="srv-err" role="alert">{{ addErr }}</p>
           <div v-if="feed.key" class="cs-key" role="status">
             <p><b>Give these to the app.</b> The key is shown only now.</p>
             <code>POST {{ feedUrl }}</code>

@@ -7,8 +7,8 @@ import { hebrewDays, dimmed, showTasks, showDone, withDone, doneBy, doneParam } 
 import { hebrewDate } from "../../lib/hebrewDate.js";
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { call, whyNot } from "../../core/server.js";
-import { save } from "../../core/save.js";
-import { eventMaker } from "../../lib/createEvent.js";
+import { save, saver, sourceSaver } from "../../core/save.js";
+import { eventMaker, unfinished } from "../../lib/createEvent.js";
 import Icon from "../Icon.vue";
 import { desktopApp } from "../../core/desktopApp.js";
 import MonthGrid from "./MonthGrid.vue";
@@ -18,13 +18,13 @@ import UpdateNotice from "../app/UpdateNotice.vue";
 import { incoming, understand } from "../../core/incoming.js";
 import { ask } from "../../core/ask.js";
 import EventPanel from "./EventPanel.vue";
-import { phone } from "../../core/device.js";
+import { phone, landscape } from "../../core/device.js";
 import { theme, isDark } from "../../core/theme.js";
 import { useSheetSwipe } from "../../lib/sheetSwipe.js";
 import { canShift, shiftEvent, shiftedDays } from "../../lib/calendarMove.js";
 import { useDayDrag } from "../../lib/dayDrag.js";
 import { refreshUpdate } from "../../core/update.js";
-import { touchHold, dragging } from "../../lib/touchHold.js";
+import { touchHold, dragging, onRelease } from "../../lib/touchHold.js";
 import { useListDrag } from "../../lib/listDrag.js";
 import { notes, toast, dismissToast } from "../../stores/notes.js";
 import { useChanges } from "../../core/live.js";
@@ -34,7 +34,7 @@ import { isPrioreEvent } from "../../lib/priore.js";
 import { forApp } from "../../lib/appKeys.js";
 import { useBack, useBackTrail } from "../../core/back.js";
 import { animate, movePx, moves, motionMs, EASE } from "../../core/motion.js";
-import { hourOpts, addDays, addMonths, startOfDay, startOfWeek, monthDays, dayMap, layoutDay, isLong, span, timeOf, colorOf, sameDay, dayKey, minutesOf, problemText, searchEvents, byPlace, rangePieces, joinPieces, dayOfSpan, openAt } from "../../lib/calendar.js";
+import { periodName, noPlaceText, timeOn, timesOn, hourOpts, addDays, addMonths, startOfDay, startOfWeek, monthDays, dayMap, layoutDay, isLong, span, timeOf, colorOf, sameDay, dayKey, minutesOf, problemText, failedText, searchEvents, byPlace, rangePieces, joinPieces, dayOfSpan, openAt } from "../../lib/calendar.js";
 
 // The Calendar app: every calendar the person has (server, holidays, links, Priore tasks, other apps) in one place,
 // as a month, a week, a day or a list of what's coming. CalDAV calendars can be written to.
@@ -80,45 +80,33 @@ const range = computed(() => {
   if (win.cview === "day") return [at.value, addDays(at.value, 1)];
   return [list.from, list.to];
 });
-// The period's name: a month (September 2026), a day (Wednesday, September 30), or a range of days (Sep 28 – Oct 4, 2026);
-// a week within one month is named as its month.
-const nameOf = (view, from, days) => {
-  const d = new Date(from), last = new Date(addDays(from, days - 1));
-  if (view === "month") return d.toLocaleDateString(undefined, { month: "long", year: "numeric" });
-  if (view === "day") return d.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
-  if (view === "week" && d.getMonth() === last.getMonth()) return d.toLocaleDateString(undefined, { month: "long", year: "numeric" });
-  return `${d.toLocaleDateString(undefined, { month: "short", day: "numeric" })} – ${last.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}`;
-};
-const title = computed(() => nameOf(win.cview === "agenda" ? "month" : win.cview, win.cview === "week" ? range.value[0] : win.cview === "agenda" ? list.top : at.value, win.cview === "week" ? WEEK_DAYS() : 1));
-// Every name the bar may show this year, in every view it has: each month; each month's days on each day of the week
-// (the 22nd to the 28th); ranges from each month's 28th, which run into the next month. The longest of them sets the
-// bar's lines (fitBar), so they follow the window and never the view or the date shown.
-// The names of one view are also the title's width (viewNames): the arrows either side of it stay put while paging.
-const year = computed(() => new Date(at.value).getFullYear());
-const namesOf = (view) => {
+// The period's name (lib/calendar.js: periodName), in the longest form that fits the bar (fitBar): the whole of it,
+// shorter, or on two lines.
+const form = ref(0);
+const nameOf = (view, from, days, f = 0) => periodName(view, from, days, f, today.value);
+const nameNow = (f) => nameOf(win.cview === "agenda" ? "month" : win.cview, win.cview === "week" ? range.value[0] : win.cview === "agenda" ? list.top : at.value, win.cview === "week" ? WEEK_DAYS() : 1, f);
+const title = computed(() => nameNow(0));
+// Every name a view may show in a year: each month; each month's days on each day of the week (the 22nd to the 28th);
+// the days that run from each month into the next. The names of the view on show choose the form, and are the title's
+// width: neither changes from page to page, so the arrows stay put.
+// The names of every view set the bar's lines (fitBar): this year's, so the lines follow the window and never the view
+// or the date shown.
+const namesOf = (view, year, f = 0) => {
   const out = new Set();
   for (let m = 0; m < 12; m++) {
-    const first = new Date(year.value, m, 1).getTime();
-    if (view === "day") for (let i = 21; i < 28; i++) out.add(nameOf(view, addDays(first, i), 1));
-    else if (view === "month" || view === "agenda") out.add(nameOf("month", first, 1));
-    else out.add(nameOf(view, addDays(first, 27), view === "week" ? 7 : 60));
+    const first = new Date(year, m, 1).getTime();
+    if (view === "day") for (let i = 21; i < 28; i++) out.add(nameOf(view, addDays(first, i), 1, f));
+    else out.add(nameOf("month", first, 1, f));
+    if (view === "week") out.add(nameOf(view, addDays(addMonths(first, 1), -1), WEEK_DAYS(), f));
   }
   return [...out];
 };
-const allNames = computed(() => [...new Set(VIEWS.map((v) => v.id).flatMap(namesOf))]);
-const viewNames = computed(() => namesOf(win.cview));
-// The same, shorter, for when the whole of it doesn't fit: Sep 2026; Wed, Sep 16; Sep 16 – Nov 14.
-const shortTitle = computed(() => {
-  const d = new Date(at.value), say = (t, o) => new Date(t).toLocaleDateString(undefined, o);
-  if (win.cview === "month") return say(d, { month: "short", year: "numeric" });
-  if (win.cview === "agenda") return say(list.top, { month: "short", year: "numeric" });
-  if (win.cview === "day") return say(d, { weekday: "short", month: "short", day: "numeric" });
-  const [s, e] = range.value, last = addDays(e, -1);
-  if (win.cview === "week" && new Date(s).getMonth() === new Date(last).getMonth()) return say(s, { month: "short", year: "numeric" });
-  return `${say(s, { month: "short", day: "numeric" })} – ${say(last, { month: "short", day: "numeric" })}`;
-});
-const titleEl = ref(null), barEl = ref(null), nowEl = ref(null), allEl = ref(null);
-const titleCut = ref(false);
+// A phone held sideways: little height, so the bar is one line wherever any form of the name fits in it.
+const low = computed(() => phone.value && landscape.value);
+const allNames = computed(() => [...new Set(VIEWS.flatMap((v) => namesOf(v.id, new Date(today.value).getFullYear(), low.value ? 2 : 0)))]);
+const viewNames = computed(() => [0, 1, 2].map((f) => namesOf(win.cview, new Date(nameYear.value).getFullYear(), f)));
+const nameYear = computed(() => (win.cview === "agenda" ? list.top : at.value));
+const titleEl = ref(null), barEl = ref(null), allEl = ref(null);
 const barTwo = ref(false); // the bar in two lines (calendar.css, .cal-bar.two)
 // One line or two. One line holds every item at its full size and the longest name in allNames (measured in a hidden copy
 // of the title, at one line's size); where it doesn't, two lines: the sidebar's button, the name between its arrows and
@@ -127,11 +115,12 @@ const barTwo = ref(false); // the bar in two lines (calendar.css, .cal-bar.two)
 // with the view or the date, and Refresh is never dropped to make one line. The one line's need is measured with the
 // bar put in one line at its own width for that moment (no element is added or removed, nothing is painted in between); while searching
 // the box stands in the name's place, so the need measured before it opened is kept.
-// In two lines (and a phone's grid, always two lines), the name has what the first line leaves it: there the short name
-// (Wed, Sep 30) shows only when the whole name of the date on show doesn't fit.
+// The name then has what its line leaves it, still in the bar's middle: the first form in which every name of the view
+// fits there is the one shown (measured in hidden copies too). Where even the last doesn't (a tiny screen with large
+// text), its letters shrink to fit (--name-k), so the name is never cut.
 // Run when the window, an item's size, the names (a font loading) or the bar's items change, and at once: so nothing is
 // painted in a layout it then leaves.
-let oneNeeds = 0, nowNeeds = 0, sides = [0, 0];
+let oneNeeds = 0, restNeeds = 0, sides = [0, 0];
 function fitBar() {
   const bar = barEl.value, h = titleEl.value;
   if (!bar || !h || !allEl.value) return;
@@ -146,28 +135,28 @@ function fitBar() {
       if (!r.width || cs.position === "absolute") continue;
       lo = Math.min(lo, r.left - parseFloat(cs.marginLeft)); hi = Math.max(hi, r.right + parseFloat(cs.marginRight));
     }
-    oneNeeds = hi - lo - h.getBoundingClientRect().width + allEl.value.getBoundingClientRect().width;
+    restNeeds = hi - lo - h.getBoundingClientRect().width; // (everything but the name)
+    oneNeeds = restNeeds + allEl.value.getBoundingClientRect().width;
     // what stands before Back and after Forward (left and right on the screen), to put the period in the bar's middle
     const a = bar.querySelector(":scope > .cal-prev")?.getBoundingClientRect(), z = bar.querySelector(":scope > .cal-next")?.getBoundingClientRect();
     sides = a && z ? [a.left - lo, hi - z.right] : [0, 0];
-    nowNeeds = hi - lo; // with this view's name (its box is as wide as the view's longest: it doesn't change from page to page)
     bar.style.width = "";
   }
   const bs = getComputedStyle(bar), pl = parseFloat(bs.paddingLeft), pr = parseFloat(bs.paddingRight);
   const rtl = bs.direction === "rtl", [l0, r0] = rtl ? [sides[1], sides[0]] : sides, l = l0 + Math.max(0, pl - pr), r = r0 + Math.max(0, pr - pl);
   // one line only where the period can still sit in the bar's middle (the shorter side made up to the longer, R);
   // otherwise two lines, where it does
-  const two = grid || oneNeeds + Math.abs(r - l) > bar.clientWidth - pl - pr + 0.5;
+  const line = bar.clientWidth - pl - pr, two = grid || oneNeeds + Math.abs(r - l) > line + 0.5;
+  let room = line - restNeeds - Math.abs(r - l); // the name's, on one line
   bar.classList.toggle("two", two);
   barTwo.value = two;
   // The period in the bar's middle (calendar.css: the arrows' auto margins share out the free room either side of it):
-  // the shorter side gets the difference as a margin, as far as the room allows. (Left and right on the screen: in
-  // right-to-left the start is on the right.)
+  // the shorter side gets the difference as a margin. (Left and right on the screen: in right-to-left the start is on
+  // the right.)
   if (!grid && !two) {
-    const room = bar.clientWidth - pl - pr - nowNeeds;
     // (the bar's own padding counts too where it's wider on one side: the desktop app's window buttons sit in it, and
     // the name is in the middle of the whole bar, not of what's left beside them, R)
-    const d = Math.min(Math.abs(r - l), Math.max(0, room));
+    const d = Math.abs(r - l);
     bar.style.setProperty("--bal-l", `${r > l ? d : 0}px`); bar.style.setProperty("--bal-r", `${l > r ? d : 0}px`);
   } else if (!searching.value) { bar.style.setProperty("--bal-l", "0px"); bar.style.setProperty("--bal-r", "0px"); }
   // in two lines, the first line's middle: as much room after Forward (calendar.css, .cal-bar.two::after) as the
@@ -184,10 +173,14 @@ function fitBar() {
     // (less by what the end's padding has more than the start's: the window buttons' room, so the name is in the
     // middle of the whole bar)
     const more = rtl ? parseFloat(bs.paddingLeft) - parseFloat(bs.paddingRight) : parseFloat(bs.paddingRight) - parseFloat(bs.paddingLeft);
-    bar.style.setProperty("--bal-two", `${Math.max(0, w - more)}px`);
+    const after = Math.max(0, w - more), wide = (sel) => bar.querySelector(sel)?.getBoundingClientRect().width ?? 0;
+    bar.style.setProperty("--bal-two", `${after}px`);
+    room = line - w - after - wide(":scope > .cal-prev") - wide(":scope > .cal-next") - 4 * parseFloat(bs.columnGap);
   }
-  const hs = getComputedStyle(h);
-  titleCut.value = two && nowEl.value.getBoundingClientRect().width > h.clientWidth - parseFloat(hs.paddingLeft) - parseFloat(hs.paddingRight) + 0.5;
+  if (grid) { const hs = getComputedStyle(h); room = h.clientWidth - parseFloat(hs.paddingLeft) - parseFloat(hs.paddingRight); }
+  const widths = [...h.querySelectorAll(".cal-name-form")].map((e) => e.getBoundingClientRect().width), fits = widths.findIndex((w) => w <= room + 0.5);
+  form.value = fits < 0 ? 2 : fits;
+  h.style.setProperty("--name-k", fits < 0 ? Math.max(0.5, room / widths[2]).toFixed(3) : "1");
   showView();
 }
 // The view tabs scroll sideways where they are too narrow for their names: the chosen one is brought to the middle.
@@ -363,7 +356,7 @@ async function refresh() {
   try { let done = await load(true); while (!done) done = await loading; } finally { refreshing.value = false; }
   if (pool.value) forgetPool();
   if (state.value === "off") toast("Couldn't refresh your calendars", { message: "The calendar server isn't answering.", level: "warn" });
-  else if (failed.value.length) toast("Couldn't refresh every calendar", { message: `${failed.value.map((f) => f.name).join(", ")} couldn't be read. See why under Calendars.`, level: "warn" });
+  else if (failed.value.length) toast(failed.value.every((f) => f.part) ? "Calendars refreshed" : "Couldn't refresh every calendar", { message: `${failedText(failed.value)} See why under Calendars.`, level: "warn" });
 }
 const failedOf = (s) => failed.value.find((f) => f.id === s.id);
 // the note about calendars that can't be read can be hidden (R); it shows again when another calendar can't be read,
@@ -420,20 +413,15 @@ const writable = computed(() => shownSources.value.filter((s) => s.writable));
 // whether a calendar shows, with the switches over it: greyed out while one of them is off
 const mutedSrc = (s) => off.value.all || off.value.kinds.includes(s.kind);
 let offBusy = false;
-async function setOff(next) {
-  const was = off.value;
-  off.value = next; offBusy = true;
-  try { put(off, (await call("calendar/sources/off", { method: "PUT", body: next })).off); load(); forgetPool(); }
-  catch (e) { off.value = was; toast("Couldn't change that", { message: whyNot(e), level: "warn" }); }
-  finally { offBusy = false; }
+const saveOff = saver(async (body) => (await call("calendar/sources/off", { method: "PUT", body })).off, (v, busy) => { put(off, v); offBusy = busy; });
+const saveSource = sourceSaver(() => sources.value);
+const shownSaved = async (work) => { if (await save(work, { title: "Couldn't change that" })) { load(); forgetPool(); } };
+const toggleAll = () => shownSaved(saveOff({ all: !off.value.all }, { was: off.value }));
+function toggleKind(k) {
+  const on = off.value.kinds.includes(k);
+  shownSaved(saveOff(({ kinds }) => ({ kinds: on ? kinds.filter((x) => x !== k) : [...new Set([...kinds, k])] }), { was: off.value }));
 }
-const toggleAll = () => setOff({ ...off.value, all: !off.value.all });
-const toggleKind = (k) => setOff({ ...off.value, kinds: off.value.kinds.includes(k) ? off.value.kinds.filter((x) => x !== k) : [...off.value.kinds, k] });
-async function toggleSource(s) {
-  s.hidden = !s.hidden;
-  if (await save(call(`calendar/sources?id=${encodeURIComponent(s.id)}`, { method: "PATCH", body: { hidden: s.hidden } }), { title: "Couldn't change that" })) { load(); forgetPool(); }
-  else s.hidden = !s.hidden;
-}
+const toggleSource = (s) => shownSaved(saveSource(s, { hidden: !s.hidden }));
 
 // ---- Moving around ----
 // moving the period shows the calendar again, so it ends a search
@@ -676,7 +664,13 @@ const miniTitle = computed(() => new Date(mini.value).toLocaleDateString(undefin
 function openDay(d) { at.value = d; win.cview = "day"; }
 
 // ---- The event panel: details, editing, a new event ----
-const panel = ref(null); // { mode: "show" | "edit" | "new", ev }
+const panel = ref(null); // { mode: "show" | "edit" | "new", ev, draft? }
+// a form closed before it was saved, asked for again (its pop-up: lib/createEvent.js), once the calendars are known
+watch(() => [unfinished.value, !!sources.value], ([draft, ready]) => {
+  if (!draft || !ready) return;
+  unfinished.value = null;
+  panel.value = { mode: draft.mode, ev: draft.ev, draft };
+}, { immediate: true });
 // Every event opens in the side panel (a Priore task shows there in full, and can be changed there).
 function openEvent(e) { panel.value = { mode: "show", ev: e }; }
 const panelEl = ref(null);
@@ -689,7 +683,8 @@ let readOnlyNote = null;
 function newEvent(d = at.value, from = null, to = null) {
   if (!writable.value.length) {
     if (!notes.toasts.some((t) => t.id === readOnlyNote)) {
-      readOnlyNote = toast("Add a calendar you can write to first", { message: "Your calendars are all read only.", action: { label: "Add calendar", run: manage } });
+      const { title, message } = noPlaceText(sources.value);
+      readOnlyNote = toast(title, { message, action: { label: "Add calendar", run: manage } });
     }
     return;
   }
@@ -710,8 +705,8 @@ async function takeIncoming(w) {
   const into = pickCal(writable.value);
   if (!into) return newEvent(); // (says to add a calendar that can be written to)
   if (w.kind === "many") {
-    if (!(await (w.count === 1 ? ask("Add this event?", `It goes into ${into.name}. If it's already there, it's left as it is.`, "Add it")
-      : ask(`Add ${w.count} events?`, `They go into ${into.name}. Events already there are left as they are.`, "Add them")))) return;
+    if (!(await (w.count === 1 ? ask("Add this event?", `It goes into ${into.name}. If it's already there, it's left as it is.`, "Add it", { danger: false })
+      : ask(`Add ${w.count} events?`, `They go into ${into.name}. Events already there are left as they are.`, "Add them", { danger: false })))) return;
     try { const r = await call("calendar/import", { method: "POST", body: { src: into.id, ics: w.ics } }); toast(`${r.added} ${r.added === 1 ? "event" : "events"} added`, { message: `To ${into.name}.` }); reload(); forgetPool(); }
     catch (e) { toast("Couldn't add them", { message: whyNot(e), level: "warn" }); }
     return;
@@ -815,6 +810,8 @@ const SNAP = 15;
 const minuteAt = (col, e) => Math.max(0, Math.min(1440, ((e.clientY - col.getBoundingClientRect().top) / HOUR) * 60));
 const drag = ref(null); // { d, a, b } in minutes, while dragging
 let dragFrom = null, quietUntil = 0;
+// a drag ended with Escape: letting go of the button, whenever that is, isn't a press on what is under it
+const quietTillUp = () => { quietUntil = Infinity; onRelease(() => (quietUntil = Date.now() + 350)); };
 function clickCol(d, e) {
   if (e.target !== e.currentTarget || Date.now() < quietUntil) return;
   const m = Math.min(1410, Math.floor(minuteAt(e.currentTarget, e) / 30) * 30);
@@ -859,7 +856,7 @@ function downEv(ev, e, mode = "move") {
   touchHold(e, (at) => { moveFrom = f; pickUp(f); moveTo(at.clientX, at.clientY); });
 }
 // Esc while dragging: it stays where it was
-const escMove = (e) => { if (e.key === "Escape" && moving.value) { e.stopPropagation(); e.preventDefault(); moving.value = null; upEv(); } };
+const escMove = (e) => { if (e.key === "Escape" && moving.value) { e.stopPropagation(); e.preventDefault(); moving.value = null; upEv(); quietTillUp(); } };
 function pickUp(f) {
   try { f.el.setPointerCapture(f.id); } catch {}
   dragging(true);
@@ -1023,16 +1020,24 @@ async function listGo(d, smooth = true) {
   // while it moves to the day, no reading more at either end (that moved it on, a month arrow then skipped months: R)
   const me = ++going;
   if (d < list.from || d >= list.to) { listAround(d); await load(); }
+  list.top = d; // (at once, so another press while it reads on goes on from here)
   await nextTick();
   const box = listEl2.value;
   if (!box) return;
   // the day itself, or the first day after it with something on it
-  const rows = [...box.querySelectorAll(".ca-day[data-day]")], row = rows.find((r) => Number(r.dataset.day) >= d) ?? rows[rows.length - 1];
-  if (!row) return;
-  const top = row.offsetTop - box.offsetTop;
+  const place = () => { const rows = [...box.querySelectorAll(".ca-day[data-day]")], row = rows.find((r) => Number(r.dataset.day) >= d) ?? rows[rows.length - 1]; return row ? row.offsetTop - box.offsetTop : null; };
+  // it can only come to the top with a screen's worth after it: read on until there is (each stretch has at least its
+  // months' own lines, so this ends)
+  while (me === going && state.value === "ok" && place() !== null && box.scrollHeight - place() < box.clientHeight) { listGrow(false); await load(); await nextTick(); }
+  const top = place();
+  if (me !== going || top === null) return;
   box.scrollTo({ top, behavior: smooth && moves() && Math.abs(top - box.scrollTop) < 2500 ? "smooth" : "auto" }); // (a long way: at once)
-  list.top = d;
   setTimeout(() => { if (me === going) { going = 0; listScroll(true); } }, smooth ? 700 : 50);
+}
+// One stretch more at an end; at its most, the far end lets go as much (scrolling on for years stays as light as at first)
+function listGrow(back) {
+  if (back) list.from = addDays(list.from, -LIST_STEP); else list.to = addDays(list.to, LIST_STEP);
+  if (list.to - list.from > LIST_MAX * 86_400_000) { if (back) list.to = addDays(list.to, -LIST_STEP); else list.from = addDays(list.from, LIST_STEP); }
 }
 // Near either end, the list reads more: further back keeps the rows in sight where they are.
 async function listMore(back) {
@@ -1040,9 +1045,7 @@ async function listMore(back) {
   listBusy = true;
   const box = listEl2.value, anchor = [...box.querySelectorAll(".ca-day[data-day]")].find((r) => r.offsetTop - box.offsetTop >= box.scrollTop) ?? null;
   const was = anchor ? anchor.offsetTop - box.scrollTop : 0, st0 = box.scrollTop;
-  if (back) list.from = addDays(list.from, -LIST_STEP); else list.to = addDays(list.to, LIST_STEP);
-  // at its most, the far end lets go as much (scrolling on for years stays as light as at first)
-  if (list.to - list.from > LIST_MAX * 86_400_000) { if (back) list.to = addDays(list.to, -LIST_STEP); else list.from = addDays(list.from, LIST_STEP); }
+  listGrow(back);
   // (kept in place unless something else moved the list meanwhile: going to a day)
   try { await load(); await nextTick(); if (anchor?.isConnected && box.scrollTop === st0) box.scrollTop = anchor.offsetTop - was; }
   finally { listBusy = false; }
@@ -1120,12 +1123,16 @@ function placeSearch() {
   const bar = barEl.value, v = bar?.querySelector(":scope > .cal-views"), f = bar?.querySelector(":scope > .cal-find");
   if (!bar || !v || !f) return;
   const b = bar.getBoundingClientRect(), vr = v.getBoundingClientRect(), fr = f.getBoundingClientRect(), rtl = getComputedStyle(bar).direction === "rtl";
-  bar.style.setProperty("--q-s", `${Math.round((rtl ? b.right - vr.left : vr.right - b.left) + 10)}px`);
-  bar.style.setProperty("--q-e", `${Math.round(rtl ? fr.left - b.left : b.right - fr.right)}px`);
+  // (a phone held sideways has the button before the views: there it lies from the button to the views)
+  const first = (rtl ? fr.right > vr.right : fr.left < vr.left) && !barTwo.value && getComputedStyle(bar).display !== "grid";
+  const from = (r) => (rtl ? b.right - r.right : r.left - b.left), past = (r) => (rtl ? r.left - b.left : b.right - r.right);
+  bar.style.setProperty("--q-s", `${Math.round(first ? from(fr) : b.width - past(vr) + 10)}px`);
+  bar.style.setProperty("--q-e", `${Math.round(first ? b.width - from(vr) + 10 : past(fr))}px`);
   // the box opens out of the search button: it starts as the button's own width at its own end (R)
   const bw = `${Math.round(fr.width)}px`;
-  bar.style.setProperty("--q-from", `inset(0 0 0 calc(100% - ${bw}) round 999px)`);
-  bar.style.setProperty("--q-from-rtl", `inset(0 calc(100% - ${bw}) 0 0 round 999px)`);
+  const atEnd = `inset(0 0 0 calc(100% - ${bw}) round 999px)`, atStart = `inset(0 calc(100% - ${bw}) 0 0 round 999px)`;
+  bar.style.setProperty("--q-from", first ? atStart : atEnd);
+  bar.style.setProperty("--q-from-rtl", first ? atEnd : atStart);
 }
 function openSearch() {
   placeSearch();
@@ -1170,8 +1177,7 @@ function onKey(e) {
   if (!forApp(root.value, e)) return;
   const k = e.key.toLowerCase();
   if (k === "escape") {
-    if (drag.value) { dragFrom = null; drag.value = null; }
-    else if (moving.value) { moveFrom = null; moving.value = null; quietUntil = Date.now() + 350; }
+    if (drag.value) { dragFrom = null; drag.value = null; quietTillUp(); } // (an event being moved: escMove)
     else if (panel.value) done(false);
     else if (sideOpen.value) sideOpen.value = false;
     else if (searching.value) closeSearch();
@@ -1231,7 +1237,10 @@ useBackTrail(() => `${win.cview}|${+range.value[0]}`, () => ({ view: win.cview, 
 // whole-calendar widget (kept with the widget). The same button opens it over the view on a narrow window.
 const SIDE = "calendar:cal-side";
 win.cside ??= localStorage.getItem(SIDE) !== "0";
-const sideShown = computed({ get: () => !!win.cside, set: (v) => { win.cside = v; localStorage.setItem(SIDE, v ? "1" : "0"); } });
+// On a phone held sideways it starts shut, each time, so the calendar has the width; how it was left upright is kept.
+const lowSide = ref(false);
+watch(low, () => (lowSide.value = false));
+const sideShown = computed({ get: () => (low.value ? lowSide.value : !!win.cside), set: (v) => { if (low.value) { lowSide.value = v; return; } win.cside = v; localStorage.setItem(SIDE, v ? "1" : "0"); } });
 const narrow = ref(false);
 // a month too narrow to show its events' names (the same width as MonthGrid's thin bars, calendar.css)
 let viewRo;
@@ -1392,7 +1401,7 @@ let barRo, barMo;
 onMounted(() => {
   const bar = barEl.value, items = () => bar.querySelectorAll(":scope > :is(.cal-sidebtn, .cal-today, .cal-prev, .cal-next, .cal-wrev, .cal-find, .cal-quick, .cal-refresh, .cal-cals, .cal-set)").forEach((e) => barRo.observe(e));
   barRo = new ResizeObserver(() => { fitBar(); if (searching.value) placeSearch(); });
-  [root.value, bar, nowEl.value, allEl.value].forEach((e) => barRo.observe(e)); // (the bar: it narrows when the side opens)
+  [root.value, bar, allEl.value, ...bar.querySelectorAll(".cal-name-form")].forEach((e) => barRo.observe(e)); // (the bar: it narrows when the side opens)
   items();
   barMo = new MutationObserver(() => { items(); fitBar(); });
   barMo.observe(bar, { childList: true });
@@ -1477,15 +1486,15 @@ onBeforeUnmount(() => { document.removeEventListener("keydown", onKey); });
       <button class="ib sm cal-sidebtn" :class="{ on: sideOn, warn: failed.length > 0 }" :aria-label="sideOn ? 'Hide the sidebar' : 'Show the sidebar'" :data-tip="sideOn ? 'Hide the sidebar' : 'Show the sidebar'" :aria-expanded="sideOn" @click="toggleSide"><Icon name="sidebar" :size="18" /></button>
       <!-- the week review, in every view: right after the sidebar's button (R) -->
       <button v-if="sources?.length" class="ib sm cal-wrev" :class="{ new: !!weekReviewEl?.note }" :aria-label="weekReviewEl?.note ? `${weekReviewEl.note}. Review this week` : 'Review this week'" :data-tip="weekReviewEl?.note || 'Week review'" @click="reviewWeek"><Icon name="plan" :size="17" /></button>
-      <button class="btn plain sm cal-today" :class="{ here: atToday }" data-tip="Shortcut: T" @click="goToday">Today</button>
+      <button class="btn plain sm cal-today" :class="{ here: atToday }" aria-label="Today" data-tip="Shortcut: T" @click="goToday"><span>Today</span><Icon name="calendar" :size="17" /></button>
       <button class="ib sm cal-prev" aria-label="Back" data-tip="←" @click="step(-1)"><Icon name="chevronl" :size="18" /></button>
       <!-- the period stays while searching: a wide bar puts the search box in its place (CSS), a narrow one in the
            search button's place on the second line -->
-      <h2 ref="titleEl" class="cal-title" aria-live="polite" role="button" tabindex="0" aria-haspopup="dialog" :aria-expanded="picking" data-tip="Go to a date" @click="picking = !picking" @keydown="titleKey"><span class="sr-only">{{ title }}</span><span class="cal-name" aria-hidden="true">{{ titleCut ? shortTitle : title }}</span>
+      <h2 ref="titleEl" class="cal-title" aria-live="polite" role="button" tabindex="0" aria-haspopup="dialog" :aria-expanded="picking" data-tip="Go to a date" @click="picking = !picking" @keydown="titleKey"><span class="sr-only">{{ title }}</span><span class="cal-name" :class="{ stack: form === 2 }" aria-hidden="true">{{ nameNow(form) }}</span>
         <!-- every name of this view, unseen: the title is as wide as the longest, so the arrows beside it stay put from page to page -->
-        <span class="cal-name-view" aria-hidden="true"><template v-for="t in viewNames" :key="t">{{ t }}<br /></template></span>
-        <!-- hidden copies, measured by fitBar: the whole name on show at two lines' size, and every name at one line's -->
-        <span class="cal-names" aria-hidden="true"><span ref="nowEl" class="cal-name-two">{{ title }}</span><span ref="allEl" class="cal-name-one"><template v-for="t in allNames" :key="t">{{ t }}<br /></template></span></span></h2>
+        <span class="cal-name-view" :class="{ stack: form === 2 }" aria-hidden="true"><template v-for="t in viewNames[form]" :key="t">{{ t }}<br /></template></span>
+        <!-- hidden copies, measured by fitBar: this view's names in each form, and every view's at one line's size -->
+        <span class="cal-names" aria-hidden="true"><span v-for="(names, f) in viewNames" :key="f" class="cal-name-form" :class="{ stack: f === 2 }"><template v-for="t in names" :key="t">{{ t }}<br /></template></span><span ref="allEl" class="cal-name-one" :class="{ stack: low }"><template v-for="t in allNames" :key="t">{{ t }}<br /></template></span></span></h2>
       <button class="ib sm cal-next" aria-label="Forward" data-tip="→" @click="step(1)"><Icon name="chevron" :size="18" /></button>
       <button class="ib sm cal-find" :class="{ under: searching }" :tabindex="searching ? -1 : 0" aria-label="Search your events" data-tip="Search (/)" @click="openSearch"><Icon name="search" :size="17" /></button>
       <Transition name="q">
@@ -1519,7 +1528,7 @@ onBeforeUnmount(() => { document.removeEventListener("keydown", onKey); });
         <p v-if="state === 'off' && savedCopy" class="cal-note bad"><Icon name="server" :size="16" /><template v-if="pastSaved">Can't reach your calendar server. This device keeps a copy of last month to next month only.</template><template v-else>Can't reach your calendar server. Showing the copy saved on this device {{ savedWhen }}. You can make changes once it's back.</template><button class="btn ghost sm cal-note-btn" :disabled="retrying" @click="retryNow">{{ retrying ? "Trying…" : "Try again" }}</button></p>
         <p v-else-if="state === 'off'" class="cal-note bad"><Icon name="server" :size="16" />Can't reach the calendar server, so your calendars can't load.<button class="btn ghost sm cal-note-btn" :disabled="retrying" @click="retryNow">{{ retrying ? "Trying…" : "Try again" }}</button></p>
         <p v-else-if="failed.length && failKey !== hidFail" class="cal-note has-x"><Icon name="info" :size="16" class="cal-warn" />
-          <span>Couldn't read {{ failed.map((f) => f.name).join(", ") }}.</span>
+          <span>{{ failedText(failed) }}</span>
           <button class="btn ghost sm" @click="showWhy">See why</button>
           <button class="ib sm cal-note-x" aria-label="Hide this note" data-tip="Hide" @click="hidFail = failKey"><Icon name="close" :size="16" /></button></p>
         <div v-if="sources && !sources.length && state === 'ok'" class="cal-first">
@@ -1555,7 +1564,7 @@ onBeforeUnmount(() => { document.removeEventListener("keydown", onKey); });
             <span class="wk-gut"><template v-if="zone2"><small class="wk-z2">{{ zoneShort(zone2, cols[0]) }}</small><small>{{ zoneShort(here, cols[0]) }}</small></template></span>
             <button v-for="d in cols" :key="d" class="wk-head" :class="{ today: d === today }" @click="openDay(d)">
               <small>{{ new Date(d).toLocaleDateString(undefined, { weekday: 'short' }) }}</small><b>{{ new Date(d).getDate() }}</b>
-              <em v-if="hebrewDays" class="wk-heb" :lang="hebrewDays">{{ hebrewDate(d, hebrewDays) }}</em>
+              <em v-if="hebrewDays" class="wk-heb" :lang="hebrewDays"><span class="wk-heb-l">{{ hebrewDate(d, hebrewDays) }}</span><span class="wk-heb-s" aria-hidden="true">{{ hebrewDate(d, hebrewDays, true) }}</span></em>
               <em class="day-cnt" :class="{ none: !dayCount(d) }">{{ countText(dayCount(d)) }}</em>
             </button>
           </div>
@@ -1571,9 +1580,9 @@ onBeforeUnmount(() => { document.removeEventListener("keydown", onKey); });
             <div class="wk-hours" :class="{ two: zone2 }" aria-hidden="true"><span v-for="h in hours" :key="h"><i v-if="zone2 && h" class="wk-z2">{{ timeIn(zone2, new Date(cols[0]).setHours(h, 0, 0, 0)) }}</i>{{ hourLabel(h).n }}<small v-if="hourLabel(h).p">{{ hourLabel(h).p }}</small></span></div>
             <div v-for="d in cols" :key="d" class="wk-col" :class="{ today: d === today, dragging: drag?.d === d }" @click="clickCol(d, $event)"
               @pointerdown="downCol(d, $event)" @pointermove="moveCol" @pointerup="upCol" @pointercancel="upCol">
-              <button v-for="(it, i) in timed(d)" :key="i" class="wk-ev" :class="{ done: it.ev.task && it.ev.done, past: dimmed(span(it.ev).e), short: it.height < 50, movable: canMove(it.ev), lifted: moving?.ev === it.ev, settle: settled === it.ev }" :aria-label="`${it.ev.title || '(No title)'}, ${timeOf(span(it.ev).s)}`" :style="{ '--c': colorOf(it.ev.color), top: it.top * HOUR / 60 + 'px', height: it.height * HOUR / 60 - 2 + 'px', left: `calc(${it.col} * 100% / ${it.cols})`, width: `calc(100% / ${it.cols} - 4px)` }"
+              <button v-for="(it, i) in timed(d)" :key="i" class="wk-ev" :class="{ done: it.ev.task && it.ev.done, past: dimmed(span(it.ev).e), short: it.height < 50, movable: canMove(it.ev), lifted: moving?.ev === it.ev, settle: settled === it.ev }" :aria-label="`${it.ev.title || '(No title)'}, ${timeOn(it.ev, d)}`" :style="{ '--c': colorOf(it.ev.color), top: it.top * HOUR / 60 + 'px', height: it.height * HOUR / 60 - 2 + 'px', left: `calc(${it.col} * 100% / ${it.cols})`, width: `calc(100% / ${it.cols} - 4px)` }"
                 @click="clickEv(it.ev)" @pointerdown="downEv(it.ev, $event)" @pointermove="moveEv" @pointerup="upEv" @pointercancel="upEv">
-                <b dir="auto"><PrioreMark v-if="isPrioreEvent(it.ev)" :size="12" />{{ it.ev.title || "(No title)" }}</b><small v-if="it.height >= 50">{{ timeOf(span(it.ev).s) }}<template v-if="it.ev.where"> · {{ it.ev.where }}</template></small>
+                <b dir="auto"><PrioreMark v-if="isPrioreEvent(it.ev)" :size="12" />{{ it.ev.title || "(No title)" }}</b><small v-if="it.height >= 50">{{ timeOn(it.ev, d) }}<template v-if="it.ev.where"> · {{ it.ev.where }}</template></small>
                 <!-- its bottom edge: drag to change when it ends -->
                 <i v-if="canMove(it.ev) && it.height >= 25" class="wk-end" aria-hidden="true" @pointerdown="downEv(it.ev, $event, 'end')"></i>
               </button>
@@ -1601,7 +1610,7 @@ onBeforeUnmount(() => { document.removeEventListener("keydown", onKey); });
             <div class="ca-list">
               <p v-if="!g.list.length" class="ca-none">Nothing today</p>
               <button v-for="(e, i) in g.list" :key="i" class="ca-ev" :class="{ done: e.task && e.done, past: dimmed(span(e).e) }" :style="{ '--c': colorOf(e.color) }" @click="openEvent(e)">
-                <span class="ca-t">{{ isLong(e) ? (e.task ? (e.done ? "Done" : "Due") : longText(e, g.d)) : timeOf(span(e).s) }}</span>
+                <span class="ca-t">{{ isLong(e) ? (e.task ? (e.done ? "Done" : "Due") : longText(e, g.d)) : timeOn(e, g.d) }}</span>
                 <span class="ca-n"><b dir="auto"><PrioreMark v-if="isPrioreEvent(e)" :size="14" />{{ e.title || "(No title)" }}</b><PriorePlace v-if="e.place" :place="e.place" /><small v-else-if="e.where" dir="auto">{{ e.where }}</small></span>
               </button>
             </div>
@@ -1620,7 +1629,7 @@ onBeforeUnmount(() => { document.removeEventListener("keydown", onKey); });
           <div v-if="dayCount(atDay)" class="dl-list">
             <button v-for="(e, i) in onThe(atDay)" :key="i" class="dl-ev" :class="{ task: e.task, done: e.task && e.done }" :style="{ '--c': colorOf(e.color) }" @click="openEvent(e)">
               <span class="ca-n"><b dir="auto"><PrioreMark v-if="isPrioreEvent(e)" :size="14" />{{ e.title || "(No title)" }}</b>
-                <small class="dl-when">{{ isLong(e) ? (e.task ? (e.done ? "Done" : "Due") : "All day") : `${timeOf(span(e).s)} – ${timeOf(span(e).e)}` }}<template v-if="e.where && !e.place"> · <bdi>{{ e.where }}</bdi></template></small>
+                <small class="dl-when">{{ isLong(e) ? (e.task ? (e.done ? "Done" : "Due") : "All day") : timesOn(e, atDay) }}<template v-if="e.where && !e.place"> · <bdi>{{ e.where }}</bdi></template></small>
                 <PriorePlace v-if="e.place" :place="e.place" /></span>
             </button>
           </div>
@@ -1632,7 +1641,7 @@ onBeforeUnmount(() => { document.removeEventListener("keydown", onKey); });
       <!-- beside or over the view -->
       <!-- on a phone the open event is a sheet: the app behind it is dimmed and still, and a tap there closes it -->
       <Transition name="fade"><div v-if="panel" class="cal-scrim cp-scrim" @click="done(false)" @touchmove.prevent></div></Transition>
-      <Transition name="cp"><EventPanel v-if="panel" ref="panelEl" @touchstart="sheet.onStart" @touchmove="sheet.onMove" @touchend="sheet.onEnd" @touchcancel="sheet.onEnd" :key="panel.mode + (panel.ev.uid ?? '')" v-model:mode="panel.mode" :ev="panel.ev" :sources="shownSources" :now="now" @close="done" @copy="copyEvent" /></Transition>
+      <Transition name="cp"><EventPanel v-if="panel" ref="panelEl" @touchstart="sheet.onStart" @touchmove="sheet.onMove" @touchend="sheet.onEnd" @touchcancel="sheet.onEnd" :key="panel.mode + (panel.ev.uid ?? '') + (panel.draft?.id ?? '')" :mode="panel.mode" @update:mode="(mode) => (panel = { mode, ev: panel.ev })" :ev="panel.ev" :draft="panel.draft" :sources="shownSources" :now="now" @close="done" @copy="copyEvent" /></Transition>
     </div>
     </div>
   </div>

@@ -352,3 +352,17 @@ test("from now, past midnight and past the year's end", () => {
   const r = quickAdd("call in 2 hours", { now: new Date(2026, 11, 31, 23, 30).getTime() });
   assert.deepEqual([r.title, r.day, r.endDay, r.from, r.to], ["call", day(2027, 1, 1), day(2027, 1, 1), "01:30", "02:30"]);
 });
+
+test("a time with a dot after \"at\" is a time in every date order; a date with a dot stays a date", () => {
+  for (const order of ["dmy", "mdy"]) {
+    for (const [t, from, to] of [["dinner at 7.10", "07:10", "08:10"], ["call at 9.05", "09:05", "10:05"], ["call @ 9.05", "09:05", "10:05"], ["meet at 7.10-8.30", "07:10", "08:30"], ["dinner at 12.30", "12:30", "13:30"]]) {
+      const r = q(t, { order });
+      assert.deepEqual([r.day, r.from, r.to], [day(2026, 12, 19), from, to], `${order}: ${t}`);
+    }
+  }
+  assert.deepEqual([q("party 24.12").day, q("party 24.12").from], [day(2026, 12, 24), null]);
+  assert.equal(q("party at 24.12").day, day(2026, 12, 24));
+  assert.equal(q("run 7.10").day, day(2027, 10, 7));
+  assert.equal(q("party at 7.10.2027").day, day(2027, 10, 7));
+  assert.deepEqual([q("dinner on 24.12 at 7.10").day, q("dinner on 24.12 at 7.10").from], [day(2026, 12, 24), "07:10"]);
+});

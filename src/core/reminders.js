@@ -1,6 +1,7 @@
 import { reactive } from "vue";
 import { call, session, serverBase, token, noServer, deviceId } from "./server.js";
 import { toast } from "../stores/notes.js";
+import { saver } from "./save.js";
 
 // Reminders on this device. The server works out when each one goes off (server/reminders.js); how it reaches this
 // device depends on where Calendar runs:
@@ -46,21 +47,15 @@ const tz = () => Intl.DateTimeFormat().resolvedOptions().timeZone ?? "";
 export async function loadSettings() {
   if (noServer()) return null;
   try {
-    remind.settings = kept = await call("reminders/settings");
+    await change(null, { by: () => call("reminders/settings") });
     // the server works out whole-day reminders on the person's clock
     if (remind.settings.tz !== tz() && remind.on) saveSettings({ tz: tz() }).catch(() => {}); // (asked again next time)
   } catch { /* the calendar says when the server is away */ }
   return remind.settings;
 }
-// Shown at once; once every save is answered, what the server really has. Throws when this one wasn't saved.
-let kept = null, saving = 0;
-export async function saveSettings(patch) {
-  remind.settings = { ...remind.settings, ...patch };
-  saving++;
-  try { kept = { ...kept, ...(await call("reminders/settings", { method: "PUT", body: patch })) }; }
-  finally { if (!--saving) remind.settings = kept; }
-  sync();
-}
+// patch: as in core/save.js. Throws when it wasn't saved.
+const change = saver(async (patch, kept) => ({ ...kept, ...(await call("reminders/settings", { method: "PUT", body: patch })) }), (v) => (remind.settings = v));
+export async function saveSettings(patch) { await change(patch); sync(); }
 
 async function permission() {
   if (remind.how === "android") { const s = await plugin().state(); remind.exact = s.exact !== false; return s.perm; }
@@ -82,11 +77,12 @@ async function subscribe() {
   await call("reminders/push", { method: "POST", body: { subscription: sub.toJSON() } });
   return sub;
 }
+// Throws when the server still has it: reminders would go on coming. (Once the server has let go of it, nothing comes.)
 async function unsubscribe() {
-  try {
-    const sub = await (await navigator.serviceWorker.ready).pushManager.getSubscription();
-    if (sub) { await call("reminders/push", { method: "DELETE", body: { endpoint: sub.endpoint } }).catch(() => {}); await sub.unsubscribe(); }
-  } catch {}
+  const sub = await (await navigator.serviceWorker.ready).pushManager.getSubscription();
+  if (!sub) return;
+  await call("reminders/push", { method: "DELETE", body: { endpoint: sub.endpoint } });
+  await sub.unsubscribe().catch(() => {});
 }
 
 // Turn them on for this device: asks the system first where it has to.

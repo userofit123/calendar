@@ -44,8 +44,9 @@ const LIMITS = [
   [/^calendar\/events/, 20_000],
 ];
 export const limitOf = (p) => LIMITS.find(([re]) => re.test(p))?.[1] ?? 30_000;
-// Nobody knows whether it was done: the request got no answer, or the calendar server behind it gave none in time.
-export const noAnswer = (e) => !e.status || e.data?.error === "timeout";
+// Nobody knows whether it was done: the request got no answer, the calendar server behind it gave none in time, or a
+// proxy in front of Calendar got none (a 502 or 504 of its own, without the reason Calendar's own answers give).
+export const noAnswer = (e) => !e?.status || e.data?.error === "timeout" || ([502, 504].includes(e.status) && !e.data?.error);
 // Why something wasn't done, in words, for every message about it (the server's own reasons: server/index.js).
 const WHY = {
   "not-saved": "The server's disk may be full. Nothing was changed.",
@@ -54,7 +55,7 @@ const WHY = {
   login: "The calendar server refused the password.",
   locked: "Calendar can't open the password it saved. Remove the calendar, then add it again.",
 };
-export const whyNot = (e) => WHY[e?.data?.error] ?? (e?.status && e.data?.error !== "timeout" ? "Try again in a moment." : WHY.unreachable);
+export const whyNot = (e) => WHY[e?.data?.error] ?? (noAnswer(e) ? WHY.unreachable : "Try again in a moment.");
 
 export async function call(p, opts = {}) {
   if (noServer()) throw Object.assign(new Error("no server"), { status: 0 });

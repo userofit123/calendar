@@ -97,6 +97,8 @@ Times and counts use `tabular-nums`.
   [CONTRIBUTING.md](CONTRIBUTING.md).
 - **Month:** 5 weeks on a computer, 6 on a phone. Events are 24px rows with a 2px gap, and "N more" when they don't fit. On
   a phone a tapped day makes the month shorter, with a dot per event, and lists that day's events under it.
+- **A phone held sideways:** the height goes to the hours. The bar is one line, the side starts shut, the day names stand
+  beside their numbers, and two whole-day events show, the rest scrolled to.
 - **Week and day:** a 60px gutter of hours (108px with a second time zone), all-day events above.
 - **List:** at most 820px wide, the day in a 140px column.
 - **Settings:** a window with a 224px column of tabs. On a phone, a full-height sheet with a row of icons on top.

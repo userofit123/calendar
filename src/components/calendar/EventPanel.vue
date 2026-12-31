@@ -1,8 +1,9 @@
 <script setup>
-import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from "vue";
 import { call, noAnswer, whyNot } from "../../core/server.js";
 import { tellChanged } from "../../core/live.js";
-import { eventMaker } from "../../lib/createEvent.js";
+import { eventMaker, notSaved } from "../../lib/createEvent.js";
+import { fillForm, formHand, setStart } from "../../lib/eventForm.js";
 import PrioreTask from "../priore/PrioreTask.vue";
 import EventMap from "./EventMap.vue";
 import { quickAdd, dateOrder } from "../../lib/quickAdd.js";
@@ -19,7 +20,8 @@ import { remind } from "../../core/reminders.js";
 
 // One event: what it is, and for a calendar on a CalDAV server, changing or removing it. Also the form for a new one.
 // On a computer it is a panel at the side of the view; on a narrow window a sheet from the bottom.
-const props = defineProps({ ev: Object, mode: String, sources: Array, now: Number });
+// draft: a form closed before it was saved, opened again as it was (lib/createEvent.js notSaved).
+const props = defineProps({ ev: Object, mode: String, draft: Object, sources: Array, now: Number });
 const emit = defineEmits(["close", "update:mode", "copy"]);
 const src = computed(() => props.sources.find((s) => s.id === props.ev.src));
 // A Priore task: shown in full (its description, status, list...), read from Priore with the calendar's key.
@@ -33,21 +35,11 @@ const editable = computed(() => !!src.value?.writable && !!props.ev.ref);
 const isFirst = computed(() => props.ev.first != null && String(props.ev.first) === String(props.ev.rid));
 const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const writable = computed(() => props.sources.filter((s) => s.writable));
-// ---- Quick add (new events): the words fill the form; what they don't say keeps the form's own ----
+// ---- Quick add (new events): the words fill what the person hasn't changed (lib/eventForm.js) ----
 const quick = ref(""), quickEl = ref(null);
-let quickBase = null; // the form as it opened
+let hand = null; // which fields the person changed
 function quickFill() {
-  if (!f.value) return;
-  quickBase ??= { ...f.value };
-  const r = quickAdd(quick.value, { now: Date.now(), calendars: writable.value, order: dateOrder() });
-  const b = quickBase;
-  Object.assign(f.value, {
-    title: r.title, src: r.cal ?? b.src, where: r.where ?? b.where, allDay: r.allDay || b.allDay,
-    // (who it's with, what it's for, what to do before: a line each, over what the form had)
-    notes: r.notes ? `${r.notes}${b.notes ? `\n${b.notes}` : ""}` : b.notes,
-    day: r.day != null ? dayKey(r.day) : b.day, endDay: r.endDay != null ? dayKey(r.endDay) : b.endDay,
-    from: r.from ?? b.from, to: r.to ?? b.to,
-  });
+  if (f.value) fillForm(f.value, hand, quickAdd(quick.value, { now: Date.now(), calendars: writable.value, order: dateOrder() }));
 }
 // what's in the box now, read from the box itself: a phone's keyboard can hold back the word being typed, and the
 // form must never be saved from words it hasn't read
@@ -155,23 +147,40 @@ const zoneTimes = computed(() => {
 const urlOk = (u) => /^https?:\/\/\S+$/i.test(u ?? "");
 
 function startEdit() {
+  if (props.mode === "show") return emit("update:mode", "edit"); // (the form is a panel of its own: it starts below)
+  if (props.draft) {
+    const d = props.draft;
+    f.value = d.f; first = d.first; hand = d.hand; add = d.add; opened = d.opened;
+    quick.value = d.quick; guestText.value = d.guest; more.value = d.more;
+    return nextTick(() => box.value?.focus({ preventScroll: true }));
+  }
   const e = props.ev, { s, e: end } = span(e), zone = !e.allDay && e.zone ? e.zone : tz;
   const ws = zone === tz ? { day: dayKey(s), hm: hm(s) } : inZone(s, zone), we = zone === tz ? { day: dayKey(e.allDay ? addDays(end, -1) : end), hm: hm(end) } : inZone(end, zone);
   f.value = { src: e.src, title: e.title ?? "", where: e.where ?? "", notes: e.notes ?? "", allDay: !!e.allDay,
-    day: ws.day, endDay: e.allDay ? dayKey(addDays(end, -1)) : we.day, from: ws.hm, to: we.hm,
+    day: ws.day, endDay: e.allDay ? dayKey(addDays(end, -1)) : we.day, // (a whole-day event has no times: the ones it gets when All day is switched off)
+    from: e.allDay ? "09:00" : ws.hm, to: e.allDay ? "10:00" : we.hm,
     repeat: props.mode === "new" ? "none" : e.repeat?.kind ?? "none",
     alarms: e.alarms ? [...e.alarms] : null, color: e.ownColor ?? "", url: e.url ?? "",
     guests: (e.guests ?? []).map((g) => ({ ...g })), zone };
   first = JSON.stringify(extras(f.value));
   more.value = !!(e.url || e.guests?.length || (e.zone && e.zone !== tz));
-  guestText.value = "";
-  ask.value = null;
-  err.value = "";
-  emit("update:mode", props.mode === "new" ? "new" : "edit");
-  quick.value = ""; quickBase = null;
+  hand = formHand(f.value);
   add = eventMaker();
+  opened = typed();
   if (props.mode === "new") nextTick(() => quickEl.value?.focus({ preventScroll: true }));
 }
+// Closed in any way (Escape, a drag down, Cancel, another event) with something typed that isn't saved: nothing is asked,
+// a pop-up offers the form again.
+let opened = "", gone = false, saved = false;
+const typed = () => JSON.stringify([f.value, guestText.value.trim(), quick.value.trim()]);
+const draft = () => ({ mode: props.mode, ev: props.ev, f: f.value, first, hand, add, opened, quick: quick.value, guest: guestText.value, more: more.value });
+onBeforeUnmount(() => {
+  if (!f.value) return;
+  // (a word a phone's keyboard still holds back, or a time being typed, is in the form once its field is left)
+  if (box.value?.contains(document.activeElement)) document.activeElement.blur();
+  gone = true;
+  if (!saved && !busy.value && typed() !== opened) notSaved(draft()); // (being saved: save() says how it went)
+});
 // Shown: the panel takes the focus, so Tab goes on from it and a screen reader reads the event.
 const box = ref(null);
 onMounted(() => { if (props.mode !== "show") startEdit(); else nextTick(() => box.value?.focus({ preventScroll: true })); });
@@ -202,6 +211,7 @@ const at = (day, time, zone) => (zone && zone !== tz ? atZone(day, time, zone) :
 const extras = (x) => ({ alarms: x.alarms, color: x.color || "", url: x.url.trim(), guests: x.guests, zone: x.allDay ? "" : x.zone });
 let first = "", add = null; // add: this form's new event, however often Save is pressed (lib/createEvent.js)
 async function save(scope) {
+  if (busy.value || saved) return; // (Enter in quick add comes here past the button)
   const x = f.value;
   if (!x.title.trim()) { err.value = "Give it a name."; return; }
   if (x.url.trim() && !urlOk(x.url.trim())) { err.value = "The link has to start with https:// or http://."; return; }
@@ -241,16 +251,19 @@ async function save(scope) {
   try {
     const r = props.mode === "edit" ? await call("calendar/event", { method: "PUT", body }) : await add(body);
     const start = body.at ?? fromKey(body.day);
-    if (props.mode === "new") emit("close", true, r?.uid ? { uid: r.uid, at: start } : null);
+    saved = true;
+    if (gone) tellChanged("calendar");
+    else if (props.mode === "new") emit("close", true, r?.uid ? { uid: r.uid, at: start } : null);
     // a change: the event stays open, as it is now (R), right away from the form, then as the calendar reads it back
     else emit("close", true, { uid: r?.uid ?? props.ev.uid, at: start, src: body.to ?? x.src, kept: true,
-      ev: { ...props.ev, title: x.title, where: x.where, notes: x.notes, allDay: x.allDay, src: body.to ?? x.src, at: start,
+      ev: { ...props.ev, uid: r?.uid ?? props.ev.uid, title: x.title, where: x.where, notes: x.notes, allDay: x.allDay, src: body.to ?? x.src, at: start,
         end: body.end ?? fromKey(body.endDay), color: x.color || props.ev.color } });
   }
-  catch (e) { err.value = msgOf(e, "save"); if (noAnswer(e)) tellChanged("calendar"); } // (it may be done: the calendar looks)
+  catch (e) { if (gone) notSaved(draft(), e, msgOf(e, "save")); else err.value = msgOf(e, "save"); if (noAnswer(e)) tellChanged("calendar"); } // (it may be done: the calendar looks)
   finally { busy.value = false; }
 }
 async function remove(scope) {
+  if (busy.value) return;
   if (props.ev.rep && typeof scope !== "string") { ask.value = "delete"; return; }
   // asked first, always (R): what goes and from which calendar; a repeating one says which of its times
   const name = props.ev.title?.trim() ? `"${props.ev.title.trim()}"` : "this event";
@@ -264,12 +277,14 @@ async function remove(scope) {
 }
 // A text so long that only its beginning came along (the event's `cut`): shown, but not changed here, or its end would be lost.
 const cut = (k) => !!props.ev.cut?.includes(k);
+const cutId = useId(), cutBy = (k) => (cut(k) ? `${cutId}-${k}` : null); // (its field says so to a screen reader too)
 const CUT = { title: "This name is too long to change here. It stays as it is.", where: "This place is too long to change here. It stays as it is.", notes: "These notes are too long to change here. They stay as they are." };
 // what went wrong, in words; the server's own answer by its number when it refused (so the reason can be looked up)
 const msgOf = (e, verb) => whyOf(e, verb) + (e.data?.at ? ` ${whereNow(e.data.at)}` : "");
-// an event that couldn't be moved to another calendar: where it is now
+// an event that couldn't be moved to another calendar: where it is now; a series that may have been split only halfway
 const whereNow = (at) => { const from = src.value?.name ?? "its old calendar", to = props.sources.find((s) => s.id === f.value?.src)?.name ?? "the new calendar";
-  return at === "old" ? `It's still in ${from}.` : `It's in ${to}, but may still be in ${from} too. Save again to finish moving it.`; };
+  return at === "twice" ? "The times from this one on may show twice." : at === "old" ? `It's still in ${from}.`
+    : at === "maybe" ? `It's still in ${from}, and may be in ${to} too. Save again to finish moving it.` : `It's in ${to}, but may still be in ${from} too. Save again to finish moving it.`; };
 const whyOf = (e, verb) => MSG[e.data?.error] ?? (e.data?.error === "refused" && e.data?.status
   ? `The calendar server refused to ${verb} it (it answered ${e.data.status}).` : `Couldn't ${verb} it. ${whyNot(e)}`);
 const MSG = {
@@ -350,8 +365,8 @@ const MSG = {
       <p v-if="mode === 'new' && quickCals.length" class="cp-quick-cals" role="listbox" aria-label="Calendars">
         <button v-for="c in quickCals" :key="c.id" type="button" role="option" class="chip" @mousedown.prevent @click="quickCal(c)"><i :style="{ background: colorOf(c.color) }"></i>{{ c.name }}</button>
       </p>
-      <input v-model="f.title" class="cp-name" placeholder="Name" aria-label="Name" maxlength="200" :readonly="cut('title')" :autofocus="mode !== 'new'" dir="auto" />
-      <p v-if="cut('title')" class="cp-hint">{{ CUT.title }}</p>
+      <input v-model="f.title" class="cp-name" placeholder="Name" aria-label="Name" maxlength="200" :readonly="cut('title')" :aria-describedby="cutBy('title')" :autofocus="mode !== 'new'" dir="auto" />
+      <p v-if="cut('title')" :id="cutBy('title')" class="cp-hint">{{ CUT.title }}</p>
       <!-- where it goes: on top for a new event, preset to your default (Settings > Calendars) -->
       <!-- a change can move it to another of your calendars too (R): only ones that can be written to -->
       <label v-if="(mode === 'new' || (mode === 'edit' && !ev.task)) && writable.length > 1"><span>Calendar</span>
@@ -362,14 +377,14 @@ const MSG = {
       <label class="tog cp-allday"><span>All day</span><input v-model="f.allDay" type="checkbox" class="switch" /></label>
       <div class="cp-when">
         <!-- not labels: a label sends a press anywhere in it (the time's frame, the name) to its first field, the day -->
-        <div role="group" aria-label="Starts"><span aria-hidden="true">Starts</span><DateField v-model="f.day" label="Start day" @update:model-value="f.endDay < $event && (f.endDay = $event)" /><TimeField v-if="!f.allDay" v-model="f.from" label="Start time" /></div>
+        <div role="group" aria-label="Starts"><span aria-hidden="true">Starts</span><DateField :model-value="f.day" label="Start day" @update:model-value="setStart(f, hand, { day: $event })" /><TimeField v-if="!f.allDay" :model-value="f.from" label="Start time" @update:model-value="setStart(f, hand, { from: $event })" /></div>
         <div role="group" aria-label="Ends"><span aria-hidden="true">Ends</span><DateField v-model="f.endDay" :min="f.day" label="End day" /><TimeField v-if="!f.allDay" v-model="f.to" label="End time" /></div>
       </div>
       <label><span>Repeats</span>
         <SelectBox v-model="f.repeat" :options="repeats" label="Repeats" />
       </label>
-      <label><span>Where</span><input v-model="f.where" placeholder="Optional" maxlength="200" :readonly="cut('where')" dir="auto" /></label>
-      <p v-if="cut('where')" class="cp-hint">{{ CUT.where }}</p>
+      <label><span>Where</span><input v-model="f.where" placeholder="Optional" maxlength="200" :readonly="cut('where')" :aria-describedby="cutBy('where')" dir="auto" /></label>
+      <p v-if="cut('where')" :id="cutBy('where')" class="cp-hint">{{ CUT.where }}</p>
       <div class="cp-field" role="group" aria-label="Reminders"><span aria-hidden="true">Reminders</span>
         <SelectBox v-model="remindKind" :options="[['usual', `Usual (${usualText(f.allDay)})`], ['own', 'Its own'], ['none', 'None']]" label="Reminders" />
         <ul v-if="f.alarms?.length" class="cp-chips">
@@ -404,8 +419,8 @@ const MSG = {
           <small v-if="f.zone !== tz" class="cp-hint">The times above are on this zone's clock.</small>
         </label>
       </template>
-      <label><span>Notes</span><textarea v-model="f.notes" rows="4" maxlength="4000" :readonly="cut('notes')" dir="auto"></textarea></label>
-      <p v-if="cut('notes')" class="cp-hint">{{ CUT.notes }}</p>
+      <label><span>Notes</span><textarea v-model="f.notes" rows="4" maxlength="4000" :readonly="cut('notes')" :aria-describedby="cutBy('notes')" dir="auto"></textarea></label>
+      <p v-if="cut('notes')" :id="cutBy('notes')" class="cp-hint">{{ CUT.notes }}</p>
       <p v-if="err" class="srv-err" role="alert">{{ err }}</p>
       <div v-if="ask === 'save'" class="cp-which" role="group" aria-label="Change which?">
         <p>Change which?</p>

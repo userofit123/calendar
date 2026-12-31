@@ -28,7 +28,7 @@ const HOW = {
 };
 const blocked = computed(() => remind.perm === "denied" || remind.error === "denied");
 async function onOff(box) { testMsg.value = ""; await save(remind.on ? turnOff() : turnOn(), { put: () => (box.checked = remind.on) }); }
-const background = (box) => save(setKeepRunning(box.checked), { put: () => (box.checked = desk.keepRunning) });
+const background = (box) => save(setKeepRunning(box.checked), { message: "Try again in a moment.", put: () => (box.checked = desk.keepRunning) });
 async function sendTest() {
   testMsg.value = "";
   try { await test(); testMsg.value = remind.how === "push" ? "Sent. It should show in a moment." : "Shown."; }
@@ -42,9 +42,11 @@ const first = (l) => (l?.length ? String(l[0]) : NONE);
 const pick = (key, v) => save(saveSettings({ [key]: v === NONE ? [] : [Number(v)] }));
 const isOn = (s) => !remind.settings?.off?.includes(s.id);
 function toggle(s, on) {
-  const off = new Set(remind.settings?.off ?? []);
-  if (on) off.delete(s.id); else off.add(s.id);
-  save(saveSettings({ off: [...off] }));
+  save(saveSettings((now) => {
+    const off = new Set(now?.off ?? []);
+    if (on) off.delete(s.id); else off.add(s.id);
+    return { off: [...off] };
+  }));
 }
 // A calendar's own: "usual" (the usual ones), "none", or a time before. Opened from its row.
 const USUAL = "usual";
@@ -54,22 +56,24 @@ const calOpts = (day) => [[USUAL, "Usual"], ...(day ? dayOpts : timedOpts)];
 const calPick = (s, key) => { const l = calOf(s)[key]; return l === undefined ? USUAL : first(l); };
 const owns = (s) => Object.keys(calOf(s)).length > 0;
 function setCal(s, key, v) {
-  const cals = { ...(remind.settings?.cals ?? {}) }, c = { ...(cals[s.id] ?? {}) };
-  if (v === USUAL) delete c[key]; else c[key] = v === NONE ? [] : [Number(v)];
-  cals[s.id] = c;
-  save(saveSettings({ cals }));
+  save(saveSettings((now) => {
+    const c = { ...(now?.cals?.[s.id] ?? {}) };
+    if (v === USUAL) delete c[key]; else c[key] = v === NONE ? [] : [Number(v)];
+    return { cals: { ...now?.cals, [s.id]: c } };
+  }));
 }
 const calLine = (s) => !isOn(s) ? "Off on this device" : owns(s) ? "Its own reminders" : "Usual reminders";
 
 // The day's summary: what's on today, in one notification, at a time of their choosing (8:00 at first).
-const daily = computed(() => remind.settings?.daily ?? { on: true, at: 480 });
+const dailyOf = (settings) => settings?.daily ?? { on: true, at: 480 };
+const daily = computed(() => dailyOf(remind.settings));
 const clockOf = (min) => new Date(2000, 0, 1, 0, min).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", ...hourOpts });
 const dailyOpts = computed(() => {
   const l = []; for (let m = 300; m <= 720; m += 30) l.push(m);
   if (!l.includes(daily.value.at)) l.push(daily.value.at);
   return l.sort((a, b) => a - b).map((m) => [String(m), clockOf(m)]);
 });
-const setDaily = (patch) => save(saveSettings({ daily: { ...daily.value, ...patch } }));
+const setDaily = (patch) => save(saveSettings((now) => ({ daily: { ...dailyOf(now), ...patch } })));
 
 const when = (r) => new Date(r.at).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit", ...hourOpts });
 </script>

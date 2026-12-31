@@ -7,7 +7,7 @@ import { isPrioreEvent } from "../../lib/priore.js";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useDayDrag } from "../../lib/dayDrag.js";
 import { shiftedDays } from "../../lib/calendarMove.js";
-import { monthDays, dayMap, isLong, span, timeOf, colorOf, sameDay, startOfDay, startOfWeek, weekStart, addDays, addMonths } from "../../lib/calendar.js";
+import { monthDays, dayMap, isLong, span, timeOn, colorOf, sameDay, startOfDay, startOfWeek, weekStart, addDays, addMonths } from "../../lib/calendar.js";
 
 // A month as six weeks of days, each with as many of its events as fit. Used by the Calendar app and by a calendar
 // widget made big. Days outside the month are quieter; today's number sits in the accent.
@@ -529,7 +529,7 @@ function onKey(e, x) {
         <template v-if="!compact && !dots && (both || !noMore)">
           <button v-for="(e, i) in x.list.slice(0, x.shown)" :key="i" type="button" class="mg-ev" :class="{ long: isLong(e), cont: cont(e, x.d), goes: goes(e, x.d), task: e.task, done: e.task && e.done, past: dimmed(span(e).e), lifted: dd.drag.value?.ev === e, movable: !compact && canMove?.(e) }"
             :style="{ '--c': colorOf(e.color) }" @click.stop="openEv(e)" @pointerdown.stop="dd.down(e, x.d, $event)" @pointermove.stop="dd.move" @pointerup.stop="dd.up" @pointercancel.stop="dd.cancel" :data-i="i">
-            <i v-if="!isLong(e)" class="mg-dot"></i><span v-if="!isLong(e)" class="mg-t">{{ timeOf(span(e).s) }}</span><b dir="auto"><PrioreMark v-if="isPrioreEvent(e)" :size="12" />{{ e.title || "(No title)" }}</b>
+            <i v-if="!isLong(e)" class="mg-dot"></i><span v-if="!isLong(e)" :class="['mg-t', { until: span(e).s < x.d }]">{{ timeOn(e, x.d) }}</span><b dir="auto"><PrioreMark v-if="isPrioreEvent(e)" :size="12" />{{ e.title || "(No title)" }}</b>
           </button>
           <button v-if="x.more" type="button" class="mg-more" :aria-label="`${x.more} more on ${new Date(x.d).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}: open the day`" @click.stop="emit('more', x.d)" @pointerdown.stop>{{ x.more }} more</button>
         </template>
