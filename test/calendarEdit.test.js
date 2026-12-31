@@ -17,7 +17,7 @@ globalThis.removeEventListener ??= () => {};
 globalThis.document = { hidden: false, addEventListener() {}, removeEventListener() {}, documentElement: { classList: { toggle() {} } } };
 globalThis.window ??= globalThis;
 globalThis.location ??= { origin: "http://x", hash: "", pathname: "/" };
-const { shiftEvent } = await import("../src/lib/calendarMove.js");
+const { shiftEvent } = await import("../src/lib/calendarMove.js"), { eventMaker } = await import("../src/lib/createEvent.js");
 
 const lookup = (h, o, cb) => cb(Object.assign(new Error("no"), { code: "ENOTFOUND" }));
 const DAY = 86400_000, at = (Math.floor(Date.now() / DAY) + 1) * DAY + 9 * 3600_000, HOUR = 3600_000;
@@ -29,17 +29,18 @@ const event = (...more) => file("BEGIN:VEVENT", "UID:x", `DTSTART:${st(at)}`, `D
 // "cut" (nothing done, no answer), "done" (done, no answer), a number (that answer, nothing done), or
 // ["done", number] (done, with that answer). "page" for a number: a 200 with a web page, as something in between gives; "empty": a 200 with nothing.
 // etags: "none" or "same" (every version has the same one). rewrite(text): how it writes down what it is sent.
-async function world(t, first = event()) {
+// "down", "late", "locked": no connection, no answer in time, a saved password that can't be opened (direct only).
+// direct: asked without a network in between, which is much quicker.
+async function world(t, first = event(), direct = false) {
   const store = new Map([["/w/x.ics", { etag: '"1"', data: first }]]), log = [], w = { store, log, fail: () => null, mark: (e) => e };
   let n = 1;
-  const srv = http.createServer((q, res) => {
-    let body = "";
-    q.on("data", (d) => (body += d)); q.on("end", () => {
+  // What it answers: { code, head, text }, or null for none.
+  const answer = (q, body) => {
       log.push(`${q.method} ${q.url}`);
-      const say = (code, head = {}, text = "") => { res.writeHead(code, head); res.end(text); };
+      const say = (code, head = {}, text = "") => ({ code, head, text });
       if (q.method === "REPORT") return say(207, {}, `<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">${[...store].filter(([p]) => p.startsWith(q.url)).map(([p, o]) => `<d:response><d:href>${p}</d:href><d:propstat><d:prop><d:getetag>${o.etag.replace(/"/g, "&quot;")}</d:getetag><c:calendar-data>${o.data.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</c:calendar-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>`).join("")}</d:multistatus>`);
       const how = w.fail(q.method, q.url), done = Array.isArray(how) || how === "done", have = store.get(q.url);
-      if (how === "cut") return res.destroy();
+      if (how === "cut") return null;
       const reply = (code) => (code === "page" ? say(200, { "content-type": "text/html" }, "<html>Sign in to the network</html>") : say(code === "empty" ? 200 : code));
       if (typeof how === "number" || how === "page" || how === "empty") return reply(how);
       let code = 405, head = {}, text = "";
@@ -48,17 +49,27 @@ async function world(t, first = event()) {
       else if ((q.headers["if-none-match"] === "*" && have) || (im && have && im !== have.etag)) code = 412;
       else if (q.method === "PUT") { store.set(q.url, { etag: `"${++n}"`, data: w.rewrite ? w.rewrite(body) : body }); code = 201; }
       else if (q.method === "DELETE") { code = have ? 204 : 404; store.delete(q.url); }
-      if (how === "done") return res.destroy();
+      if (how === "done") return null;
       if (done) return reply(how[1]);
       if (w.etags === "none") head = {}; else if (w.etags === "same" && head.etag) head = { etag: '"1"' };
       if (w.bare && q.method !== "GET" && code < 300) code = 200;
-      say(code, head, text);
-    });
+      return say(code, head, text);
+  };
+  const srv = http.createServer((q, res) => {
+    let body = "";
+    q.on("data", (d) => (body += d)); q.on("end", () => { const a = answer(q, body); if (!a) return res.destroy(); res.writeHead(a.code, a.head); res.end(a.text); });
   });
+  const GONE = { down: { code: "ECONNREFUSED" }, late: {}, locked: { status: 401, login: true, reason: "locked" } };
+  const request = async (url, o) => {
+    const q = { method: o.method, url: new URL(url).pathname, headers: o.headers ?? {} }, how = w.fail(q.method, q.url);
+    if (GONE[how]) throw Object.assign(new Error("didn't answer in time"), GONE[how]);
+    const was = w.fail; w.fail = () => how; // (asked once)
+    try { const a = answer(q, o.body ?? ""); if (!a) throw new Error("socket hang up"); return { status: a.code, url, headers: a.head, body: Buffer.from(a.text) }; } finally { w.fail = was; }
+  };
   await new Promise((r) => srv.listen(0, "127.0.0.1", r));
   const base = `http://127.0.0.1:${srv.address().port}`, dir = fs.mkdtempSync(path.join(os.tmpdir(), "calendar-edit-"));
   fs.writeFileSync(path.join(dir, "calendar.json"), JSON.stringify({ holidaysChosen: true, sources: ["w", "a", "c"].map((id) => ({ id, kind: "dav", name: id, color: 0, url: `${base}/${id}/`, dav: { server: null, user: "u", pass: "p" } })) }));
-  const routes = createCalendar(dir, { dockerHost: "", lookup });
+  const routes = createCalendar(dir, { dockerHost: "", lookup, ...(direct ? { request } : {}) });
   w.call = async (method, body, p = "event", query = "") => {
     let out;
     const req = Object.assign(Readable.from([JSON.stringify(body ?? {})]), { headers: {}, user: { id: "me", admin: true } });
@@ -131,7 +142,9 @@ test("a move or a split that got halfway: another change clears what it left, an
     const [p, f] = [...w.store].find(([x]) => !isOld(x));
     if (changed) w.store.set(p, { etag: '"77"', data: f.data.replace("SUMMARY:New", "SUMMARY:Theirs").replace(/LAST-MODIFIED:.*/, "LAST-MODIFIED:20290101T000000Z") });
     const r = await w.edit(e, then);
-    if (changed) assert.deepEqual([r.body.error, w.store.get(p)?.data.includes("Theirs"), w.store.has("/w/x.ics")], ["twice", true, true], name);
+    // (the copy this change would write to itself: not saved; any other: saved, and told)
+    const own = half.to ? !!then.to : then.scope === "following";
+    if (changed) assert.deepEqual([own ? r.body.error : r.body.twice, w.store.get(p)?.data.includes("Theirs"), w.store.has("/w/x.ics")], [own ? "twice" : true, true, own || !then.to], name);
     else assert.deepEqual([r.status, w.times().length], [200, 6], name);
     // (told once more, as this change can't take it away)
     if (!changed && then.title === "Other" && then.scope !== "following" && !(half.to && then.to)) {
@@ -139,9 +152,9 @@ test("a move or a split that got halfway: another change clears what it left, an
       v.fail = stuck.a; await v.edit(g, half);
       const left = [...v.store.keys()].find((x) => !isOld(x));
       v.fail = (m, x) => (m === "DELETE" && x === left ? 500 : null);
-      for (let i = 0; i < 2; i++) assert.equal((await v.edit(g, then)).body.error, "twice", name);
+      for (let i = 0; i < 2; i++) assert.deepEqual([(await v.edit(g, then)).body.twice, v.times().filter((x) => x[2] === "Other").length > 0], [true, true], name);
       v.fail = () => null;
-      assert.deepEqual([(await v.edit(g, then)).status, v.times().length], [200, 6], name);
+      assert.deepEqual([(await v.edit(g, then)).body.twice, v.times().length], [undefined, 6], name);
     }
   }
 });
@@ -269,7 +282,7 @@ test("every step of a move, a split and a delete, with every kind of answer: not
       return n === 10;
     },
     after(w, name) { assert.equal(w.times().length, left, name); } });
-  const w = await world(t, series), first = (await w.list())[4];
+  const w = await world(t, series, true), first = (await w.list())[4];
   let runs = 0;
   for (const [what, op] of Object.entries({ move: moved, split, "delete one": gone("one", 9), "delete following": gone("following", 4), "delete all": gone("all", 0) })) for (const rewrite of [null, ownWay]) for (const again of ["New", "Other"]) {
     const plans = [];
@@ -302,7 +315,7 @@ test("every step of a move, a split and a delete, with every kind of answer: not
 test("two devices, lost answers and changing choices, at random: nothing lost, doubled, written over or falsely said saved", async (t) => {
   let seed = Number(process.env.EDIT_SEED ?? 7);
   const rnd = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor((seed / 2147483648) * n); }, any = (l) => l[rnd(l.length)];
-  const w = await world(t), base = new URL((await w.list())[0].ref.href).origin, found = { lost: [], doubled: [], overwritten: [], "falsely saved": [] };
+  const w = await world(t, event(), true), base = new URL((await w.list())[0].ref.href).origin, found = { lost: [], doubled: [], overwritten: [], "falsely saved": [], "refused for another's sake": [] };
   const faults = ["cut", "done", "page", "empty", ["done", "empty"], 500, 412, ["done", "page"], ["done", 500], ["done", 412], ["done", 404]], seen = { saved: 0, refused: 0 };
   for (let run = 0; run < Number(process.env.EDIT_RUNS ?? 400); run++) {
     Object.assign(w, { form: `f${run}`, rewrite: any([null, ownWay]), etags: any([null, null, "none", "same"]), fail: () => null });
@@ -310,7 +323,7 @@ test("two devices, lost answers and changing choices, at random: nothing lost, d
     // (one of the events there now, as a screen that has just read them shows it)
     const open = () => { const [p, o] = any([...w.store]), e = any(upcoming(parseIcs(o.data).events, at - DAY, at + 9 * DAY)); return { ...e, src: p[1], uid: parseIcs(o.data).events[0].uid, ref: { href: base + p, etag: w.etags === "same" ? '"1"' : o.etag } }; };
     const marks = [], story = [];
-    let e = open(), told = false, title = 0, wish = null;
+    let e = open(), told = false, title = 0, wish = null, away = null; // (away: a calendar that is down, or refuses, for a while)
     const check = (r) => {
       const hours = w.times().map((x) => x[1]), all = [...w.store.values()].map((o) => o.data).join(), note = (k) => found[k].push(`run ${run} ${w.etags} ${!!w.rewrite}: ${story.join("; ")}`);
       if (new Set(hours).size !== 6) note("lost");
@@ -328,21 +341,70 @@ test("two devices, lost answers and changing choices, at random: nothing lost, d
       }
       if (!wish || rnd(2)) wish = { title: `T${++title}`, ...any([{ scope: "one" }, { scope: "following" }, { scope: "all" }, { to: any(["w", "a", "c"].filter((x) => x !== e.src)) }]) };
       let skip = rnd(6), left = rnd(2) ? 0 : any([1, 1, 2, 99]);
-      const how = any(faults);
+      const how = any(faults), calm = !left;
+      if (!rnd(3)) { away = rnd(3) ? { src: any(["a", "a", "c", "w"]), how: any(["down", "late", "locked", 401, 403, 500]) } : null; story.push(`away: ${JSON.stringify(away)}`); }
+      const file = w.store.get(new URL(e.ref.href).pathname), fresh = w.etags === null && file?.etag === e.ref.etag, there = wish.to ?? e.src;
+      // (a change that only healthy calendars have to do with)
+      const must = calm && fresh && away?.src !== e.src && away?.src !== there && (wish.to ? ![...w.store.keys()].some((p) => p[1] === there) : wish.scope !== "following");
       // (a file that is there is never said not to be: nothing else could tell that one is gone)
-      w.fail = (m) => (!left || skip-- > 0 || (m === "GET" && String(how) === "done,404") ? null : (left--, how));
+      w.fail = (m, p) => p[1] === away?.src ? away.how : (!left || skip-- > 0 || (m === "GET" && String(how) === "done,404") ? null : (left--, how));
       const r = await w.edit(e, wish);
       w.fail = () => null;
       story.push(`${JSON.stringify(wish)} of ${e.src} ${(e.at - at) / DAY}, ${JSON.stringify(how)}: ${r.status} ${JSON.stringify(r.body)}`);
+      told ||= r.body.error === "twice" || !!r.body.twice;
       check(r);
       seen[r.status === 200 ? "saved" : "refused"]++;
-      told ||= r.body.error === "twice";
+      if (must && r.status !== 200) found["refused for another's sake"].push(`run ${run}: ${story.join("; ")}`);
       if (!rnd(4)) { e = open(); wish = null; story.push("opened again"); if (w.times().length > 6) told = true; } // (it shows them twice)
     }
   }
   if (process.env.EDIT_RUNS) console.log(seen, Object.entries(found).map(([k, l]) => `${k}: ${l.length}`).join(", "));
   assert.deepEqual(Object.entries(found).filter(([, l]) => l.length).map(([k, l]) => `${k} x${l.length}: ${l[0]}`), []);
   assert.ok(seen.saved > 100 && seen.refused > 100);
+});
+
+test("a calendar that is down, or refuses, stops no change in another one, and is only told of when a copy may be there", async (t) => {
+  for (const how of ["down", "locked", 401, "late", 403]) for (const then of [{ title: "Here" }, { to: "c", title: "Here" }]) {
+    const w = await world(t, event(), true), [e] = await w.list(), name = JSON.stringify([how, then]), maybe = how === "late" || how === 403;
+    w.fail = (m, p) => (p.startsWith("/a/") ? how : null);
+    assert.equal((await w.edit(e, { to: "a" })).body.at, maybe ? "maybe" : "old", name);
+    const r = await w.edit(e, then);
+    assert.deepEqual([r.status, !!r.body.twice, w.times().map((x) => x[2])], [200, maybe, ["Here"]], name);
+  }
+  // the copy got there, and its calendar went away: told with every change until it is back, then cleared away
+  const w = await world(t, event(), true), [e] = await w.list(), again = () => { const o = w.store.get("/w/x.ics"); return { ...e, ref: { ...e.ref, etag: o.etag } }; };
+  w.fail = (m, p) => (m === "DELETE" ? 500 : null);
+  assert.equal((await w.edit(e, { to: "a" })).body.at, "both");
+  w.fail = (m, p) => (p.startsWith("/a/") ? "down" : null);
+  for (const title of ["One", "Two"]) assert.deepEqual((await w.edit(again(), { title })).body, { ok: true, twice: true });
+  w.fail = () => null;
+  assert.deepEqual([(await w.edit(again(), { title: "Three" })).body, w.times()], [{ ok: true }, [["w", 0, "Three"]]]);
+});
+
+test("a new event whose answer was lost, changed on another device since: nothing of theirs is written over", async (t) => {
+  const w = await world(t, event(), true), real = globalThis.fetch, line = (l) => (d) => d.replace("END:VEVENT", `${l}\r\nEND:VEVENT`);
+  let lost = false;
+  globalThis.fetch = async (u, o) => {
+    const [, p, query] = /api\/calendar\/(\w+)(.*)$/.exec(u), r = await w.call(o.method ?? "GET", o.body && JSON.parse(o.body), p, query);
+    if (lost) throw new TypeError("fetch failed");
+    return new Response(JSON.stringify(r.body), { status: r.status });
+  };
+  t.after(() => { globalThis.fetch = real; });
+  const timed = { at, end: at + HOUR, allDay: false }, days = { allDay: true, day: "2027-03-01", endDay: "2027-03-02" };
+  const forms = [timed, days, { ...timed, repeat: "weekly", tz: "Europe/Amsterdam" }, { ...timed, zone: "America/New_York", url: "https://x.test/a", color: "Red", alarms: [30, 10], guests: [{ email: "B@x.test" }, { email: "a@x.test", name: "A" }] }];
+  const theirs = { nothing: null, end: (d) => d.replace(/DTEND([^:]*):(\d{4})/, "DTEND$1:2028"), repeat: (d) => (/RRULE/.test(d) ? d.replace(/RRULE:.*/, "RRULE:FREQ=DAILY") : line("RRULE:FREQ=DAILY;COUNT=3")(d)), every: (d) => (/RRULE/.test(d) ? d.replace(/RRULE:.*/, "RRULE:FREQ=WEEKLY;INTERVAL=2") : line("RRULE:FREQ=DAILY;INTERVAL=2")(d)),
+    title: (d) => d.replace("SUMMARY:Mine", "SUMMARY:Theirs"), link: (d) => line("URL:https://x.test/theirs")(d.replace(/URL:.*\r\n/, "")), color: (d) => line("COLOR:blue")(d.replace(/COLOR:.*\r\n/, "")), reminder: (d) => line("BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT5M\r\nDESCRIPTION:x\r\nEND:VALARM")(d), guest: line("ATTENDEE:mailto:c@x.test") };
+  for (const form of forms) for (const [what, change] of Object.entries(theirs)) {
+    const add = eventMaker(), body = { src: "w", tz: "UTC", title: "Mine", where: "", notes: "", repeat: "none", ...form }, name = JSON.stringify([form, what]);
+    w.store.clear(); lost = true;
+    await assert.rejects(add(body), TypeError);
+    lost = false;
+    const [[p, o]] = w.store, data = change ? change(o.data) : o.data;
+    if (change) { assert.notEqual(data, o.data, name); w.store.set(p, { etag: `"${what}"`, data }); }
+    const r = await add({ ...body, title: "Later" }).catch((e) => e.data?.error ?? e);
+    if (change) assert.deepEqual([r, w.store.get(p).data], ["changed", data], name);
+    else assert.deepEqual([!!r.uid, w.store.size, w.store.get(p).data.includes("SUMMARY:Later")], [true, 1, true], `${name} ${r}`);
+  }
 });
 
 test("an empty answer proves nothing: another device's change in between isn't told as this one, a server's own moments are no trouble", async (t) => {

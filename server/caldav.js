@@ -242,7 +242,7 @@ async function one(request, url, method, body, headers, creds, opts) {
   const r = await request(url, { method, body, headers, keys: auth(creds?.user, creds?.pass), hops: 0, time: 30_000, ...opts });
   // (the same event is there already, under another file name)
   if ((r.status === 409 || r.status === 403) && String(r.body ?? "").includes("no-uid-conflict")) throw Object.assign(new Error("it is there already"), { status: 412, changed: true, uid: true });
-  if (r.status === 401 || r.status === 403) throw login();
+  if (r.status === 401 || r.status === 403) throw Object.assign(login(), { unread: r.status === 401 }); // (unread: turned away before it was looked at)
   if (r.status === 412) throw Object.assign(new Error("it changed"), { status: 412, changed: true });
   if (r.status === 404 || r.status === 410) throw Object.assign(new Error("not there"), { status: r.status, notFound: true });
   if (r.status < 200 || r.status >= 300) throw Object.assign(new Error(`answered ${r.status}`), { status: r.status });

@@ -1,5 +1,6 @@
-import { call, whyNot } from "../core/server.js";
+import { whyNot } from "../core/server.js";
 import { addDays, dayKey, fromKey, span, startOfDay } from "./calendar.js";
+import { sendChange } from "./createEvent.js";
 import { changeTask } from "./priore.js";
 
 // Moving an event to another day by dragging it. What can move: an event on a calendar the app writes to, and a Priore
@@ -32,8 +33,8 @@ export async function shiftEvent(ev, days, sources) {
   }
   try {
     const when = ev.allDay ? { allDay: true, day: ev.day, endDay: ev.endDay } : { allDay: false, at: ev.at, end: ev.end };
-    await call("calendar/event", { method: "PUT", body: { src: ev.src, ref: ev.ref, uid: ev.uid, rid: ev.rid, scope: ev.rep ? "one" : "all", repeat: "keep",
-      tz: Intl.DateTimeFormat().resolvedOptions().timeZone, title: ev.title ?? "", where: ev.where ?? "", notes: ev.notes ?? "", ...when } });
+    await sendChange({ src: ev.src, ref: ev.ref, uid: ev.uid, rid: ev.rid, scope: ev.rep ? "one" : "all", repeat: "keep",
+      tz: Intl.DateTimeFormat().resolvedOptions().timeZone, title: ev.title ?? "", where: ev.where ?? "", notes: ev.notes ?? "", ...when });
   } catch (err) {
     Object.assign(ev, was);
     throw Object.assign(new Error(WHY[err.data?.error] ?? whyNot(err)));

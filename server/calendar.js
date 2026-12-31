@@ -140,7 +140,7 @@ const PRI_RANK = { urgent: 0, high: 1, medium: 2, low: 3 };
 
 export function createCalendar(dir, opts = {}) {
   const sourceMs = opts.sourceMs ?? SOURCE_MS, linkMs = opts.linkMs ?? LINK_MS; // tests make them short
-  const { check, get, request } = guard(opts);
+  const net = guard(opts), { check, get } = net, request = opts.request ?? net.request; // (opts.request: a test's own calendar server)
   const file = (u) => path.join(dir, u === "me" ? "calendar.json" : `calendar-${u}.json`);
   // CalDAV passwords and Priore keys are kept encrypted in the file (secrets.js), and plain only while in use here.
   const box = secretBox(dir);
@@ -726,7 +726,8 @@ export function createCalendar(dir, opts = {}) {
   // ---- Changing a file on a calendar server without losing an event ----
   // A request whose answer never came (or came from a proxy that got none) may have been done all the same.
   const unclear = (e) => !e.blocked && (!e.status || e.status === 502 || e.status === 504);
-  const unsent = (e) => !!e.blocked || e.reason === "locked"; // (refused here, before anything was sent)
+  // Nothing can have been done: refused here before anything was sent, no connection, or the password turned away.
+  const unsent = (e) => !!e.blocked || e.reason === "locked" || !!e.unread || /^(ECONNREFUSED|ENOTFOUND|EAI_AGAIN|EHOSTUNREACH|ENETUNREACH)$/.test(e.code ?? "");
   const missing = (e) => !!e.notFound || e.status === 404 || e.status === 410;
   // A server, or something in front of it (a sign-in page, a proxy), can also answer "200" with a page and have done
   // nothing. So what a file holds is only believed from a calendar, and `odd` is told apart from "not there".
@@ -760,8 +761,8 @@ export function createCalendar(dir, opts = {}) {
     return true;
   }
   // What a file holds now: { etag, data }, { gone: true }, or { error } when that can't be told.
-  const look = async (src, href) => {
-    try { return await getFile(src, href, { time: 10_000 }); }
+  const look = async (src, href, time = 10_000) => {
+    try { return await getFile(src, href, { time }); }
     catch (e) { return missing(e) ? { gone: true } : { error: e }; }
   };
   // The moment a change is made, as it is written into the event: no two changes made here have the same second, so a
@@ -777,19 +778,19 @@ export function createCalendar(dir, opts = {}) {
     const creds = credsOf(src), ask = () => putObject(request, href, text, etag, creds, tls(src));
     let lost = false, empty = false, e;
     try {
-      const r = await ask().catch((x) => { if (!unclear(x)) throw x; lost = true; return ask(); });
+      const r = await ask().catch((x) => { if (!unclear(x)) throw x; lost = !unsent(x); return ask(); });
       if (proves(r)) return { was: false, etag: r.etag };
       empty = !r.body?.length;
       e = odd();
     } catch (x) { e = x; }
-    const now = unsent(e) ? {} : await look(src, href), has = now.data != null;
+    const never = !lost && unsent(e), now = never ? {} : await look(src, href), has = now.data != null;
     if (has && sameText(now.data, text)) return { was: !lost && !!e.status };
     const asItWas = etag === null ? now.gone : has && old !== null && sameText(now.data, old);
     // (a bare "OK", and all that this changed is there, though the server left out other lines, or put its own moment in)
     if (empty && has && !asItWas && showsChange(now.data, text, base || text)) return { was: false };
     // (or it wrote the event down with other words: its times are those sent, and it carries this change's own moment)
     if (has && base !== null && (lost || !e.changed) && savedAs(now.data, text, base)) return { was: false };
-    throw Object.assign(e, { there: has ? now : null, untouched: unsent(e) || (!lost && !!(asItWas || (e.changed && has))) });
+    throw Object.assign(e, { there: has ? now : null, untouched: never || (!lost && !!(asItWas || (e.changed && has))) });
   }
   // Takes a file away, asked and looked after in the same way. On the error: `gone`, it wasn't there to begin with;
   // `still`: the server clearly didn't do it, and has the event (uid).
@@ -797,10 +798,10 @@ export function createCalendar(dir, opts = {}) {
     const creds = credsOf(src), ask = () => deleteObject(request, href, etag, creds, tls(src));
     let lost = false, e;
     try {
-      if (proves(await ask().catch((x) => { if (!unclear(x)) throw x; lost = true; return ask(); }))) return;
+      if (proves(await ask().catch((x) => { if (!unclear(x)) throw x; lost = !unsent(x); return ask(); }))) return;
       e = odd();
     } catch (x) { e = x; }
-    const now = unsent(e) ? {} : await look(src, href);
+    const now = !lost && unsent(e) ? {} : await look(src, href);
     if (now.gone && (lost || !missing(e))) return;
     throw Object.assign(e, { gone: !!now.gone, still: !lost && now.data != null && holds(now.data, uid) });
   }
@@ -832,28 +833,31 @@ export function createCalendar(dir, opts = {}) {
   // The last change tried on each file, kept for a while: its answer can get lost, and the person presses Save again with
   // the event as it was before. The very same change is then only finished, and any other one is refused by the file's
   // version, as always. What a try may have left besides that file (a copy in another calendar, a series that goes on) is
-  // `left`: a later change of the same event clears it away, or says that it is there twice.
+  // `left`: a later change of the same event clears it away, or says that it may be there twice.
   // `[user, calendar, file]` → { wish, ref, before, want, left, answer }: the change asked for, the version and the text it
   // was made from, and the files as it leaves them: { src, href, texts (the last one, or an earlier try's), etag?, split? },
   // or no texts for one that goes.
   const tries = new Map(), turns = new Map();
   // Whether a file is exactly as a try left it: that version, or (when none is known) that text, with its moment.
   const asLeft = (f, now, texts = f.texts) => now.data != null && (f.etag && now.etag ? sameVersion(f.etag, now.etag) : texts.some((t) => sameWriting(now.data, t)));
-  const lookAt = async (u, f) => {
-    const { src } = findSrc(u, f.src), now = !src || !f.href ? { gone: true } : await look(src, f.href);
-    if (now.error) throw now.error;
-    return now;
-  };
-  const twice = () => Object.assign(new Error("an earlier try left it twice"), { twice: true });
+  const lookAt = async (u, f, time) => { const { src } = findSrc(u, f.src); return !src || !f.href ? { gone: true } : look(src, f.href, time); };
+  const sure = (now) => { if (now.error) throw now.error; return now; };
+  // Once a change is saved: takes away what earlier tries left. `twice` in the answer: something is (or may be) there still.
+  // What can't be looked at or taken away now waits for the next change; what was changed elsewhere since is theirs.
   async function clearLeft(u, t) {
-    while (t.left.length) {
-      const f = t.left[0], now = await lookAt(u, f);
-      if (!now.gone) {
-        if (!asLeft(f, now)) { t.left.shift(); throw twice(); } // (changed elsewhere since: theirs, and said once)
-        await dropFile(findSrc(u, f.src).src, f.href, now.etag, f.uid).catch((e) => { if (!e.gone) throw twice(); });
+    const stays = [];
+    let twice = false;
+    await Promise.all(t.left.map(async (f) => {
+      const now = await lookAt(u, f, 4000);
+      if (now.gone) return;
+      if (now.error || asLeft(f, now)) {
+        if (!now.error && await dropFile(findSrc(u, f.src).src, f.href, now.etag, f.uid).then(() => true, (e) => e.gone)) return;
+        stays.push(f);
       }
-      t.left.shift();
-    }
+      twice = true;
+    }));
+    t.left = stays;
+    return twice ? { twice } : {};
   }
   // One change of a file at a time: a form that got no answer in time can ask again while the first is still at it.
   async function inTurn(k, work) {
@@ -1279,7 +1283,8 @@ export function createCalendar(dir, opts = {}) {
     // to: another of the person's calendars it moves to (any CalDAV one, on this server or another), with its changes:
     // the whole event, every time of a series.
     // The very same request again (its answer was lost): saved, when the files are still as it left them. `tried` with
-    // "changed": an earlier try from the same version may be what changed it. "twice": one left the event in two places.
+    // "changed": an earlier try from the same version may be what changed it. "twice": one left the event in two places, and
+    // the copy this one would write to was changed since. `twice` with "ok": saved, and an earlier try's copy may be there.
     "PUT /api/calendar/event": async (req, res, url, send) => {
       const b = await bodyJson(req, 100_000), u = req.user.id;
       const { src } = findSrc(u, String(b?.src ?? ""));
@@ -1298,24 +1303,24 @@ export function createCalendar(dir, opts = {}) {
           const answer = (x) => { stale(u, src.id); done(u, to ?? src, res, send, x); };
           if (t?.wish === wish) {
             let all = true;
-            for (const f of t.want) { const there = await lookAt(u, f); all &&= f.texts ? asLeft(f, there, f.texts.slice(-1)) : !!there.gone; }
-            if (all) { t.left = t.left.filter((f) => !t.want.includes(f)); await clearLeft(u, t); return answer(t.answer); }
+            for (const f of t.want) { const there = sure(await lookAt(u, f)); all &&= f.texts ? asLeft(f, there, f.texts.slice(-1)) : !!there.gone; }
+            if (all) { t.left = t.left.filter((f) => !t.want.includes(f)); return answer({ ...t.answer, ...(await clearLeft(u, t)) }); }
           }
           const now = await getFile(src, href).catch((err) => { throw missing(err) ? Object.assign(err, { tried }) : err; });
           if (ref && now.etag && !sameVersion(now.etag, ref)) throw Object.assign(new Error("it changed"), { changed: true, tried });
           const etag = ref || now.etag || null;
           const out = changeEvent(now.data, { uid: b.uid ? str(b.uid, 1000) : undefined, rid: ridOf(b), scope: to ? "all" : scopeOf(b), e, repeat, tz: str(b.tz, 64), now: moment() });
           const next = out.next ? newHref(src, out.next.uid) : null, there = to?.id ?? src.id;
-          // What an earlier try left goes only once this one is written. (a series that goes on from a time: only while this
-          // file is still whole, or it has the only copy of its times)
-          const left = [];
+          // What an earlier try left goes only once this one is written, so a calendar that doesn't answer now is in nobody's
+          // way. (a series that goes on from a time: only while this file is still whole, or it has the only copy of its times)
+          const left = (t?.left ?? []).filter((f) => !f.split || sameText(now.data, t.before));
+          const to1 = left.findIndex((f) => f.src === there && (to ? !f.split : f.href === next));
           let mine = null; // (the one this change writes to itself)
-          for (const f of t?.left ?? []) {
-            if (f.split && !sameText(now.data, t.before)) continue;
-            const at = await lookAt(u, f);
-            if (at.gone) continue;
-            if (!asLeft(f, at)) { t.left = t.left.filter((x) => x !== f); throw twice(); }
-            if (f.src === there && (to ? !f.split : f.href === next)) mine = { f, at }; else left.push(f);
+          if (to1 >= 0) {
+            const [f] = left.splice(to1, 1), at = await lookAt(u, f);
+            if (at.error) throw Object.assign(at.error, { at: to ? "maybe" : "twice" });
+            if (!at.gone && !asLeft(f, at)) { t.left = t.left.filter((x) => x !== f); throw Object.assign(new Error("an earlier try left it twice"), { twice: true }); }
+            if (!at.gone) mine = { f, at };
           }
           const same = !!mine && t.wish === wish && asLeft(mine.f, mine.at, mine.f.texts.slice(-1));
           const text = out.next?.text ?? out.text, known = (x) => (x?.etag && !sameVersion(x.etag, etag) ? x.etag : null); // (a version that changes with the file)
@@ -1344,10 +1349,13 @@ export function createCalendar(dir, opts = {}) {
                 throw undone ? err : Object.assign(err, { at: "twice" });
               }
             }
-            change.left = left;
-            await clearLeft(u, change);
-          } catch (err) { unsure(u, src, ...(to ? [to] : [])); throw err; }
-          answer(change.answer);
+          } catch (err) {
+            if (!err.at || err.at === "old") change.left = left; // (nothing of this one stayed)
+            unsure(u, src, ...(to ? [to] : []));
+            throw err;
+          }
+          change.left = left;
+          answer({ ...change.answer, ...(await clearLeft(u, change)) });
         });
       } catch (err) { writeErr(res, send, err); }
     },
