@@ -643,13 +643,15 @@ async function sameLineEachWeek(b) {
 }
 
 // A server of its own for a part that saves: Calendar with throw-away data, and one calendar with one event on the 14th that
-// can be changed, on a small CalDAV server here. → { url, file: () → what is saved, slow(ms): how long it takes to read, stop }
+// can be changed, on a small CalDAV server here. → { url, file: () → what is saved, slow(ms): how long it takes to read,
+// fail(on): whether reading it fails, elsewhere(title): the event gets another title on another device, stop }
 async function ownServer() {
   const { start } = await import("../test/server.js"), ends = [], d = new Date(new Date().getFullYear(), new Date().getMonth(), 14, 9);
   const stamp = (t) => new Date(t).toISOString().replace(/[-:]|\.\d+/g, "");
-  let n = 1, late = 0, text = ["BEGIN:VCALENDAR", "VERSION:2.0", "BEGIN:VEVENT", "UID:one", `DTSTART:${stamp(d)}`, `DTEND:${stamp(+d + H)}`, "SUMMARY:Dentist", "END:VEVENT", "END:VCALENDAR", ""].join("\r\n");
+  let n = 1, late = 0, broken = false, text = ["BEGIN:VCALENDAR", "VERSION:2.0", "BEGIN:VEVENT", "UID:one", `DTSTART:${stamp(d)}`, `DTEND:${stamp(+d + H)}`, "SUMMARY:Dentist", "END:VEVENT", "END:VCALENDAR", ""].join("\r\n");
   const dav = http.createServer((q, r) => { let body = ""; q.on("data", (x) => (body += x)); q.on("end", () => {
     const say = (code, out = "") => { r.writeHead(code, { etag: `"${n}"` }); r.end(out); };
+    if (q.method === "REPORT" && broken) return say(500);
     if (q.method === "REPORT") return setTimeout(() => say(207, `<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:response><d:href>/w/one.ics</d:href><d:propstat><d:prop><d:getetag>"${n}"</d:getetag><c:calendar-data>${text}</c:calendar-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>`), late);
     if (q.url !== "/w/one.ics") return say(404);
     if (q.method === "GET") return say(200, text);
@@ -661,7 +663,8 @@ async function ownServer() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cal-smoke-"));
   fs.writeFileSync(path.join(dir, "calendar.json"), JSON.stringify({ holidaysChosen: true, sources: [{ id: "own", kind: "dav", name: "Own", color: 9, hidden: false, writable: true, url: `http://127.0.0.1:${dav.address().port}/w/`, dav: { server: null, user: "u", pass: "p" } }] }));
   const s = await start({ after: (end) => ends.push(end) }, { AUTH: "off" }, dir);
-  return { url: `http://127.0.0.1:${s.port}/`, file: () => text, slow: (ms) => (late = ms), stop: async () => { await s.stop(); ends.forEach((end) => end()); dav.close(); dav.closeAllConnections(); fs.rmSync(dir, { recursive: true, force: true }); } };
+  return { url: `http://127.0.0.1:${s.port}/`, file: () => text, slow: (ms) => (late = ms), fail: (on) => (broken = on),
+    elsewhere: (title) => { text = text.replace(/SUMMARY:.*/, `SUMMARY:${title}`); n++; }, stop: async () => { await s.stop(); ends.forEach((end) => end()); dav.close(); dav.closeAllConnections(); fs.rmSync(dir, { recursive: true, force: true }); } };
 }
 
 // R: after changing an event and pressing Save, the event stays open, showing it as it is now (it closed before), and the
@@ -702,14 +705,44 @@ async function changeHolds(p, name, own) {
     res(text === now, `${name}: the changed event stays as it is now when ${what} (${text})`);
   }
   await p.keyboard.press("Escape"); await panel.waitFor({ state: "detached" }); await rest(p);
-  const from = await bar().first().boundingBox(), to = await p.locator(".cal-view .mg-day:not(.out)").nth(15).boundingBox();
-  await p.evaluate(() => { const saw = (window.daysSeen = new Set()); (function look() { saw.add([...document.querySelectorAll(".cal-view .mg-ev:not(.day-ghost)")].filter((e) => /Dentist/.test(e.textContent)).map((e) => new Date(+e.closest(".mg-day").dataset.day).getDate()).join(" and ")); requestAnimationFrame(look); })(); });
-  own.slow(1800);
-  await p.mouse.move(from.x + 20, from.y + 6); await p.mouse.down(); await p.mouse.move(from.x + 40, from.y + 20, { steps: 4 }); await p.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 6 }); await p.mouse.up();
-  const read = p.waitForResponse(async (r) => url.test(r.url()) && (await r.json().catch(() => ({}))).pending?.length === 0, { timeout: 15000 });
-  await read; await rest(p); own.slow(0);
-  const days = await p.evaluate(() => [...window.daysSeen]);
-  res(days.join() === "14,16", `${name}: an event dragged to another day goes there once and stays, while its calendar server is slow (on day ${days.join(", then ")})`);
+  // what the month says, frame by frame, each time it changes: "14 Dentist" (so going back to a day shows as well)
+  const watch = () => p.evaluate(() => { const saw = (window.barsSeen = []); (function look() { if (window.barsSeen !== saw) return; const now = [...document.querySelectorAll(".cal-view .mg-ev:not(.day-ghost)")].filter((e) => /Dentist/.test(e.textContent)).map((e) => `${new Date(+e.closest(".mg-day").dataset.day).getDate()} ${/Dentist[^\n]*/.exec(e.textContent)[0].trim()}`).join(" and "); if (saw.at(-1) !== now) saw.push(now); requestAnimationFrame(look); })(); });
+  const seen = () => p.evaluate(() => window.barsSeen);
+  const answer = (ok, ms = 15000) => p.waitForResponse(async (r) => url.test(r.url()) && ok(await r.json().catch(() => ({}))), { timeout: ms }).catch(() => null); // (none: the checks say what shows then)
+  const isRead = (r) => r.pending?.length === 0 && r.failed?.length === 0, isFailed = (r) => r.failed?.some((f) => f.id === "own");
+  const drag = async (day) => {
+    const from = await bar().first().boundingBox(), to = await p.locator(".cal-view .mg-day:not(.out)").nth(day - 1).boundingBox();
+    await p.mouse.move(from.x + 20, from.y + 6); await p.mouse.down(); await p.mouse.move(from.x + 40, from.y + 20, { steps: 4 }); await p.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 6 }); await p.mouse.up();
+  };
+  // (over 8 seconds: the server gives up waiting for that read, and asks again)
+  for (const [a, b, ms] of [[14, 16, 1800], [16, 18, 9500]]) {
+    await watch(); own.slow(ms);
+    const read = answer(isRead, 30000); await drag(b); await read; await rest(p); own.slow(0);
+    const days = (await seen()).map((x) => x.replace(/ Dentist, later/g, ""));
+    res(days.join() === `${a},${b}`, `${name}: an event dragged to another day goes there once and stays, while its calendar server takes ${ms / 1000} s (on day ${days.join(", then ")})`);
+  }
+  // reading fails: the open panel and the month keep what was saved, until the calendar is read
+  const now = "Dentist, saved";
+  await bar().first().click(); await panel.locator(".cp-main", { hasText: "Change" }).click(); await panel.locator("input").first().fill(now);
+  own.fail(true);
+  let failed = answer(isFailed, 5000);
+  await panel.locator("button", { hasText: /^Save$/ }).first().click(); await panel.locator("h2", { hasText: now }).waitFor();
+  await failed; await p.waitForTimeout(1000); // (time for the event from before to come back)
+  const text = (await panel.locator("h2").allInnerTexts()).join(), month = (await bar().allInnerTexts()).join();
+  res(text === now && month.includes(now), `${name}: the changed event stays as it is now, in the panel and on the month, while its calendar can't be read (${text}; ${month.replace(/\s+/g, " ")})`);
+  // changed on another device, and the calendar can be read again: that counts
+  own.elsewhere("Dentist, elsewhere"); own.fail(false);
+  await p.waitForTimeout(10_000); // (a calendar is read again when asked for after 10 seconds at the soonest)
+  await p.locator(".cal-refresh, .cal-side-refresh").filter({ visible: true }).first().click();
+  const there = await panel.locator("h2", { hasText: "Dentist, elsewhere" }).waitFor({ timeout: 10000 }).then(() => true, () => false);
+  await rest(p);
+  res(there && (await bar().allInnerTexts()).join().includes("Dentist, elsewhere"), `${name}: and once it is read, it is as it was changed elsewhere`);
+  await p.keyboard.press("Escape"); await panel.waitFor({ state: "detached" }); await rest(p);
+  await watch(); own.fail(true); failed = answer(isFailed, 5000);
+  await drag(20); await failed; await p.waitForTimeout(1000);
+  const days = (await seen()).map((x) => x.replace(/ Dentist, elsewhere/g, ""));
+  res(days.join() === "18,20", `${name}: an event dragged to another day stays there while its calendar can't be read (on day ${days.join(", then ")})`);
+  own.fail(false);
 }
 
 // R: on a phone, after opening New event and closing it, days showed "3 more" or no events at all. The phone's

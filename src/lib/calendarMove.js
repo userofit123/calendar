@@ -2,6 +2,7 @@ import { whyNot } from "../core/server.js";
 import { addDays, dayKey, fromKey, span, startOfDay } from "./calendar.js";
 import { sendChange } from "./createEvent.js";
 import { changeTask } from "./priore.js";
+import { justSaved } from "./reading.js";
 
 // Moving an event to another day by dragging it. What can move: an event on a calendar the app writes to, and a Priore
 // task (its due date, as its panel changes it). (One time of
@@ -28,7 +29,7 @@ export async function shiftEvent(ev, days, sources) {
   Object.assign(ev, { at: by(ev.at), end: by(ev.end) }, ev.day ? { day: dayKey(by(fromKey(ev.day))), endDay: dayKey(by(fromKey(ev.endDay))) } : {});
   const task = prioreId(ev, sources?.find((s) => s.id === ev.src));
   if (task) {
-    try { await changeTask({ src: ev.src }, task, { due: startOfDay(span({ ...ev }).s) }); return; }
+    try { await changeTask({ src: ev.src }, task, { due: startOfDay(span({ ...ev }).s) }); justSaved(ev, { at: ev.at, end: ev.end, day: ev.day, endDay: ev.endDay }); return; }
     catch (err) { Object.assign(ev, was); throw new Error(err.data?.error === "read-only" ? "Priore doesn't let this task's date change." : "Priore isn't answering."); }
   }
   try {

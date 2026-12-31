@@ -36,7 +36,7 @@ export function createCache({ sourceMs, heldMax = HELD_MAX, heldMs = HELD_MS }) 
   // Something on the calendar changed through Calendar: it is read again, but what was read before still shows until
   // the new copy is in (so a list doesn't lose half its events, and its place, for a moment). Its look waits for it.
   // A read already under way asked before the change: its answer no longer counts.
-  const stale = (start) => { for (const [k, c] of kept) if (k.startsWith(start)) { c.at = 0; c.stale = true; c.run = c.job = null; } };
+  const stale = (start) => { for (const [k, c] of kept) if (k.startsWith(start)) { c.at = 0; c.stale = c.changed = true; c.run = c.job = null; } };
 
   // What is kept only to be quick (months other than the home window's, times worked out from a text) is given back:
   // the longest unused first when it is more than HELD_MAX together, and all that wasn't used for HELD_MS.
@@ -81,12 +81,13 @@ export function createCache({ sourceMs, heldMax = HELD_MAX, heldMs = HELD_MS }) 
       // pending until it is in (land() clears this), so a new event shows on this look and not on the one after.
       if (c.value != null) c.stale = true;
       // (one slow answer or one missed connection isn't "Couldn't read" (R): it is asked again at once, and only a
-      // second miss in a row is told; a refusal, like a wrong password, is told at once)
+      // second miss in a row is told; a refusal, like a wrong password, is told at once. After a change made here what is
+      // kept is known to be old, so until the calendar is read it stays listed as pending)
       const land = (value, error) => {
-        if (error && passing(error) && !c.missed) { c.missed = true; c.at = 0; c.error = null; c.stale = false; return; }
+        if (error && passing(error) && !c.missed) { c.missed = true; c.at = 0; c.error = null; c.stale = !!c.changed && c.value != null; return; }
         c.missed = !!error; c.at = Date.now(); c.error = error; c.stale = false;
         if (error) return;
-        c.value = value;
+        c.value = value; c.changed = false;
         if (stretch && kept.get(k) === c) hold(k, sizeOf(value), () => kept.delete(k));
       };
       // One read at a time: one that is slower than sourceMs goes on, and the next look waits for the same one.

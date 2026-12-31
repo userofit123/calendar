@@ -37,7 +37,7 @@ import { giveFocus, keepTab, useFocusBack } from "../../core/focus.js";
 import { animate, movePx, moves, motionMs, EASE } from "../../core/motion.js";
 import { periodName, yearOf, noPlaceText, timeOn, timesOn, hourOpts, addDays, addMonths, startOfDay, startOfWeek, monthDays, dayMap, layoutDay, isLong, span, timeOf, colorOf, sameDay, dayKey, minutesOf, problemText, failedText, searchEvents, byPlace, rangePieces, joinPieces, dayOfSpan, openAt } from "../../lib/calendar.js";
 import { kept, keptJson, keep } from "../../lib/storage.js";
-import { whileReading } from "../../lib/reading.js";
+import { toShow, unread, withSaved } from "../../lib/reading.js";
 
 // The Calendar app: every calendar the person has (server, holidays, links, Priore tasks, other apps) in one place,
 // as a month, a week, a day or a list of what's coming. CalDAV calendars can be written to.
@@ -279,7 +279,7 @@ function useSaved(from, to) {
   if (!c) return;
   offline.value = true;
   if (!sources.value?.length) put(sources, c.sources);
-  if (!fromCache(from, to)) put(events, c.events.filter((e) => { const x = span(e); return x.s < to && x.e > from; }));
+  if (!fromCache(from, to)) put(events, withSaved(c.events).filter((e) => { const x = span(e); return x.s < to && x.e > from; }));
 }
 const savedWhen = computed(() => {
   const at = savedCopy.value?.at;
@@ -304,6 +304,7 @@ async function loadNow(fresh) {
   if (!events.value.length && state.value !== "off") state.value = "wait"; // (the note stays while it is asked again)
   const tz = encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone ?? "");
   for (let round = 0; round < 4; round++) {
+    const sent = performance.now();
     try {
       // (the server reads at most 120 days per ask: a longer list is asked for in pieces)
       const rs = await Promise.all(rangePieces(from, to).map(([a, b]) => call(`calendar/events?from=${a}&to=${b}&tz=${tz}${doneParam()}&wait=${round ? 9000 : 700}${fresh && !round ? "&now" : ""}`)));
@@ -312,10 +313,7 @@ async function loadNow(fresh) {
       let got = rs.length > 1 ? joinPieces(rs.map((x) => x.events)) : r.events;
       // A calendar still being read for these days (a new stretch while scrolling, Priore's tasks most often) isn't in
       // this answer yet: what it showed stays until its new copy is in, so nothing already on screen goes (R)
-      const reading = new Set(rs.flatMap((x) => x.pending ?? []));
-      if (reading.size) {
-        got = whileReading(got, [...events.value, ...(fromCache(from, to) ?? [])].filter((e) => (e.end ?? e.at) >= from && e.at < to), reading);
-      }
+      got = toShow(got, [events.value, fromCache(from, to) ?? []], unread(rs), { from, to, asked: sent });
       put(events, got);
       put(failed, rs.length > 1 ? [...new Map(rs.flatMap((x) => x.failed ?? []).map((f) => [f.id, f])).values()] : r.failed);
       put(sources, r.sources); if (r.off && !offBusy) put(off, r.off); put(pending, [...new Set(rs.flatMap((x) => x.pending ?? []))]); state.value = "ok";
@@ -763,7 +761,7 @@ async function done(changed, made) {
       const last = loading, read = await last;
       if (loading !== last) continue;
       // its calendar not read since the change: what there is, is the event from before it. The one from the form stays
-      if (made.kept && (read !== true || pending.value.includes(made.src) || failedOf({ id: made.src }))) { await new Promise((r) => setTimeout(r, 400)); continue; }
+      if (made.kept && (read !== true || unread([{ pending: pending.value, failed: failed.value }]).has(made.src))) { await new Promise((r) => setTimeout(r, 400)); continue; }
       const e = events.value.filter(fits).sort((a, b) => Math.abs(a.at - made.at) - Math.abs(b.at - made.at))[0];
       if (e) { if (panel.value === shown) panel.value = { mode: "show", ev: e }; return; }
       i++;

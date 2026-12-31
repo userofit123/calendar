@@ -2,11 +2,16 @@ import { markRaw, shallowRef, watch } from "vue";
 import { call, noAnswer, session } from "../core/server.js";
 import { dismissToast, notes, toast } from "../stores/notes.js";
 import { addDays, fromKey } from "./calendar.js";
+import { justSaved } from "./reading.js";
 import { kept } from "./storage.js";
 
 // A change of an event, sent to its calendar. (twice: saved, but a move or split that failed before may have left a copy)
 export async function sendChange(body) {
   const r = await call("calendar/event", { method: "PUT", body });
+  // (one put in another calendar shows there once that one is read)
+  if (!body.to || body.to === body.src) justSaved(body, { title: body.title, where: body.where, notes: body.notes, allDay: body.allDay,
+    ...(body.allDay ? { at: fromKey(body.day), end: fromKey(body.endDay), day: body.day, endDay: body.endDay } : { at: body.at, end: body.end, day: undefined, endDay: undefined }),
+    ...(body.color ? { color: body.color, ownColor: body.color } : {}) });
   if (r.twice) toast("The event may be there twice", { message: "This change is saved, but an earlier try may have left a copy. If you see two, delete the one you don't want.", level: "warn", life: 15_000 });
   return r;
 }
