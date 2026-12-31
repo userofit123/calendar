@@ -9,6 +9,7 @@ The server is a small Node program with the web app on top. It holds your accoun
 - [Sign in through a login proxy](#sign-in-through-a-login-proxy)
 - [Find CalDAV servers in Docker](#find-caldav-servers-in-docker)
 - [Update](#update)
+- [Upgrading from 0.4.37 or older](#upgrading-from-0437-or-older)
 - [Backup and restore](#backup-and-restore)
 - [Without Docker](#without-docker)
 
@@ -176,6 +177,18 @@ docker compose up -d --build
 Your data stays in `./data`. Make a [copy of it](#the-whole-server) first if you want a way back. To go to a particular
 version, use its tag: `git checkout v0.4.37`, then build as above. `git checkout main` returns to the newest.
 
+## Upgrading from 0.4.37 or older
+
+Update as above. Your account, sign-ins, calendars, saved passwords and settings carry over. Check these:
+
+- **Sign-in off** (`AUTH: "off"`): Calendar now answers only to IP addresses and home network names. If you open it by
+  another name, set `ALLOWED_HOSTS` first. See [Settings](#settings).
+- **Sign-in through a login proxy:** the proxy must pass on the `Host` header or send `X-Forwarded-Host`. See
+  [Sign in through a login proxy](#sign-in-through-a-login-proxy).
+- **Backups of `data`:** only the user Calendar runs as can read the files. Use `sudo` or that user.
+- **A CalDAV server that keeps your calendars on a second server:** that second server needs a valid certificate.
+- **Without Docker:** you need Node 22.13 or newer. Run `npm ci` and `npm run build` again after `git pull`.
+
 ## Backup and restore
 
 ### The whole server
@@ -223,7 +236,7 @@ The same page saves one calendar as an `.ics` file, and adds the events of an `.
 
 ## Without Docker
 
-You need Node 24 (22 works too). The server itself has no other dependencies; building the web app does.
+You need Node 24 (22.13 or newer works too). The server itself has no other dependencies; building the web app does.
 
 ```sh
 git clone https://github.com/userofit123/calendar.git
