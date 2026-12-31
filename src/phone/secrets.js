@@ -3,7 +3,8 @@
 // the keystore answers a moment later, so its work is done where the files are read and written (fs.js): in memory a
 // file holds a stand-in for each password, and storage only ever gets the encrypted one.
 // If the keystore can't encrypt, the password is stored as it is, as before this was added, and tried again at the
-// next start. One that can't be opened is kept as it was stored, never dropped.
+// next start. One that can't be opened (another phone's, say) is kept as it was stored, never dropped, and counts as locked:
+// it is never sent as a password, and the person is asked to type it again.
 import { randomBytes } from "../demo/shims/crypto.js";
 
 const MARK = "ks1:", SEALED = /"ks1:([\w+/=]+)"/g;
@@ -21,6 +22,7 @@ function hold(plain, sealed) {
 export const secretBox = () => ({
   seal: (v) => (typeof v !== "string" || !v || v.startsWith(MARK) || held.has(v) ? v : hold(v)),
   open: (v) => held.get(v)?.plain ?? v,
+  locked: (v) => typeof v === "string" && v.startsWith(MARK),
 });
 
 // Many values in one call; null for each when the keystore doesn't answer.
@@ -55,12 +57,12 @@ export const stored = (text) => text.replace(STAND_IN, (m, id) => (held.has(id) 
 // Files saved before passwords were encrypted (or when the keystore couldn't): the same file with a stand-in for each,
 // or null when there is nothing to change.
 export function adopt(file, text) {
-  if (!/\/(calendar|priore-keys)\.json$/.test(file)) return null;
+  if (!/\/(calendar|priore-keys)\.json(\.copy)?$/.test(file)) return null;
   let v;
   try { v = JSON.parse(text); } catch { return null; }
-  const { seal } = secretBox();
+  const was = JSON.stringify(v), { seal } = secretBox();
   for (const x of Array.isArray(v?.sources) ? v.sources : []) { if (x?.dav?.pass) x.dav.pass = seal(x.dav.pass); if (x?.key) x.key = seal(x.key); }
   for (const k of Array.isArray(v?.keys) ? v.keys : []) if (k?.key) k.key = seal(k.key);
   const now = JSON.stringify(v);
-  return unsealed([now]).length ? now : null;
+  return now === was ? null : now; // (also when it was sealed before: this file still has it as it was typed)
 }

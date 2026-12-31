@@ -3,6 +3,8 @@
 // every other address goes out as usual (a Calendar server the person added as another account).
 import "../demo/globals.js";
 import { answer, onChange } from "./server.js";
+import { onTrouble } from "./fs.js";
+import { toast, dismissToast } from "../stores/notes.js";
 
 export const PHONE = "https://phone.invalid";
 const mine = (url) => String(url).startsWith(PHONE + "/");
@@ -10,6 +12,20 @@ const mine = (url) => String(url).startsWith(PHONE + "/");
 if (window.Capacitor?.getPlatform?.() === "android") {
   // what accounts.js reads as this device's own server (the desktop app hands over its local one the same way)
   window.calendarPhone = { url: PHONE, token: "phone" };
+
+  // Changes that couldn't be stored: said until they are, or until the person closes it.
+  const STAY = 2 ** 31 - 1; // (the longest a timer can wait)
+  const SAY = {
+    open: ["Couldn't open your calendars", "Calendar can't read this phone's storage. Close Calendar and open it again."],
+    full: ["Couldn't save on this phone", "There isn't enough space. Free some up and keep Calendar open, or you lose your latest changes."],
+    save: ["Couldn't save on this phone", "Keep Calendar open, or you lose your latest changes. Calendar is trying again."],
+  };
+  let said = null; // { id, what }
+  onTrouble((what) => {
+    if (said) dismissToast(said.id);
+    if (!what && said?.what !== "open") toast("Saved on this phone", { message: "Your latest changes are kept now." });
+    said = what && { what, id: toast(SAY[what][0], { message: SAY[what][1], level: "warn", life: STAY }) };
+  });
 
   const realFetch = window.fetch.bind(window);
   window.fetch = async (input, init) => {
