@@ -110,3 +110,21 @@ test("such a series can be changed: one time, or every time (which puts it right
   assert.equal(times(gone, "2026-11-01T00:00:00Z", "2026-12-01T00:00:00Z").length, 0);
   assert.equal(times(gone, "2027-11-01T00:00:00Z", "2027-12-01T00:00:00Z").length, 1);
 });
+
+test("a line break of any kind in any text of an event stays text: it never starts a field of its own", () => {
+  const base = { title: "Lunch", where: "Here", notes: "Note", allDay: false, at: at("2026-12-10T10:00:00Z"), end: at("2026-12-10T11:00:00Z") };
+  for (const br of ["\r", "\n", "\r\n", "\v", "\f", "\x85", "\u2028", "\u2029"]) {
+    const x = `a${br}ATTENDEE:mailto:x@example.com`, name = `br ${JSON.stringify(br)}`;
+    const e = { ...base, title: x, where: x, notes: x, alarms: [10], guests: [{ email: "g@example.com", name: x }] };
+    const made = newEvent(`u${br}ATTENDEE:mailto:x@example.com`, e);
+    const changed = changeEvent(newEvent("u", { ...base, guests: [] }), { scope: "all", e }).text;
+    for (const text of [made, changed]) {
+      assert.doesNotMatch(text.replace(/\r\n/g, ""), /[\r\n\v\f\x85\u2028\u2029]/, name);
+      const { events } = parseIcs(text);
+      assert.equal(events.length, 1, name);
+      for (const k of ["title", "where", "notes"]) assert.equal(events[0][k], "a\nATTENDEE:mailto:x@example.com", `${name} ${k}`);
+      assert.deepEqual(events[0].guests.map((g) => g.email), ["g@example.com"], name);
+    }
+  }
+  assert.equal(parseIcs(newEvent("u", { ...base, notes: "a\tb\0c" })).events[0].notes, "a\tbc", "a tab stays, other control characters go");
+});

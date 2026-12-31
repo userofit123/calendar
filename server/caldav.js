@@ -21,12 +21,43 @@ const MULTIGET = (paths) => `<?xml version="1.0"?><c:calendar-multiget xmlns:d="
 const local = (xml) => xml.replace(/<(\/?)[A-Za-z_][\w.-]*:(?=[A-Za-z_])/g, "<$1");
 const ENT = { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'" };
 const text = (s) => {
-  const cdata = [...s.matchAll(/<!\[CDATA\[([\s\S]*?)\]\]>/g)];
-  if (cdata.length) return cdata.map((m) => m[1]).join("");
-  return s.replace(/&(#x[\da-f]+|#\d+|\w+);/gi, (m, e) => e[0] === "#" ? String.fromCodePoint(e[1].toLowerCase() === "x" ? parseInt(e.slice(2), 16) : +e.slice(1)) : ENT[e] ?? m).trim();
+  const cdata = s.split("<![CDATA[").slice(1).filter((x) => x.includes("]]>"));
+  if (cdata.length) return cdata.map((x) => x.slice(0, x.indexOf("]]>"))).join("");
+  return s.replace(/&(#x[\da-f]+|#\d+|\w+);/gi, (m, e) => {
+    if (e[0] !== "#") return ENT[e] ?? m;
+    const n = /^#x/i.test(e) ? parseInt(e.slice(2), 16) : +e.slice(1);
+    return n < 0x110000 ? String.fromCodePoint(n) : m; // a number no character has stays as it was written
+  }).trim();
 };
-const inner = (tag, s) => new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</${tag}>`).exec(s)?.[1] ?? null;
-const all = (tag, s) => [...s.matchAll(new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</${tag}>`, "g"))].map((m) => m[1]);
+// Tags are found in one go through the text, never looking twice at the same part: a broken answer (tags that never
+// end) costs no more than a good one of the same length.
+// Each opening <tag ...>: its attributes, and where what it holds starts.
+function* opening(tag, s, i = 0) {
+  while ((i = s.indexOf(`<${tag}`, i)) >= 0) {
+    i += tag.length + 1;
+    if (!/[\s/>]/.test(s[i] ?? "")) continue; // a longer name
+    const end = s.indexOf(">", i);
+    if (end < 0) return;
+    const to = yield { attrs: s.slice(i, end), empty: s[end - 1] === "/", from: end + 1 };
+    i = to ?? end + 1;
+  }
+}
+// What is inside each <tag>...</tag>. The first one that isn't closed ends the search: none after it can be either.
+function* inside(tag, s) {
+  const tags = opening(tag, s), close = `</${tag}>`;
+  let t = tags.next();
+  while (!t.done) {
+    if (t.value.empty) { t = tags.next(); continue; }
+    const end = s.indexOf(close, t.value.from);
+    if (end < 0) return;
+    yield s.slice(t.value.from, end);
+    t = tags.next(end + close.length);
+  }
+}
+const inner = (tag, s) => inside(tag, s).next().value ?? null;
+const all = (tag, s) => [...inside(tag, s)];
+// An address in an answer, made whole; null when it isn't one (then only that entry is left out).
+const whole = (href, base) => { try { return new URL(href, base).href; } catch { return null; } };
 
 // [{ href, displayname, color, calendar, components, principal, home, data }] from the props that were found (status 200).
 export function parseMultistatus(xml) {
@@ -43,7 +74,7 @@ export function parseMultistatus(xml) {
       displayname: inner("displayname", ok) != null ? text(inner("displayname", ok)) : null,
       color,
       calendar: /<calendar[\s/>]/.test(rt),
-      components: comps == null ? null : [...comps.matchAll(/<comp\s[^>]*name\s*=\s*["']([^"']+)["']/g)].map((m) => m[1].toUpperCase()),
+      components: comps == null ? null : [...opening("comp", comps)].map((t) => /\sname\s*=\s*["']([^"']+)["']/.exec(t.attrs)?.[1].toUpperCase()).filter(Boolean),
       principal: href("current-user-principal"),
       home: href("calendar-home-set"),
       data: data == null ? null : text(data),
@@ -56,8 +87,16 @@ export function parseMultistatus(xml) {
 export function calendarsIn(responses, base) {
   return responses
     .filter((r) => r.calendar && (!r.components || r.components.includes("VEVENT")))
-    .map((r) => ({ url: new URL(r.href, base).href, name: r.displayname || decodeURIComponent(r.href.replace(/\/+$/, "").split("/").pop() || "Calendar"), color: r.color }));
+    .map((r) => ({ url: whole(r.href, base), name: r.displayname || folderName(r.href), color: r.color }))
+    .filter((c) => c.url);
 }
+const folderName = (href) => { const last = href.split("/").filter(Boolean).pop() || "Calendar"; try { return decodeURIComponent(last); } catch { return last; } };
+// The events in an answer that are kept on the calendar's own server: [{ href, etag, data }].
+const objectsIn = (r, origin) => r.responses.filter((x) => x.data).map((x) => ({ href: whole(x.href, r.url), etag: x.etag, data: x.data }))
+  .filter((x) => x.href && new URL(x.href).origin === origin);
+// The places (paths) of the events in a list without their text.
+const pathsIn = (r, origin) => r.responses.map((x) => whole(x.href, r.url)).filter(Boolean).map((h) => new URL(h))
+  .filter((u) => u.origin === origin && !/\/$/.test(u.pathname)).map((u) => u.pathname);
 
 const login = () => Object.assign(new Error("needs a sign-in"), { status: 401, login: true });
 const auth = (user, pass) => (user ? { authorization: "Basic " + Buffer.from(`${user}:${pass ?? ""}`).toString("base64") } : {});
@@ -101,12 +140,11 @@ export async function listCalendars(request, base, creds, opts = {}) {
 const BATCH = 150;
 export async function calendarObjects(request, url, creds, from, to, opts = {}) {
   const origin = new URL(url).origin;
-  const mine = (r) => r.responses.filter((x) => x.data).map((x) => ({ href: new URL(x.href, r.url).href, etag: x.etag, data: x.data }))
-    .filter((x) => new URL(x.href).origin === origin);
+  const mine = (r) => objectsIn(r, origin);
   try { return mine(await dav(request, url, "REPORT", QUERY(from, to), 1, creds, opts)); }
   catch (e) { if (!/too big/.test(e.message)) throw e; }
   const list = await dav(request, url, "REPORT", QUERY(from, to, false), 1, creds, opts);
-  const hrefs = list.responses.map((x) => new URL(x.href, list.url)).filter((u) => u.origin === origin && !/\/$/.test(u.pathname)).map((u) => u.pathname);
+  const hrefs = pathsIn(list, origin);
   const out = [];
   for (let i = 0; i < hrefs.length; i += BATCH) out.push(...mine(await dav(request, url, "REPORT", MULTIGET(hrefs.slice(i, i + BATCH)), 1, creds, opts)));
   return out;
@@ -119,8 +157,7 @@ const WHOLE = `<?xml version="1.0"?><c:calendar-query xmlns:d="DAV:" xmlns:c="ur
 export async function wholeCalendar(request, url, creds, opts = {}) {
   const origin = new URL(url).origin;
   const r = await dav(request, url, "REPORT", WHOLE, 1, creds, opts);
-  return r.responses.filter((x) => x.data && /BEGIN:VEVENT/.test(x.data)).map((x) => ({ href: new URL(x.href, r.url).href, etag: x.etag, data: x.data }))
-    .filter((x) => new URL(x.href).origin === origin);
+  return objectsIn(r, origin).filter((x) => /BEGIN:VEVENT/.test(x.data));
 }
 // Every repeating event of a calendar, whatever its dates (those with an RRULE): a server's own working out of repeats
 // for a stretch of time can miss some (R's Radicale: a yearly birthday showed its first year only), so the app works
@@ -130,12 +167,11 @@ const REPEATING = (data = true) => `<?xml version="1.0"?><c:calendar-query xmlns
   `<c:prop-filter name="RRULE"/></c:comp-filter></c:comp-filter></c:filter></c:calendar-query>`;
 export async function repeatingObjects(request, url, creds, opts = {}) {
   const origin = new URL(url).origin;
-  const mine = (r) => r.responses.filter((x) => x.data && /\bRRULE[:;]/.test(x.data)).map((x) => ({ href: new URL(x.href, r.url).href, etag: x.etag, data: x.data }))
-    .filter((x) => new URL(x.href).origin === origin);
+  const mine = (r) => objectsIn(r, origin).filter((x) => /\bRRULE[:;]/.test(x.data));
   try { return mine(await dav(request, url, "REPORT", REPEATING(), 1, creds, opts)); }
   catch (e) { if (!/too big/.test(e.message)) throw e; }
   const list = await dav(request, url, "REPORT", REPEATING(false), 1, creds, opts);
-  const hrefs = list.responses.map((x) => new URL(x.href, list.url)).filter((u) => u.origin === origin && !/\/$/.test(u.pathname)).map((u) => u.pathname);
+  const hrefs = pathsIn(list, origin);
   const out = [];
   for (let i = 0; i < hrefs.length; i += BATCH) out.push(...mine(await dav(request, url, "REPORT", MULTIGET(hrefs.slice(i, i + BATCH)), 1, creds, opts)));
   return out;

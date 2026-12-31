@@ -1,0 +1,27 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { joinCalendar, splitForImport } from "../server/icsFile.js";
+import { parseIcs } from "../server/ics.js";
+
+const file = (title) => `BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:a\r\nDTSTART:20261210T080000Z\r\nSUMMARY:${title}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n`;
+
+test("a long title with emoji comes out of an export and an import as it was, wherever its lines are split", () => {
+  for (let n = 0; n <= 80; n++) {
+    const title = "a".repeat(n) + "🎉".repeat(40);
+    for (const [what, text] of [["export", joinCalendar(file(title), "Home")], ["import", splitForImport(file(title)).list[0].text]]) {
+      const saved = Buffer.from(text, "utf8"); // as it is sent or saved
+      assert.equal(parseIcs(saved.toString("utf8")).events[0].title, title, `${what}, after ${n} letters`);
+      for (const l of saved.toString("utf8").split("\r\n")) assert.ok(Buffer.byteLength(l) <= 75, `${what}: a line of ${Buffer.byteLength(l)} bytes`);
+    }
+  }
+});
+
+test("a calendar's name is written so other apps read it back: backslash, comma, semicolon, line breaks", () => {
+  assert.match(joinCalendar(file("x"), "Work \\ home, a;b\rc"), /^X-WR-CALNAME:Work \\\\ home\\, a\\;b\\nc\r$/m);
+});
+
+test("exporting a calendar with one very long line takes time by its length, not its square", () => {
+  const t0 = Date.now();
+  joinCalendar(file("a".repeat(2_000_000)), "x");
+  assert.ok(Date.now() - t0 < 2000, `${Date.now() - t0} ms`);
+});

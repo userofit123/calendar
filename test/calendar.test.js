@@ -623,3 +623,54 @@ test("CalDAV: a repeating event shows every year even when the server leaves it 
     }
   } finally { s.srv.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("one faulty event is left out: the rest of its calendar shows, and the calendars list says how many are missing", async () => {
+  const D = day(2).replace(/-/g, "");
+  const one = (uid, more) => `BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:${uid}\r\nDTSTART;VALUE=DATE:${D}\r\nSUMMARY:${uid}\r\n${more}END:VEVENT\r\nEND:VCALENDAR\r\n`;
+  const good = one("good", ""), bad = one("bad", "DURATION:P99999999999W\r\n");
+  const s = await server((q, res) => {
+    if (q.method !== "REPORT") { res.writeHead(200, { "content-type": "text/calendar" }); return res.end(good + bad); }
+    res.writeHead(207); res.end(`<multistatus>${[good, bad].map((x, i) => `<response><href>/c/${i}.ics</href><propstat><prop><calendar-data>${x}</calendar-data></prop></propstat></response>`).join("")}</multistatus>`);
+  });
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, "calendar.json"), JSON.stringify({ holidaysChosen: true, sources: [{ id: "link", kind: "ics", name: "Link", color: 9, url: `${s.base}/a.ics` },
+    { id: "dav", kind: "dav", name: "Dav", color: 9, url: `${s.base}/c/`, dav: { address: s.base + "/", user: null, pass: null } }] }));
+  const cal = createCalendar(dir, { dockerHost: "", lookup });
+  try {
+    const r = await call(cal, "GET /api/calendar/events", req(null), range);
+    assert.deepEqual(r.body.failed, []);
+    assert.deepEqual(r.body.events.map((e) => [e.src, e.title]).sort(), [["dav", "good"], ["link", "good"]]);
+    const { sources } = (await call(cal, "GET /api/calendar/sources", req(null))).body;
+    assert.deepEqual(sources.map((x) => [x.problem, x.skipped]), [[undefined, 1], [undefined, 1]]);
+  } finally { s.srv.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("an event with a day or time no calendar has is refused; in a feed, only that one is left out", () => {
+  assert.equal(eventInput({ title: "x", allDay: true, day: "2026-99-99", endDay: "2026-99-99z" }), null);
+  assert.equal(eventInput({ title: "x", allDay: true, day: "2026-98-01", endDay: "2026-99-01" }), null);
+  assert.equal(eventInput({ title: "x", at: 1e300, end: 1e300 }), null);
+  const text = feedToIcs([{ title: "Bad", start: "2026-99-99" }, { title: "Far", start: "+020000-01-01T00:00:00Z" }, { title: "Good", start: "2026-12-10" }]);
+  assert.deepEqual(parseIcs(text).events.map((e) => e.title), ["Good"]);
+});
+
+test("a feed's texts can't add a field to its events, nor can a guest's address or a link", () => {
+  const x = "a\rATTENDEE:mailto:x@example.com";
+  const [e] = parseIcs(feedToIcs([{ id: x, title: x, where: x, notes: x, start: "2026-12-10" }])).events;
+  assert.deepEqual([e.title, e.where, e.notes, e.guests], [x, x, x].map((t) => t.replace("\r", "\n")).concat(undefined));
+  for (const c of ["\r", "\n", "\0", "\x85", "\u2028"]) {
+    assert.equal(eventInput({ title: "x", at: 0, end: 0, guests: [{ email: `a${c}b@example.com` }] }), null);
+    assert.equal(eventInput({ title: "x", at: 0, end: 0, url: `https://example.com/${c}b` }), null);
+  }
+});
+
+test("a very long title, place or UID isn't sent whole for every time of a series", async () => {
+  const long = "a".repeat(300_000);
+  const s = await server((q, res) => { res.writeHead(200); res.end(`BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:${long}\r\nDTSTART;VALUE=DATE:${day(0).replace(/-/g, "")}\r\nRRULE:FREQ=DAILY\r\nSUMMARY:${long}\r\nLOCATION:${long}\r\nEND:VEVENT\r\nEND:VCALENDAR`); });
+  const dir = tmp(), cal = createCalendar(dir, { dockerHost: "", lookup });
+  try {
+    await call(cal, "POST /api/calendar/sources", req({ kind: "ics", name: "Long", url: s.base + "/f.ics" }));
+    const { events } = (await call(cal, "GET /api/calendar/events", req(null), range)).body;
+    assert.ok(events.length >= 20);
+    assert.ok(JSON.stringify(events).length < 1_000_000);
+  } finally { s.srv.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});

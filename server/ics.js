@@ -59,9 +59,11 @@ export const WINDOWS_ZONES = {
   "Fiji Standard Time": "Pacific/Fiji", "Tonga Standard Time": "Pacific/Tongatapu", "Samoa Standard Time": "Pacific/Apia",
 };
 
-const fmts = new Map();
-function formatter(tz) {
+const fmts = new Map(); // by the name in small letters: Intl takes any case, and each one kept is big
+function formatter(name) {
+  const tz = name.toLowerCase();
   if (!fmts.has(tz)) {
+    if (fmts.size >= 5000) fmts.clear(); // (names no zone has are kept too: a file can hold any number of them)
     let f = null;
     try { f = new Intl.DateTimeFormat("en-US", { timeZone: tz, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric" }); } catch {}
     fmts.set(tz, f);
@@ -76,8 +78,8 @@ export function resolveZone(name, aliases = {}) {
   name = name.trim();
   if (/^(Z|UTC|GMT|Etc\/UTC)$/i.test(name)) return "UTC";
   if (validZone(name)) return name;
-  if (WINDOWS_ZONES[name]) return WINDOWS_ZONES[name];
-  if (aliases[name] && aliases[name] !== name) return resolveZone(aliases[name]);
+  if (Object.hasOwn(WINDOWS_ZONES, name)) return WINDOWS_ZONES[name];
+  if (Object.hasOwn(aliases, name) && aliases[name] !== name) return resolveZone(aliases[name]);
   // "/mozilla.org/20050126_1/Europe/Berlin", "/citadel.org/.../America/New_York": the IANA name is at the end
   const parts = name.split("/").filter(Boolean);
   for (let n = Math.min(3, parts.length); n >= 2; n--) { const tail = parts.slice(-n).join("/"); if (validZone(tail)) return tail; }
@@ -138,6 +140,7 @@ export function parseDate(value, params = {}, tz = null, aliases = {}) {
   return { at: toMoment(...wall, zone), allDay: false, wall, tz: zone };
 }
 
+const MAX_TEXT = 4000; // of a title, a place or notes: each is sent once for every time a series happens
 export function parseIcs(text) {
   const all = lines(text);
   // First the calendar's own zone and the names its VTIMEZONE blocks give for odd TZIDs.
@@ -178,16 +181,16 @@ export function parseIcs(text) {
     if (p.name === "END") { (cur.kind === "VEVENT" ? events : todos).push(cur); cur = null; continue; }
     switch (p.name) {
       case "UID": cur.uid = p.value; break;
-      case "SUMMARY": cur.title = unescape(p.value); break;
-      case "LOCATION": cur.where = unescape(p.value); break;
-      case "DESCRIPTION": cur.notes = unescape(p.value).slice(0, 4000); break;
+      case "SUMMARY": cur.title = unescape(p.value).slice(0, MAX_TEXT); break;
+      case "LOCATION": cur.where = unescape(p.value).slice(0, MAX_TEXT); break;
+      case "DESCRIPTION": cur.notes = unescape(p.value).slice(0, MAX_TEXT); break;
       case "DTSTART": cur.start = date(p); break;
       case "DTEND": cur.end = date(p); break;
       case "DUE": cur.due = date(p); break;
       case "DURATION": cur.duration = p.value; break;
       case "RRULE": cur.rrule = Object.fromEntries(p.value.split(";").map((x) => x.split("=")).map(([k, v]) => [k.toUpperCase(), v ?? ""])); break;
-      case "EXDATE": cur.exdates.push(...dateList(p)); break;
-      case "RDATE": if (p.params.VALUE !== "PERIOD") cur.rdates.push(...dateList(p)); break;
+      case "EXDATE": for (const d of dateList(p)) cur.exdates.push(d); break;
+      case "RDATE": if (p.params.VALUE !== "PERIOD") for (const d of dateList(p)) cur.rdates.push(d); break;
       case "RECURRENCE-ID": cur.recurrenceId = date(p); break;
       case "STATUS": cur.status = p.value; break;
       case "URL": if (/^https?:\/\//i.test(p.value)) cur.url = p.value.slice(0, 1000); break;
@@ -202,19 +205,38 @@ export function parseIcs(text) {
   return { events, todos };
 }
 
+// The last moment a calendar file can name (years have four digits), with a little room for time zones.
+const MAX_TIME = Date.UTC(10000, 0, 3);
+
+// A length in ms; NaN for one longer than all the time a calendar file can name.
 function durationMs(d) {
   const m = /^([+-])?P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/.exec(d ?? "");
   if (!m) return 0;
-  return (m[1] === "-" ? -1 : 1) * ((((+(m[2] ?? 0) * 7 + +(m[3] ?? 0)) * 24 + +(m[4] ?? 0)) * 60 + +(m[5] ?? 0)) * 60_000 + +(m[6] ?? 0) * 1000);
+  const ms = (((+(m[2] ?? 0) * 7 + +(m[3] ?? 0)) * 24 + +(m[4] ?? 0)) * 60 + +(m[5] ?? 0)) * 60_000 + +(m[6] ?? 0) * 1000;
+  return ms <= MAX_TIME ? (m[1] === "-" ? -ms : ms) : NaN;
 }
+
+// How long each time of an event lasts: whole days for a whole-day event, otherwise ms. null when it can't be worked
+// out: no start that can be read, or an end past MAX_TIME.
+function lengthOf(ev) {
+  const st = ev.start;
+  if (!st) return null;
+  let n;
+  if (st.allDay) n = Math.max(1, ev.end?.allDay ? Math.floor(ev.end.at / DAY) - Math.floor(st.at / DAY) : ev.duration ? Math.round(durationMs(ev.duration) / DAY) : 1);
+  else n = Math.max(0, ev.end ? ev.end.at - st.at : durationMs(ev.duration));
+  return st.at + (st.allDay ? n * DAY : n) <= MAX_TIME ? n : null;
+}
+// An event that can't be shown because its times make no sense. It is left out; the others still show.
+export const faulty = (ev) => ev.status !== "CANCELLED" && lengthOf(ev) === null;
 
 // ---- Repeats (RRULE) ----
 
 const DAYS = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
-const nums = (v) => (v ? v.split(",").map(Number).filter((n) => Number.isInteger(n) && n !== 0) : null);
+// Each number once, and none past what a year has: the rest can't pick a day, and a file can hold any number of them.
+const nums = (v) => (v ? [...new Set(v.split(",").map(Number))].filter((n) => Number.isInteger(n) && n !== 0 && Math.abs(n) <= 366) : null);
 
 function parseRule(r) {
-  const byDay = r.BYDAY ? r.BYDAY.split(",").map((x) => /^([+-]?\d{1,2})?(SU|MO|TU|WE|TH|FR|SA)$/.exec(x.trim().toUpperCase())).filter(Boolean)
+  const byDay = r.BYDAY ? [...new Set(r.BYDAY.toUpperCase().split(",").map((x) => x.trim()))].map((x) => /^([+-]?\d{1,2})?(SU|MO|TU|WE|TH|FR|SA)$/.exec(x)).filter(Boolean)
     .map((x) => ({ n: x[1] ? Number(x[1]) : 0, wd: DAYS.indexOf(x[2]) })) : null;
   return {
     freq: r.FREQ, every: Math.max(1, Number(r.INTERVAL) || 1), count: r.COUNT ? Number(r.COUNT) : Infinity,
@@ -303,18 +325,14 @@ const MAX_PERIODS = 200_000;
 // Every time an event happens between from and to (ms), including its repeats.
 // Each is { at, end } and, for whole-day events, { day, endDay } ("YYYY-MM-DD", the end not included).
 // budget: { left: steps, until: a time } shared by a whole calendar; when it runs out, what was found so far is kept.
-const spent = (b, n = 1) => !!b && ((b.left -= n) < 0 || ((b.left & 1023) < n && Date.now() > b.until) ? ((b.left = -1), true) : false);
+const spent = (b, n = 1) => !!b && ((b.left -= n) < 0 || Date.now() > b.until ? ((b.left = -1), true) : false);
 function occurrences(ev, from, to, budget) {
-  if (!ev.start) return [];
+  const length = lengthOf(ev);
+  if (length === null) return [];
   const st = ev.start, allDay = st.allDay;
   const [sy, sm, sd, h, mi, sec] = st.wall ?? [...ymdOf(Math.floor(st.at / DAY)), 0, 0, 0];
   const startDay = dayNum(sy, sm, sd);
-  // How long each lasts: whole days for whole-day events, otherwise ms.
-  let lenDays = 1, len = 0;
-  if (allDay) {
-    if (ev.end?.allDay) lenDays = Math.max(1, Math.floor(ev.end.at / DAY) - startDay);
-    else if (ev.duration) lenDays = Math.max(1, Math.round(durationMs(ev.duration) / DAY));
-  } else len = ev.end ? Math.max(0, ev.end.at - st.at) : Math.max(0, durationMs(ev.duration));
+  const lenDays = allDay ? length : 1, len = allDay ? 0 : length;
   const spanDays = allDay ? lenDays : Math.ceil(len / DAY);
 
   const exAt = new Set(), exDay = new Set();
@@ -396,8 +414,9 @@ export function upcoming(events, from, to, budget = { left: 2_000_000, until: Da
   // A changed time whose series isn't there (some apps, e.g. KashCal, save a whole series that way, RRULE and all):
   // it is the series itself, as other calendars show it
   // (the first that repeats, else the only one; its own changed times stay changed times)
-  const series = new Set(events.filter((e) => !e.recurrenceId).map((e) => e.uid)), stand = new Set();
-  for (const e of events) if (e.recurrenceId && !series.has(e.uid) && (e.rrule || e.rdates?.length || events.filter((x) => x.uid === e.uid).length === 1)) { series.add(e.uid); stand.add(e); }
+  const series = new Set(events.filter((e) => !e.recurrenceId).map((e) => e.uid)), stand = new Set(), sharing = new Map();
+  for (const e of events) sharing.set(e.uid, (sharing.get(e.uid) ?? 0) + 1); // how many events share a UID
+  for (const e of events) if (e.recurrenceId && !series.has(e.uid) && (e.rrule || e.rdates?.length || sharing.get(e.uid) === 1)) { series.add(e.uid); stand.add(e); }
   events = events.map((e) => (stand.has(e) ? { ...e, recurrenceId: null } : e));
   const moved = new Map();
   for (const e of events) if (e.recurrenceId) moved.set(instanceKey(e.uid, e.recurrenceId), e);

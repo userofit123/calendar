@@ -2,10 +2,10 @@
 // app taken apart into events to put in a calendar (import), each with the time zones it names.
 import crypto from "node:crypto";
 import { lines } from "./ics.js";
+import { esc, fold } from "./icsEdit.js";
 
-const fold = (l) => { const out = []; let s = l; while (Buffer.byteLength(s) > 74) { let n = 74; while (Buffer.byteLength(s.slice(0, n)) > 74) n--; out.push(s.slice(0, n)); s = " " + s.slice(n); } out.push(s); return out.join("\r\n"); };
 const wrap = (body, name) => ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Calendar//Calendar//EN", "CALSCALE:GREGORIAN",
-  ...(name ? [`X-WR-CALNAME:${String(name).replace(/[\r\n]+/g, " ").replace(/[\;,]/g, (c) => "\\" + c)}`] : []), ...body, "END:VCALENDAR"].map(fold).join("\r\n") + "\r\n";
+  ...(name ? [`X-WR-CALNAME:${esc(name)}`] : []), ...body, "END:VCALENDAR"].map(fold).join("\r\n") + "\r\n";
 
 // The parts of one or more calendar files: each time zone (by its TZID, once) and each event (by its UID; a series
 // and its changed times share one), in the order they came.

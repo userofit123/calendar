@@ -8,7 +8,10 @@ import crypto from "node:crypto";
 import { lines as unfold, prop, parseIcs, upcoming, wallOf, toMoment, resolveZone } from "./ics.js";
 
 const DAY = 86400_000;
-const esc = (s) => String(s).replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
+// Text as a calendar file holds it. Every kind of line break becomes the written "\n", so text can never start a line
+// (a property) of its own; other control characters aren't allowed in a file, so they go.
+export const esc = (s) => String(s).replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,")
+  .replace(/\r\n|[\n\v\f\r\x85\u2028\u2029]/g, "\\n").replace(/(?!\t)\p{Cc}/gu, "");
 // Lines longer than 75 bytes are folded (a space at the start of the next line), without splitting a character.
 export function fold(line) {
   const out = [];
@@ -42,7 +45,7 @@ function formOf(p, parsed) {
   if (p.params.TZID) return { kind: "tz", tzid: p.params.TZID, zone: parsed?.tz ?? null };
   return { kind: "float", zone: parsed?.tz ?? null };
 }
-const quoteParam = (v) => (/[:;,]/.test(v) ? `"${v.replace(/"/g, "")}"` : v);
+const quoteParam = (v) => { const s = v.replace(/[\p{Cc}\u2028\u2029"]+/gu, " "); return /[:;,]/.test(s) ? `"${s}"` : s; };
 // x: a day ("YYYY-MM-DD") for a date form, a moment (ms) for the others
 function timeProp(name, form, x) {
   if (form.kind === "date") return `${name};VALUE=DATE:${ymd(typeof x === "string" ? x : isoDay(Math.floor(x / DAY)))}`;

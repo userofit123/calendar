@@ -539,3 +539,30 @@ test("links on the home network: an admin's are read, anyone else's are refused 
     assert.equal(priore.body.error, "home-only");
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("an answer made of unfinished pieces is read in good time, whichever piece it is", () => {
+  const MB3 = 3_000_000, fill = (s) => s.repeat(Math.floor(MB3 / s.length));
+  const response = (x) => `<response>${x}</response>`;
+  const comps = (x) => response(`<propstat><resourcetype><calendar/></resourcetype><supported-calendar-component-set>${x}</supported-calendar-component-set></propstat>`);
+  for (const [what, xml] of Object.entries({
+    "open tags": fill("<response>"), "tags cut short": fill("<response "), "inside a response": response(fill("<propstat>")), "places cut short": response(fill("<href ")),
+    "text blocks": response(`<href>${fill("<![CDATA[")}</href>`), "kinds": comps(fill("<comp name ")), "slashes": response(`<href>/x${"/".repeat(MB3)}y</href><propstat><resourcetype><calendar/></resourcetype></propstat>`),
+  })) {
+    const t0 = Date.now();
+    calendarsIn(parseMultistatus(xml), "http://x/");
+    assert.ok(Date.now() - t0 < 1000, `${what}: ${Date.now() - t0} ms`);
+  }
+  assert.deepEqual(parseMultistatus(fill("<response>")), []);
+  // what is whole before the broken part is still read
+  assert.deepEqual(parseMultistatus(response("<href>/a</href>") + fill("<response>")).map((r) => r.href), ["/a"]);
+});
+
+test("one entry that can't be read doesn't take the others with it: an impossible character, a broken place or name", async () => {
+  const entry = (href, data) => `<response><href>${href}</href><propstat><prop><resourcetype><calendar/></resourcetype><calendar-data>${data}</calendar-data></prop><status>HTTP/1.1 200 OK</status></propstat></response>`;
+  const xml = `<multistatus>${entry("/cal/a.ics", "BEGIN:VEVENT &#x110000; &#99999999; &#x1F389;")}${entry("http://[", "BEGIN:VEVENT")}${entry("/cal/%E0%A4%A.ics", "BEGIN:VEVENT")}</multistatus>`;
+  const request = async (url) => ({ status: 207, url, body: Buffer.from(xml), headers: {} });
+  const list = await calendarObjects(request, "http://x/cal/", null, 0, 1);
+  assert.deepEqual(list.map((o) => o.href), ["http://x/cal/a.ics", "http://x/cal/%E0%A4%A.ics"]);
+  assert.equal(list[0].data, "BEGIN:VEVENT &#x110000; &#99999999; 🎉");
+  assert.deepEqual(calendarsIn(parseMultistatus(xml), "http://x/").map((c) => c.name), ["a.ics", "%E0%A4%A.ics"]);
+});

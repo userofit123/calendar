@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseIcs, upcoming, resolveZone, WINDOWS_ZONES } from "../server/ics.js";
+import { parseIcs, upcoming, faulty, resolveZone, WINDOWS_ZONES } from "../server/ics.js";
 
 // One event (lines between BEGIN/END:VEVENT) in a calendar, spread over a window given as UTC dates.
 const cal = (...events) => `BEGIN:VCALENDAR\r\n${events.map((e) => `BEGIN:VEVENT\r\nUID:${e.uid ?? "x"}\r\nSUMMARY:${e.title ?? "Thing"}\r\n${e.body.trim().split("\n").map((l) => l.trim()).join("\r\n")}\r\nEND:VEVENT`).join("\r\n")}\r\nEND:VCALENDAR`;
@@ -118,4 +118,43 @@ test("a moved or cancelled single repeat replaces the usual one (RECURRENCE-ID)"
 test("RDATE adds extra times", () => {
   const list = spread(cal({ body: "DTSTART:20261201T090000Z\nRRULE:FREQ=WEEKLY;COUNT=2\nRDATE:20261203T150000Z" }), "2026-11-30", "2026-12-31");
   assert.deepEqual(isoList(list), ["2026-12-01T09:00Z", "2026-12-03T15:00Z", "2026-12-08T09:00Z"]);
+});
+
+// Work that grows with the file, not with its square: each of these took from 5 seconds to minutes.
+test("a file made to be slow is worked out in good time", () => {
+  const stampOf = (i) => new Date(Date.UTC(2026, 11, 1) + i * 60_000).toISOString().replace(/[-:]/g, "").slice(0, 15) + "Z";
+  const many = (n, one) => Array(n).fill(one).join(",");
+  const quick = (what, text, count) => {
+    const t0 = Date.now(), list = spread(text, "2026-12-01", "2027-03-31");
+    assert.ok(Date.now() - t0 < 2000, `${what}: ${Date.now() - t0} ms`);
+    assert.equal(list.length, count, what);
+  };
+  quick("changed times of one event, with no series", `BEGIN:VCALENDAR\r\n${Array.from({ length: 36_000 }, (_, i) => `BEGIN:VEVENT\r\nUID:x\r\nRECURRENCE-ID:${stampOf(i)}\r\nDTSTART:${stampOf(i)}\r\nEND:VEVENT\r\n`).join("")}END:VCALENDAR`, 36_000);
+  // the first Monday of each month, said 100,000 times, is still one a month (and the start)
+  quick("a long BYDAY", cal({ body: `DTSTART:20261201T080000Z\nRRULE:FREQ=MONTHLY;BYDAY=${many(100_000, "1MO")}` }), 5);
+  quick("a long BYDAY and BYMONTHDAY", cal({ body: `DTSTART:20261113T080000Z\nRRULE:FREQ=MONTHLY;BYDAY=${many(100_000, "FR")};BYMONTHDAY=${many(100_000, "13")}` }), 0);
+  quick("a long BYMONTH and BYSETPOS", cal({ body: `DTSTART:20261201T080000Z\nRRULE:FREQ=YEARLY;BYMONTH=${many(100_000, "1")};BYDAY=MO;BYSETPOS=${many(100_000, "-1")}` }), 2);
+  quick("150,000 left-out times", cal({ body: `DTSTART:20261201T080000Z\nRRULE:FREQ=DAILY;COUNT=5\nEXDATE:${many(150_000, "20261202T080000Z")}` }), 4);
+});
+
+test("the time limit is kept by rules whose periods hold no days", () => {
+  const events = parseIcs(cal(...Array.from({ length: 4000 }, (_, i) => ({ uid: `u${i}`, body: "DTSTART:19000101T080000Z\nRRULE:FREQ=YEARLY;COUNT=9;BYMONTH=2;BYMONTHDAY=30,31;BYDAY=MO,TU,WE,1MO,2TU" })))).events;
+  const t0 = Date.now();
+  upcoming(events, Date.UTC(2026, 11, 1), Date.UTC(2027, 0, 1), { left: 1e9, until: t0 + 50 });
+  assert.ok(Date.now() - t0 < 500, `${Date.now() - t0} ms`);
+});
+
+test("an event whose times make no sense is left out, and the others show", () => {
+  const good = { uid: "good", title: "Good", body: "DTSTART:20261210T080000Z" };
+  for (const body of ["DTSTART;VALUE=DATE:20261210\nDURATION:P99999999999W", "DTSTART:20261210T080000Z\nDURATION:P99999999999W", "DTSTART:20261210T080000Z\nDURATION:P" + "9".repeat(400) + "W", "DTSTART:soon"]) {
+    const text = cal(good, { uid: "bad", body });
+    assert.deepEqual(spread(text, "2026-12-01", "2026-12-31").map((e) => e.title), ["Good"], body.slice(0, 60));
+    assert.deepEqual(parseIcs(text).events.map(faulty), [false, true], body.slice(0, 60));
+  }
+  // not faulty: no length, an end before the start, one that never ends in practice, a cancelled time without a start
+  for (const body of ["DTSTART:20261210T080000Z", "DTSTART:20261210T080000Z\nDTEND:20261209T080000Z", "DTSTART:20261210T080000Z\nDTEND:99991231T235959Z", "RECURRENCE-ID:20261210T080000Z\nSTATUS:CANCELLED"])
+    assert.equal(faulty(parseIcs(cal({ body })).events[0]), false, body);
+  // a time zone named like something every object has
+  for (const zone of ["constructor", "__proto__", "toString"])
+    assert.equal(spread(cal(good, { uid: "z", title: "Zone", body: `DTSTART;TZID=${zone}:20261211T080000` }), "2026-12-01", "2026-12-31").length, 2, zone);
 });

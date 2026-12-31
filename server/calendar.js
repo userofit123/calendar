@@ -13,8 +13,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
-import { parseIcs, upcoming } from "./ics.js";
-import { fold, newEvent, changeEvent, removeEvent, repeatOf, REPEATS } from "./icsEdit.js";
+import { parseIcs, upcoming, faulty } from "./ics.js";
+import { esc, fold, newEvent, changeEvent, removeEvent, repeatOf, REPEATS } from "./icsEdit.js";
 import { guard, body, bodyJson } from "./net.js";
 import { findServices, KINDS } from "./services.js";
 import { probe, listCalendars, calendarObjects, repeatingObjects, wholeCalendar, getObject, putObject, deleteObject } from "./caldav.js";
@@ -40,17 +40,16 @@ const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const str = (v, n) => String(v ?? "").slice(0, n);
 
 // ---- Writing iCalendar ----
-const esc = (s) => String(s).replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
 const stamp = (ms) => new Date(ms).toISOString().replace(/[-:]/g, "").replace(/\.\d+/, "");
 const ymd = (s) => s.replace(/-/g, "");
 
 // What an event says, checked: { title, where, notes, allDay, day, endDay } or { ..., at, end } (ms), and when given:
 // url, color, guests, alarms (minutes before), zone. Left out, those stay as the event has them. null if wrong.
-const EMAIL = /^[^\s@:;,<>"\\]{1,100}@[^\s@:;,<>"\\]{1,150}$/;
+const EMAIL = /^[^\s\p{Cc}@:;,<>"\\]{1,100}@[^\s\p{Cc}@:;,<>"\\]{1,150}$/u;
 const ZONE = /^[A-Za-z]+(?:\/[A-Za-z0-9_+-]+){0,2}$/;
 function extrasIn(b) {
   const x = {};
-  if (b?.url !== undefined) { const u = str(b.url, 1000).trim(); if (u && !/^https?:\/\/[^\s]+$/i.test(u)) return null; x.url = u || null; }
+  if (b?.url !== undefined) { const u = str(b.url, 1000).trim(); if (u && !/^https?:\/\/[^\s\p{Cc}]+$/iu.test(u)) return null; x.url = u || null; }
   if (b?.color !== undefined) { const c = str(b.color, 40).trim().toLowerCase(); if (c && !/^([a-z]{3,30}|#[0-9a-f]{6})$/.test(c)) return null; x.color = c || null; }
   if (b?.guests !== undefined) {
     if (!Array.isArray(b.guests) || b.guests.length > 100) return null;
@@ -70,17 +69,18 @@ function extrasIn(b) {
   if (b?.zone) { const z = str(b.zone, 64); if (!ZONE.test(z)) return null; try { new Intl.DateTimeFormat("en", { timeZone: z }); } catch { return null; } x.zone = z; }
   return x;
 }
+const FIRST = Date.parse("0000-01-01"), LAST = Date.parse("9999-12-31"); // what a calendar file can name: four-digit years
 export function eventInput(b) {
   const x = extrasIn(b);
   if (!x) return null;
   const e = { title: str(b?.title, 200).trim(), where: str(b?.where, 200).trim(), notes: str(b?.notes, 4000), ...x };
   if (b?.allDay) {
     if (!DAY_RE.test(b.day ?? "") || !DAY_RE.test(b.endDay ?? "") || b.endDay <= b.day) return null;
-    if (Date.parse(b.endDay) - Date.parse(b.day) > 366 * 86400_000) return null;
+    if (!(Date.parse(b.endDay) - Date.parse(b.day) <= 366 * 86400_000)) return null; // (a day no month has: not a number)
     return { ...e, allDay: true, day: b.day, endDay: b.endDay };
   }
   const at = Number(b?.at), end = Number(b?.end);
-  if (!Number.isFinite(at) || !Number.isFinite(end) || end < at || end - at > 366 * 86400_000) return null;
+  if (!(at >= FIRST) || !(end <= LAST) || end < at || end - at > 366 * 86400_000) return null;
   return { ...e, allDay: false, at, end };
 }
 const eventLines = (e) => [
@@ -105,7 +105,7 @@ export function feedToIcs(list) {
     let e;
     if (allDay) {
       const day = String(x.start ?? "").slice(0, 10);
-      const next = DAY_RE.test(day) ? new Date(Date.parse(day) + 86400_000).toISOString().slice(0, 10) : "";
+      const next = DAY_RE.test(day) && Date.parse(day) <= LAST ? new Date(Date.parse(day) + 86400_000).toISOString().slice(0, 10) : "";
       e = eventInput({ ...x, allDay: true, day, endDay: DAY_RE.test(String(x.end ?? "")) && x.end > day ? x.end : next });
     } else {
       const at = Date.parse(x?.start), end = x?.end ? Date.parse(x.end) : at;
@@ -160,7 +160,8 @@ export function createCalendar(dir, opts = {}) {
 
   // What the browser sees of a calendar: never its address (only the host), password or key.
   // problem: why it couldn't be read the last time it was (see reason() below), so the calendars sheet can say.
-  const shown = (x, u) => ({ id: x.id, kind: x.kind, name: x.name, color: x.color, hidden: !!x.hidden, problem: u ? problems.get(`${u}:${x.id}`) : undefined,
+  // skipped: how many of its events are left out because their times make no sense.
+  const shown = (x, u) => ({ id: x.id, kind: x.kind, name: x.name, color: x.color, hidden: !!x.hidden, problem: u ? problems.get(`${u}:${x.id}`) : undefined, skipped: (u && leftOut.get(`${u}:${x.id}`)) || undefined,
     host: x.kind === "holiday" || x.kind === "feed" || x.kind === "upload" ? undefined : host(x.url), holiday: x.holiday, server: x.dav?.server ?? (x.dav?.address ? `addr:${x.dav.address}` : undefined),
     writable: x.kind === "dav", hasKey: x.kind === "focus" ? !!x.key : undefined, received: x.kind === "feed" ? x.feed?.at ?? null : x.kind === "upload" ? x.at ?? null : undefined });
 
@@ -321,40 +322,41 @@ export function createCalendar(dir, opts = {}) {
 
   // Events grouped by UID, so each shown event knows its notes and whether it repeats.
   // budget: { left, ms } shared by one look at all calendars; only the time spent working out repeats counts.
-  function expand(text, from, to, budget, extra = () => ({}), groups = grouped(text)) {
+  function expand(groups, from, to, budget, extra = () => ({})) {
     const t0 = Date.now();
     budget.until = t0 + Math.max(0, budget.ms);
     const out = [];
     for (const [uid, list] of groups) {
       const master = list.find((e) => !e.recurrenceId) ?? list[0];
-      for (const it of upcoming(list, from, to, budget)) out.push({ ...it, uid, notes: master.notes ?? null, rep: !!(master.rrule || master.rdates?.length || list.length > 1), ...extra(master, list) });
+      for (const it of upcoming(list, from, to, budget)) out.push({ ...it, uid: uid.slice(0, 1000), notes: master.notes ?? null, rep: !!(master.rrule || master.rdates?.length || list.length > 1), ...extra(master, list) });
     }
     budget.ms -= Date.now() - t0;
     return out;
   }
   const work = () => ({ left: WORK_STEPS, ms: WORK_MS });
+  // (skipped: how many of its events can't be shown, their times making no sense)
   function grouped(text) {
     const { events } = parseIcs(text);
     const groups = new Map();
     for (const e of events) { const k = e.uid ?? newId(); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(e); }
-    return groups;
+    return { groups, skipped: events.filter(faulty).length };
   }
   // A web link's or holiday list's text is read once, not on every look: its events grouped when the text is first
   // seen, and the times worked out for each stretch of days asked for, until the text changes (audit 2026-12-19: 24ms
   // a look for a big holiday list, three looks a screen, and every minute for reminders; on the phone's own account
   // that ran on the screen's thread). A stretch cut short by the time limit isn't kept.
-  const texts = new Map(); // text → { groups, spans: Map(`from:to` → events) }
+  const texts = new Map(); // text → { groups, skipped, spans: Map(`from:to` → events) }
   function expandKept(text, from, to, budget) {
     let t = texts.get(text);
     if (!t) {
-      t = { groups: grouped(text), spans: new Map() };
+      t = { ...grouped(text), spans: new Map() };
       texts.set(text, t);
       while (texts.size > 24) texts.delete(texts.keys().next().value);
     } else { texts.delete(text); texts.set(text, t); } // (the newest at the end: the oldest go first)
     const k = `${from}:${to}`;
     let out = t.spans.get(k);
     if (!out) {
-      out = expand(text, from, to, budget, undefined, t.groups);
+      out = expand(t.groups, from, to, budget);
       if (budget.left >= 0) { t.spans.set(k, out); while (t.spans.size > 12) t.spans.delete(t.spans.keys().next().value); }
     }
     return out;
@@ -447,10 +449,13 @@ export function createCalendar(dir, opts = {}) {
       return keep(k, RANGED_MS, async () => {
         if (src.kind === "focus") return focusTasks(src, f, t, tz, byDone);
         const list = [], budget = work();
+        list.skipped = 0;
         for (const o of await davObjects(u, src, f, t, fresh)) {
           // each time knows its file (ref), and a series how it repeats and which time was its first (to change from there on)
-          list.push(...expand(o.data, f, t, budget, (m) => ({ ref: { href: o.href, etag: o.etag }, repeat: repeatOf(m),
-            first: m.start ? (m.start.allDay ? m.start.day : m.start.at) : null })));
+          const { groups, skipped } = grouped(o.data);
+          list.skipped += skipped;
+          for (const e of expand(groups, f, t, budget, (m) => ({ ref: { href: o.href, etag: o.etag }, repeat: repeatOf(m),
+            first: m.start ? (m.start.allDay ? m.start.day : m.start.at) : null }))) list.push(e);
         }
         return list;
       }, fresh);
@@ -465,6 +470,7 @@ export function createCalendar(dir, opts = {}) {
 
   // Why a calendar couldn't be read, as a code the browser puts into words.
   const problems = new Map(); // `${user}:${source}` → the last reason (for the calendars sheet)
+  const leftOut = new Map(); // `${user}:${source}` → how many of its events can't be shown (for the calendars sheet)
   function reason(e) {
     if (e?.reason) return e.reason;
     if (e?.blocked) return "blocked";
@@ -494,7 +500,8 @@ export function createCalendar(dir, opts = {}) {
       // Nothing to show yet, or a newer copy is being read: wait for it, but not past `until`.
       if (c.job && (c.value == null || c.stale)) await Promise.race([c.job, new Promise((r) => setTimeout(r, Math.max(0, until - Date.now())).unref?.())]);
       if (c.value != null) {
-        try { for (const e of listOf(src, c.value, from, to, budget)) out.push({ ...e, src: src.id, color: e.ownColor ?? src.color, so: place.get(src.id) }); }
+        try { for (const e of listOf(src, c.value, from, to, budget)) out.push({ ...e, src: src.id, color: e.ownColor ?? src.color, so: place.get(src.id) });
+          leftOut.set(`${u}:${src.id}`, (typeof c.value === "string" ? texts.get(c.value)?.skipped : c.value.skipped) || 0); }
         catch (e) { c = { error: e }; }
       }
       if (c.error) {

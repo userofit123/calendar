@@ -210,7 +210,7 @@ onMounted(() => { load(); loadServers(); loadKeys(); });
           <label class="tog cs-show"><span>Show</span><input type="checkbox" class="switch" :aria-label="`Show ${s.name}`" :checked="!s.hidden" @change="patch(s, { hidden: !$event.target.checked })" /></label>
           <button class="ib sm" :class="{ danger: sure === s.id }" :aria-label="sure === s.id ? `Remove ${s.name} for good` : `Remove ${s.name}`" :data-tip="sure === s.id ? 'Click again to remove' : 'Remove'" @click="remove(s)"><Icon :name="sure === s.id ? 'trash' : 'close'" :size="15" /></button>
           <!-- under the row, on a line of its own (it spans every column) -->
-          <p v-if="s.problem && !s.hidden" class="cs-problem" role="note"><Icon name="info" :size="15" /><span><b>{{ problemText(s.problem, s).title }}.</b> {{ problemText(s.problem, s).fix }}</span></p>
+          <p v-if="(s.problem || s.skipped) && !s.hidden" class="cs-problem" role="note"><Icon name="info" :size="15" /><span><b>{{ problemText(s.problem ?? "skipped", s).title }}.</b> {{ problemText(s.problem ?? "skipped", s).fix }}</span></p>
           <div v-if="swatch === s.id" class="cs-swatches" role="radiogroup" :aria-label="`Colour of ${s.name}`">
             <button v-for="(i, n) in PICKS" :key="i" role="radio" :aria-checked="s.color === i" :aria-label="`Colour ${n + 1}`" :class="{ on: s.color === i }" :style="{ '--c': PALETTE[i] }" @click="patch(s, { color: i }); swatch = null"></button>
             <!-- any colour: the app's colour popup; the calendar shows it as you move, and keeps it when the popup closes -->
