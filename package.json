@@ -12,7 +12,7 @@
     "preview": "vite preview",
     "start": "node server/index.js",
     "lint": "eslint .",
-    "test": "eslint . && node --test --test-force-exit test/*.test.js"
+    "test": "eslint . && node --test test/*.test.js"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

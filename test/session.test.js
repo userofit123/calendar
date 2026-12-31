@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { test, after } from "node:test";
 import assert from "node:assert/strict";
 
 // Signing out on a device (src/core/session.js), with a browser's parts made up.
@@ -20,6 +20,8 @@ const { signOut, checkSession } = await import("../src/core/session.js");
 const { call, session } = await import("../src/core/server.js");
 const { rememberPlace, placeOf, setArea, myArea, setAreaAuto, areaAuto } = await import("../src/core/places.js");
 const { notes, dismissToast } = await import("../src/stores/notes.js");
+const noNotes = () => notes.toasts.forEach((n) => dismissToast(n.id)); // (with their timers, or the test waits for those)
+after(noNotes);
 
 test("signing out ends this device's notifications, also when the server can't be reached", async () => {
   await signOut();
@@ -38,7 +40,7 @@ test("a server that doesn't know the address: said once, with what to set", asyn
 });
 
 test("signing out that the server didn't hear of is said after the page reloads; a key it no longer knew isn't", async () => {
-  const reloaded = async () => { notes.toasts = []; await import(`../src/core/session.js?${Math.random()}`); return notes.toasts.map((t) => t.title); };
+  const reloaded = async () => { noNotes(); await import(`../src/core/session.js?${Math.random()}`); return notes.toasts.map((t) => t.title); };
   for (const [how, said] of [[async () => { throw new Error("no network"); }, true], [async () => new Response("{}", { status: 500 }), true],
     [async () => new Response("{}", { status: 401 }), false], [async () => new Response("{}"), false]]) {
     answer = how;
@@ -50,7 +52,7 @@ test("signing out that the server didn't hear of is said after the page reloads;
 
 test("a damaged account file: the server's reason, once", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  notes.toasts = [];
+  noNotes();
   answer = async () => new Response(JSON.stringify({ error: "accounts-damaged" }), { status: 503 });
   assert.equal(await checkSession(), "away");
   await checkSession();

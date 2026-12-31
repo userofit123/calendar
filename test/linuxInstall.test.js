@@ -34,8 +34,9 @@ test("refused (127): a failure, with what the system said", async () => {
   assert.equal(r.ok, false); assert.equal(r.code, 127); assert.match(r.error, /Not authorized/);
 });
 
-test("something the installer leaves running doesn't keep the app waiting for its end", async () => {
-  const d = bin({ pkexec: "sleep 8 & exit 0", dnf: "exit 0" });
+test("something the installer leaves running doesn't keep the app waiting for its end", async (t) => {
+  const d = bin({ pkexec: 'sleep 60 & echo $! > "$(dirname "$0")/left"; exit 0', dnf: "exit 0" });
+  t.after(() => process.kill(+fs.readFileSync(path.join(d, "left"), "utf8")));
   const t0 = Date.now();
   assert.deepEqual(await install(pkg(), { look: lookIn(d) }), { ok: true });
   assert.ok(Date.now() - t0 < 6000);

@@ -17,7 +17,7 @@ test("the page waits for the new build's worker, then loads again, once", async 
   did.length = 0;
   const w = worker("installing");
   reg = { update: async () => { did.push("asked"); reg.installing = w; } };
-  const done = reloadNew();
+  const done = reloadNew(2000);
   await turn();
   w.become("installed"); await turn();
   assert.deepEqual(did, ["asked"]);

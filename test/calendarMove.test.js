@@ -49,8 +49,8 @@ test("a whole-day event moves by its days; of a repeating one, just that time", 
   const ev = walk({ allDay: true, day: "2027-03-30", endDay: "2027-04-01", at: at(3, 30), end: at(4, 1), rep: true, rid: "x" });
   await shiftEvent(ev, -3, SOURCES);
   assert.deepEqual([ev.day, ev.endDay], ["2027-03-27", "2027-03-29"]);
-  const { day, endDay, scope, rid } = sent[0][2];
-  assert.deepEqual([day, endDay, scope, rid], ["2027-03-27", "2027-03-29", "one", "x"]);
+  const { day, endDay, scope, rid, repeat } = sent[0][2];
+  assert.deepEqual([day, endDay, scope, rid, repeat], ["2027-03-27", "2027-03-29", "one", "x", "keep"], "and it goes on repeating");
 });
 
 test("a move that isn't saved goes back, and says why", async () => {

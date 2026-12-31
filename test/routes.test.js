@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
-import { start, tmp } from "./server.js";
+import { start, tmp, until } from "./server.js";
 
 test("a new password: the old one is asked for, a weak one is refused, and only the new one works afterwards", async (t) => {
   const s = await start(t), old = "correct horse", next = "another horse";
@@ -28,7 +28,11 @@ test("the calendars stay in the order they are put in", async (t) => {
   const now = async () => (await s.ask("/api/calendar/sources")).data.sources.map((x) => x.id).join("");
   const put = (ids) => s.ask("/api/calendar/sources/order", { method: "PUT", body: { ids } });
   assert.equal(await now(), "abc");
+  let heard = ""; // on another device with the calendar open
+  await new Promise((ok) => { const q = http.get({ host: "127.0.0.1", port: s.port, path: "/api/events", agent: false }, (r) => r.on("data", (d) => { heard += d; ok(); }).on("error", () => {})); t.after(() => q.destroy()); });
+  assert.doesNotMatch(heard, /event: calendar/);
   assert.deepEqual((await put(["c", "a", "b"])).data.sources.map((x) => x.id), ["c", "a", "b"]);
+  await until(() => /event: calendar\n/.test(heard), "the other device hears of it");
   assert.equal(await now(), "cab");
   // one added on another device meanwhile isn't named: it stays, after the others
   await put(["b", "gone", "c"]);
