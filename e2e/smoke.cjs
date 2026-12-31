@@ -188,7 +188,7 @@ async function listRests(b) {
   }
   const few = { none: () => [], four: (d) => [2, 9, 20, 41].map((n) => ({ title: `Visit ${n}`, at: d + n * 24 * H + 9 * H, end: d + n * 24 * H + 10 * H })),
     weekly: (d) => Array.from({ length: 1200 }, (_, i) => ({ title: "Class", at: d + (i - 600) * 7 * 24 * H + 9 * H, end: d + (i - 600) * 7 * 24 * H + 10 * H })) };
-  for (const [w, h] of [[1280, 800], [1440, 900], [1920, 1080], [2560, 1440]]) for (const [what, list] of Object.entries(few)) {
+  for (const [w, h] of [[360, 760], [1280, 800], [1440, 900], [1920, 1080], [2560, 1440]]) for (const [what, list] of Object.entries(few)) {
     const c = await b.newContext({ viewport: { width: w, height: h }, ...PAGE }), p = await c.newPage();
     await p.clock.setFixedTime(new Date(2026, 11, 31, 10));
     await putEvents(p, list); let asked = 0; p.on("request", (r) => { if (/calendar\/events/.test(r.url())) asked++; });
@@ -200,6 +200,14 @@ async function listRests(b) {
     asked = 0; await tabOf(p, "List").click(); await rest(p);
     const opening = asked, still = await asksOn(), open = await look(), bad = [];
     if (still || open.join() !== "December 2026,December 2026,0") bad.push(`opened: ${open.join(", ")}, ${opening} asked, then ${still} more`);
+    // the last rows gone to without a key or a finger (a screen reader does that): it stays there, and reads on
+    if (what === "weekly") for (const [how, back] of [["focus", 1], ["focus", 3], ["scrollIntoView", 1]]) {
+      await p.locator(".cal").focus(); await p.keyboard.press("t"); await rest(p); await asksOn();
+      const n = asked, was = await p.evaluate(([how, back]) => { const e = [...document.querySelectorAll(".cal-agenda .ca-ev")].at(-back); window.wentTo = e; e[how](); return document.querySelector(".cal-agenda").scrollTop; }, [how, back]);
+      await rest(p); await asksOn();
+      const [sees, now] = await p.evaluate(() => { const l = document.querySelector(".cal-agenda"), b = l.getBoundingClientRect(), r = window.wentTo.getBoundingClientRect(); return [window.wentTo.isConnected && r.top >= b.top - 1 && r.bottom <= b.bottom + 1, Math.round(l.scrollTop)]; });
+      if (!sees || asked === n) bad.push(`${how} on row ${back} from the end: ${sees ? "in sight" : "gone from sight"} (${Math.round(was)} to ${now}), ${asked - n} asked`);
+    }
     for (const wait of [60, 250, 500]) {
       await p.locator(".cal").focus(); await p.keyboard.press("t"); await rest(p);
       for (let i = 0; i < 5; i++) { await p.locator(".cal-next").click(); await p.waitForTimeout(wait); }

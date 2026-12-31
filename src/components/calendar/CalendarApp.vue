@@ -1121,9 +1121,9 @@ function listScroll(settled = false) {
   const box = listEl2.value;
   if (!box || (going && settled !== true)) return;
   // moved while everything else stayed as it was: by the person, some way that no key or finger tells of (a screen reader, find
-  // in page). (At the very end of the list it may only have had no room to go further)
+  // in page). (A day with too little after it to reach the top is held at the list's end)
   const at = pin === null ? null : dayPlace(pin);
-  if (at !== null && sizes(at) === pinned && Math.abs(box.scrollTop - at) > 2 && box.scrollTop < box.scrollHeight - box.clientHeight - 1) letGo();
+  if (at !== null && sizes(at) === pinned && Math.abs(box.scrollTop - Math.min(at, box.scrollHeight - box.clientHeight)) > 2) letGo();
   const top = box.scrollTop;
   const rows = [...box.querySelectorAll(".ca-day[data-day]")];
   const first = rows.find((r) => r.offsetTop + r.offsetHeight > top + 12);
