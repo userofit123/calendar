@@ -3,7 +3,7 @@ import { parseIcs, upcoming } from "../../server/ics.js";
 
 // Calendar opened from somewhere else: an .ics file (an "Add to calendar" download), a webcal:// link (a calendar to
 // subscribe to), or another app's "Add to calendar" (Android). The desktop app (desktop/main.js) and the Android app
-// (MainActivity.java) pass them here as addresses; CalendarApp.vue acts on them once the calendars are in:
+// (MainActivity.java) pass them here as addresses; useEventPanel.js acts on them once the calendars are in:
 // - calendar://new?title=&start=&end=&allDay=&where=&notes= : the New event form, filled in (start and end in ms)
 // - calendar://ics?data=<base64url> : the file's event in the New event form, or (several) adding them all
 // - webcal://… (or webcals://) : Settings > Calendars > Web link, with the link filled in

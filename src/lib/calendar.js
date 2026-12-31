@@ -271,7 +271,7 @@ export const yearOf = (t, now = Date.now()) => (new Date(t).getFullYear() === ne
 // The period's name in the top bar: a month, a day, or a range of days (a range within one month is named as its month).
 // form: 0 the whole of it (Wednesday, September 30; Sep 28 – Oct 4, 2026), 1 shorter (Wed, Sep 30; Sep 28 – Oct 4),
 // 2 the shorter one on two lines, for the narrowest bars, 3 that with its days in numbers (12/30 –, 1/5/2028), where a
-// language's short months are long. CalendarApp.vue (fitBar) picks the first that fits.
+// language's short months are long. useBarFit.js (fitBar) picks the first that fits.
 export function periodName(view, from, days = 1, form = 0, now = Date.now()) {
   const last = addDays(from, days - 1), say = (t, o) => new Date(t).toLocaleDateString(undefined, o);
   const length = form ? "short" : "long", other = yearOf(from, now), two = form > 1, month = form === 3 ? "numeric" : "short";
@@ -362,3 +362,5 @@ export function relText(ev, now = Date.now()) {
   if (ago < 60) return `${Math.round(ago / 7)} weeks ago`;
   return `${plural(Math.round(ago / 30.4), "month")} ago`;
 }
+// how many things a day holds, in words
+export const countText = (n) => (n ? `${n} item${n > 1 ? "s" : ""}` : "Nothing");

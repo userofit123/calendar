@@ -19,7 +19,7 @@ a browser at a desktop, a narrower and a phone width).
 The period's name with its arrows is **always** in the middle of the whole top bar, however many buttons are on its
 left or right, in every view, on a computer and a phone. Adding, removing or hiding a button must not move it.
 
-- A computer: `fitBar` in `CalendarApp.vue` gives the shorter side the difference (`--bal-l`, `--bal-r`; on two lines
+- A computer: `fitBar` in `useBarFit.js` gives the shorter side the difference (`--bal-l`, `--bal-r`; on two lines
   `--bal-two`), counting the desktop app's window buttons too.
 - A phone: the bar is a grid whose two outer columns are as wide as the wider of the two groups (`--cal-sw`).
 

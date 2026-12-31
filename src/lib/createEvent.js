@@ -47,7 +47,7 @@ export function eventMaker() {
 }
 
 // A form closed before it was saved (EventPanel.vue): nothing is asked, a pop-up says so and opens it again as it was.
-// unfinished: the form to open, waiting for the calendar to take it (CalendarApp.vue).
+// unfinished: the form to open, waiting for the calendar to take it (useEventPanel.js).
 // draft: { mode, ev, f... }, all the form needs. e, why: it was closed while being saved, and that failed.
 export const unfinished = shallowRef(null);
 let drafts = 0, offered = [], held = [], heldNote = 0;

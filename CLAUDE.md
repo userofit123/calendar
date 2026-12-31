@@ -20,6 +20,13 @@ looks: [DESIGN.md](DESIGN.md). Running it while you work: [docs/development.md](
   - Server files stay side by side in `server/`: the stand-ins are swapped in by the exact text of an import (`"./net.js"`).
 - `src/components/`: `calendar/` the views, the event panel and the sources; `app/` Settings and pop-ups; `auth/`
   sign-in; `fields/` date, time, colour and choice fields; `priore/` Priore tasks.
+  - `calendar/CalendarApp.vue` puts the calendar together: the top bar, the side, the keys, which days are on show.
+    What it shows: `MonthGrid.vue`, `WeekView.vue` (the week and the day), `ListView.vue`, `SearchResults.vue`,
+    `EventPanel.vue`, and in the side `CalendarList.vue`.
+  - How it works is in `use….js` beside it, one job each: `useEvents.js` reading the events (over `lib/eventCache.js` and
+    `lib/reading.js`) and the copy for offline, `useEventMoves.js` what a drag saves, `useEventPanel.js` what the panel shows, `useList.js` the
+    list's days and scrolling, `useMonthDay.js` a phone's day under the month, `useSearch.js`, `useBarFit.js` the top
+    bar's lines and the period's name, `useSwipe.js` and `usePull.js` the gestures.
 - `src/core/`: app-wide behaviour (theme, accounts, live updates, Back, tooltips, motion, time zone).
 - `src/lib/`: date and event logic and gestures, away from the components. `src/styles/`: all shared CSS, tokens first.
 - `src/phone/` and `src/demo/`: stand-ins that let the Android app and the demo run the server's own code

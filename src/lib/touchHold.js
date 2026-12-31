@@ -38,3 +38,4 @@ export function onRelease(fn) {
 }
 // While something is dragged: the page says so (no hover marks, no text being selected, the grabbing hand).
 export function dragging(on) { document.documentElement.classList.toggle("cal-dragging", on); }
+export const holding = () => document.documentElement.classList.contains("cal-dragging"); // (a finger with an event isn't swiping, not pulling)

@@ -6,7 +6,7 @@ import { forgetPlaces } from "./places.js";
 // the previous person's setup is cleared from this device first.
 const LAST = "calendar:user";
 // Kept on this device per person; cleared when another person signs in, and on sign-out.
-const COPY = "calendar:offline"; // last month to next month, for when the server can't be reached (CalendarApp.vue)
+const COPY = "calendar:offline"; // last month to next month, for when the server can't be reached (useEvents.js)
 const PERSONAL = ["calendar:theme", "calendar:view", "calendar:cal-side", COPY];
 const WIPE = "calendar:wipe";
 // What one account (core/accounts.js) keeps apart from the others: the personal keys, plus where its server is,
