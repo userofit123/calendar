@@ -329,6 +329,13 @@ const PHRASES = [
   ["camp dec 24 to 26","camp | 2026-12-24..2026-12-26 | - allday |  | ","mdy"],
   ["expo 2027-01-05 - 2027-01-07","expo | 2027-1-5..2027-1-7 | - allday |  | ","ymd"],
   ["expo 2027/1/5 to 2027/1/7","expo | 2027-1-5..2027-1-7 | - allday |  | ","ymd"],
+  // versions and sections aren't dates, a day alone stays in its year, "of" isn't from now
+  ["version 1.2-1.4","version 1.2-1.4 | - | - |  | "],
+  ["section 2.1-2.3","section 2.1-2.3 | - | - |  | "],
+  ["chapters 1.1-1.5","chapters 1.1-1.5 | - | - |  | "],
+  ["meet 24 dec to 2 friends","meet to 2 friends | 2026-12-24 | - |  | "],
+  ["in 5 minutes of fame","in 5 minutes of fame | - | - |  | "],
+  ["finish in an hour of work","finish in an hour of work | - | - |  | "],
 ];
 
 test("phrases people type", () => {

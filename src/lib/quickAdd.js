@@ -73,11 +73,11 @@ function fixWord(w) {
 }
 
 // "in 2 hours", "in 30 min", "in an hour": from now
-const FROM_NOW = /\sin\s(\d{1,3}(?:[.,]\d+)?|an?|half\san)\s?(h|hr|hrs|hours?|min|mins|minutes?)(?!\s(?:before|after|early|earlier|late)\b)(?=\s)/i; // ("check in an hour before" isn't)
+const FROM_NOW = /\sin\s(\d{1,3}(?:[.,]\d+)?|an?|half\san)\s?(h|hr|hrs|hours?|min|mins|minutes?)(?!\s(?:before|after|early|earlier|late|of)\b)(?=\s)/i; // ("check in an hour before", "in 5 minutes of fame" aren't)
 // several days: two dates with "-" or "to" between ("24 dec to 26 dec", "24/12-26/12"), or two days of one month
 // ("24-26 dec", "dec 24 to 26")
 const TH = "(?:st|nd|rd|th)?";
-const DATE = `(?:(?:the\\s)?\\d{1,2}${TH}\\s(?:of\\s)?${MONTH}(?:\\s\\d{4})?|${MONTH}\\s(?:the\\s)?\\d{1,2}${TH}(?:\\s\\d{4})?|\\d{1,4}(?:[/.]\\d{1,2}(?:[/.]\\d{1,4})?|(?<=\\d{4})-\\d{1,2}-\\d{1,2}))`;
+const DATE = `(?:(?:the\\s)?\\d{1,2}${TH}\\s(?:of\\s)?${MONTH}(?:\\s\\d{4})?|${MONTH}\\s(?:the\\s)?\\d{1,2}${TH}(?:\\s\\d{4})?|\\d{1,4}(?:\\/\\d{1,2}(?:\\/\\d{1,4})?|\\.\\d{2}(?:\\.\\d{1,4})?|\\.\\d\\.\\d{2,4}|(?<=\\d{4})-\\d{1,2}-\\d{1,2}))`;
 const DATES = new RegExp(`\\s(?:(?:on|from)\\s)?(?<a>${DATE}|\\d{1,2}${TH})(?:\\s?[-–]\\s?|\\s(?:to|until|till)\\s)(?<b>${DATE}|\\d{1,2}${TH}(?!\\s?(?:[ap]\\.?m|o'?clock)))(?=\\s)`, "i");
 const BARE_DAY = new RegExp(`^\\d{1,2}${TH}$`, "i");
 
@@ -206,6 +206,8 @@ export function quickAdd(text, { now = Date.now(), calendars = [], order = "dmy"
         const inYear = (t, y) => new Date(t).setFullYear(y);
         // "29 dec to 3 jan 2027": the first is the year before
         if (dated(b) && !dated(a)) { const y = new Date(to).getFullYear(); from = inYear(from, y); if (from > to) from = inYear(from, y - 1); }
+        // a day alone is in the other's year: "24 dec to 2 friends" isn't a year long
+        if (bare) to = inYear(to, new Date(from).getFullYear());
         if (to < from) { if (bare || dated(b)) return null; to = inYear(to, new Date(from).getFullYear() + 1); }
         lastDay = to;
         return from;
