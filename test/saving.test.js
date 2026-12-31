@@ -160,6 +160,15 @@ test("a new event saved again after no answer is there once, as the form says by
   try { await assert.rejects(off({ ...moved, src: "b" }), noAnswer); } finally { globalThis.fetch = real; }
   await off({ ...moved, src: "b", title: "Dentist, later" });
   assert.deepEqual(events.map((e) => [e.src, e.title, e.at]), [["b", "Dentist, later", moved.at]]);
+  // changed on another device since: not written over
+  const seen = eventMaker();
+  events = [];
+  act = (k) => (k.startsWith("POST") ? "lost" : null);
+  await timesOut("calendar/event", () => seen(body));
+  act = () => null;
+  events[0].title = "Theirs";
+  await assert.rejects(seen({ ...body, title: "Mine" }), (e) => e.data.error === "changed" && !noAnswer(e));
+  assert.deepEqual(events.map((e) => e.title), ["Theirs"]);
   // never arrived: added now
   const third = eventMaker();
   events = [];

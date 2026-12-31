@@ -18,6 +18,8 @@ export function eventMaker() {
       const there = await find(b, uid);
       if (!there) continue;
       if (sent.length > 1 || JSON.stringify(b) !== JSON.stringify(body)) {
+        // (changed on another device since: that isn't written over)
+        if (!sent.some((x) => says(there, x))) throw Object.assign(new Error("it changed"), { status: 409, data: { error: "changed", tried: true } });
         sent = [...sent, body];
         await call("calendar/event", { method: "PUT", body: { ...body, src: b.src, ...(body.src !== b.src ? { to: body.src } : {}),
           ref: there.ref, uid: there.uid, rid: there.rid, scope: "all" } });
@@ -45,6 +47,8 @@ export function notSaved(draft, e, why) {
     action: { label: "Open again", run: () => (unfinished.value = d) } });
 }
 
+// Whether an event is as a try asked for it.
+const says = (e, b) => ["title", "where", "notes"].every((k) => (e[k] ?? "").trim() === (b[k] ?? "").trim()) && (b.allDay ? e.day === b.day : e.at === b.at);
 // The event a try asked for, as its calendar has it now, or null. Throws when that calendar can't be read: then it
 // isn't known either, and nothing is added. (only: that calendar, also while it is switched off in the side panel)
 async function find(b, uid) {

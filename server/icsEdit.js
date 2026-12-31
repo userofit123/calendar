@@ -248,6 +248,16 @@ export function sameText(there, sent) {
   const a = saidIn(there), b = saidIn(sent);
   return a.length === b.length && b.every((x, i) => a[i].key === x.key && [...x.rest].every((l) => a[i].rest.has(l)));
 }
+// The same, and nobody has saved it since: an app that changes an event puts a new moment in it.
+export function sameWriting(there, sent) {
+  const moments = (t) => saidIn(t).map((x) => x.moments.sort().join()).join("|");
+  return sameText(there, sent) && moments(there) === moments(sent);
+}
+// Whether a file has all that a change (was → sent) changed. Lines the change left alone may be missing.
+export function showsChange(there, sent, was) {
+  const a = saidIn(there), b = saidIn(sent), lines = (t) => new Set(saidIn(t).flatMap((x) => [...x.rest])), now = lines(there), said = lines(sent), old = lines(was);
+  return a.length === b.length && b.every((x, i) => a[i].key === x.key) && [...said].every((l) => old.has(l) || now.has(l)) && [...old].every((l) => said.has(l) || !now.has(l));
+}
 // Whether a file that says something else than what was sent is still that change, written down in other words: the same
 // events at the same times with the same rules, and the moment of this change stands in the event it changed. (base: the
 // text the change was made from; a moment that was in it already isn't this change's.) Another app can have saved in the

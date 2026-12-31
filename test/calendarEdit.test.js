@@ -27,7 +27,7 @@ const event = (...more) => file("BEGIN:VEVENT", "UID:x", `DTSTART:${st(at)}`, `D
 
 // A calendar server with two calendars, and Calendar in front of it. fail(method, path): how a request goes wrong:
 // "cut" (nothing done, no answer), "done" (done, no answer), a number (that answer, nothing done), or
-// ["done", number] (done, with that answer). "page" for a number: a 200 with a web page, as something in between gives.
+// ["done", number] (done, with that answer). "page" for a number: a 200 with a web page, as something in between gives; "empty": a 200 with nothing.
 // etags: "none" or "same" (every version has the same one). rewrite(text): how it writes down what it is sent.
 async function world(t, first = event()) {
   const store = new Map([["/w/x.ics", { etag: '"1"', data: first }]]), log = [], w = { store, log, fail: () => null, mark: (e) => e };
@@ -40,8 +40,8 @@ async function world(t, first = event()) {
       if (q.method === "REPORT") return say(207, {}, `<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">${[...store].filter(([p]) => p.startsWith(q.url)).map(([p, o]) => `<d:response><d:href>${p}</d:href><d:propstat><d:prop><d:getetag>${o.etag.replace(/"/g, "&quot;")}</d:getetag><c:calendar-data>${o.data.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</c:calendar-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>`).join("")}</d:multistatus>`);
       const how = w.fail(q.method, q.url), done = Array.isArray(how) || how === "done", have = store.get(q.url);
       if (how === "cut") return res.destroy();
-      const reply = (code) => (code === "page" ? say(200, { "content-type": "text/html" }, "<html>Sign in to the network</html>") : say(code));
-      if (typeof how === "number" || how === "page") return reply(how);
+      const reply = (code) => (code === "page" ? say(200, { "content-type": "text/html" }, "<html>Sign in to the network</html>") : say(code === "empty" ? 200 : code));
+      if (typeof how === "number" || how === "page" || how === "empty") return reply(how);
       let code = 405, head = {}, text = "";
       const im = q.headers["if-match"];
       if (q.method === "GET") { if (have) { code = 200; head = { etag: w.mark(have.etag) }; text = have.data; } else code = 404; }
@@ -57,7 +57,7 @@ async function world(t, first = event()) {
   });
   await new Promise((r) => srv.listen(0, "127.0.0.1", r));
   const base = `http://127.0.0.1:${srv.address().port}`, dir = fs.mkdtempSync(path.join(os.tmpdir(), "calendar-edit-"));
-  fs.writeFileSync(path.join(dir, "calendar.json"), JSON.stringify({ holidaysChosen: true, sources: ["w", "a"].map((id) => ({ id, kind: "dav", name: id, color: 0, url: `${base}/${id}/`, dav: { server: null, user: "u", pass: "p" } })) }));
+  fs.writeFileSync(path.join(dir, "calendar.json"), JSON.stringify({ holidaysChosen: true, sources: ["w", "a", "c"].map((id) => ({ id, kind: "dav", name: id, color: 0, url: `${base}/${id}/`, dav: { server: null, user: "u", pass: "p" } })) }));
   const routes = createCalendar(dir, { dockerHost: "", lookup });
   w.call = async (method, body, p = "event", query = "") => {
     let out;
@@ -69,7 +69,7 @@ async function world(t, first = event()) {
   // what the server itself holds: [calendar, hours from the first time, name]
   w.times = () => [...store].flatMap(([p, o]) => upcoming(parseIcs(o.data).events, at - 2 * DAY, at + 20 * DAY).map((e) => [p[1], (e.at - at) / HOUR, e.title])).sort((x, y) => x[1] - y[1]);
   // a change as the screens send it: every text as it is shown
-  w.edit = (e, more) => w.call("PUT", { src: e.src, ref: e.ref, uid: e.uid, rid: e.rid, scope: "all", repeat: "keep", tz: "UTC", title: e.title, where: e.where ?? "", notes: e.notes ?? "", allDay: false, at: e.at, end: e.end, ...more });
+  w.edit = (e, more) => w.call("PUT", { form: w.form, src: e.src, ref: e.ref, uid: e.uid, rid: e.rid, scope: "all", repeat: "keep", tz: "UTC", title: e.title, where: e.where ?? "", notes: e.notes ?? "", allDay: false, at: e.at, end: e.end, ...more });
   const warn = console.warn; console.warn = () => {};
   t.after(() => { console.warn = warn; srv.closeAllConnections(); srv.close(); fs.rmSync(dir, { recursive: true, force: true }); });
   return w;
@@ -98,48 +98,52 @@ test("a new event is named as the form asks, never over one that is there; any o
   for (const bad of ["../x", "x", undefined, { a: 1 }]) assert.match((await w.call("POST", { ...body, uid: bad })).body.uid, /^[\da-f-]{36}@calendar-app$/);
 });
 
-test("a change or a move tried again after its answer was lost is saved, as the form says by then", async (t) => {
-  const w = await world(t), [e] = await w.list(), one = (o) => w.edit(e, { form: "f1", title: "New", at: at + 2 * HOUR, end: at + 3 * HOUR, ...o });
-  // (each answer is taken as lost: the form still has the event as it was)
-  assert.equal((await one()).status, 200);
-  const puts = () => w.log.filter((l) => l.startsWith("PUT")).length, n = puts();
-  assert.equal((await one()).status, 200);
-  assert.equal(puts(), n); // (it was there already)
-  assert.equal((await one({ title: "Newer" })).status, 200);
-  assert.deepEqual(w.times(), [["w", 2, "Newer"]]);
-  // to another calendar, again, with another name, and back
-  for (const [o, want] of [[{ to: "a" }, ["a", 2, "New"]], [{ to: "a" }, ["a", 2, "New"]], [{ to: "a", title: "Third" }, ["a", 2, "Third"]], [{ title: "Home" }, ["w", 2, "Home"]]]) {
-    const r = await one(o);
-    assert.deepEqual([r.status, w.times()], [200, [want]]);
+test("the same change sent again after its answer was lost is saved and writes nothing; any other is refused, and says why", async (t) => {
+  const series = event("RRULE:FREQ=DAILY;COUNT=6"), split = { scope: "following", title: "New" };
+  for (const [wish, files] of [[{ title: "New" }, 1], [split, 2], [{ to: "a", title: "New" }, 1]]) {
+    const w = await world(t, series), e = (await w.list())[2], name = JSON.stringify(wish), first = await w.edit(e, wish);
+    assert.equal(first.status, 200);
+    // (each answer is taken as lost: the form still has the event as it was)
+    const held = () => JSON.stringify([...w.store]), was = held(), writes = () => w.log.filter((l) => !/^(GET|REPORT)/.test(l)).length, n = writes();
+    assert.deepEqual([await w.edit(e, wish), held(), writes(), w.store.size], [first, was, n, files], name);
+    for (const other of [{ title: "Newer" }, { scope: "one", title: "New" }, { scope: "following", title: "Newer" }, { to: "a", title: "Newer" }]) {
+      const r = await w.edit(e, other);
+      assert.deepEqual([r.body.error, held(), writes()], [wish.to ? "not-found" : "changed", was, n], `${name}, then ${JSON.stringify(other)}`);
+      assert.equal(r.body.tried, true);
+    }
+    // another app's note, with only one of the event's moments renewed: neither saved nor written over
+    const [p, f] = [...w.store].at(-1);
+    w.store.set(p, { etag: '"77"', data: f.data.replace(/LAST-MODIFIED:.*/, "LAST-MODIFIED:20290101T000000Z\r\nCATEGORIES:theirs") });
+    const theirs = held();
+    assert.notEqual((await w.edit(e, wish)).status, 200, name);
+    assert.deepEqual([held(), writes()], [theirs, n], name);
   }
-  // another form that has the event as it was, and this one after a change made elsewhere: still refused
-  assert.equal((await one({ form: "f2" })).body.error, "changed");
-  assert.equal((await one({ form: undefined })).body.error, "changed");
-  const [p, f] = [...w.store][0];
-  w.store.set(p, { etag: '"other"', data: f.data.replace("SUMMARY:Home", "SUMMARY:Elsewhere").replace(/DTSTAMP:.*/, "DTSTAMP:20200101T000000Z") });
-  assert.equal((await one({ title: "Home" })).body.error, "changed");
-  w.store.clear();
-  assert.equal((await one()).body.error, "not-found");
 });
 
-test("this and following tried again after its answer was lost: one new series, as the form says by then", async (t) => {
-  const w = await world(t, event("RRULE:FREQ=DAILY;COUNT=6")), list = await w.list();
-  const go = (title, scope = "following", more) => w.edit(list[3], { form: "f", scope, title, ...more }), names = () => w.times().map((x) => x[2]).join(" ");
-  assert.equal((await go("New")).status, 200);
-  for (const [title, want] of [["New", "Ev Ev Ev New New New"], ["Newer", "Ev Ev Ev Newer Newer Newer"]]) {
-    const r = await go(title);
-    assert.deepEqual([r.status, names(), w.store.size], [200, want, 2]);
-    assert.equal((await w.list()).find((x) => x.title === title).uid, r.body.uid);
+test("a move or a split that got halfway: another change clears what it left, and what someone changed since stays and is told", async (t) => {
+  const series = event("RRULE:FREQ=DAILY;COUNT=6");
+  const isOld = (p) => p === "/w/x.ics", stuck = { a: (m, p) => (m === "DELETE" || (m === "PUT" && isOld(p)) ? 500 : null) };
+  for (const half of [{ to: "a", title: "New" }, { scope: "following", title: "New" }]) for (const then of [{ title: "Other" }, { scope: "one", title: "Other" }, { scope: "following", title: "Other" }, { to: "a", title: "Other" }, half]) for (const changed of [false, true]) {
+    const w = await world(t, series), e = (await w.list())[2], name = JSON.stringify([half, then, changed]);
+    w.fail = stuck.a;
+    assert.equal((await w.edit(e, half)).body.at, half.to ? "both" : "twice", name);
+    w.fail = () => null;
+    const [p, f] = [...w.store].find(([x]) => !isOld(x));
+    if (changed) w.store.set(p, { etag: '"77"', data: f.data.replace("SUMMARY:New", "SUMMARY:Theirs").replace(/LAST-MODIFIED:.*/, "LAST-MODIFIED:20290101T000000Z") });
+    const r = await w.edit(e, then);
+    if (changed) assert.deepEqual([r.body.error, w.store.get(p)?.data.includes("Theirs"), w.store.has("/w/x.ics")], ["twice", true, true], name);
+    else assert.deepEqual([r.status, w.times().length], [200, 6], name);
+    // (told once more, as this change can't take it away)
+    if (!changed && then.title === "Other" && then.scope !== "following" && !(half.to && then.to)) {
+      const v = await world(t, series), g = (await v.list())[2];
+      v.fail = stuck.a; await v.edit(g, half);
+      const left = [...v.store.keys()].find((x) => !isOld(x));
+      v.fail = (m, x) => (m === "DELETE" && x === left ? 500 : null);
+      for (let i = 0; i < 2; i++) assert.equal((await v.edit(g, then)).body.error, "twice", name);
+      v.fail = () => null;
+      assert.deepEqual([(await v.edit(g, then)).status, v.times().length], [200, 6], name);
+    }
   }
-  // then every time instead, and this one only: the series that was started goes
-  assert.deepEqual([(await go("All", "all")).status, names(), w.store.size], [200, "All All All All All All", 1]);
-  assert.deepEqual([(await go("One", "one")).status, names(), w.store.size], [200, "Ev Ev Ev One Ev Ev", 1]);
-  assert.deepEqual([(await go("New")).status, names(), w.store.size], [200, "Ev Ev Ev New New New", 2]);
-  // the series that was started can't be taken away: said, and trying again finishes it
-  w.fail = (m) => (m === "DELETE" ? 500 : null);
-  assert.equal((await go("All", "all")).body.at, "twice");
-  w.fail = () => null;
-  assert.deepEqual([(await go("All", "all")).status, names(), w.store.size], [200, "All All All All All All", 1]);
 });
 
 test("one calendar's events can be asked for while it is switched off", async (t) => {
@@ -155,10 +159,13 @@ test("a change says which event has the changed time: for this and following, th
   const news = (await w.list()).filter((e) => e.title === "New");
   assert.equal(news.length, 6);
   assert.deepEqual([...new Set(news.map((e) => e.uid))], [r.body.uid]);
-  // one left by an earlier try that said something else: the name it got instead
-  w.store.set("/w/x.ics", { etag: '"1"', data: event("RRULE:FREQ=DAILY;COUNT=10") });
-  r = await w.edit(list[4], { scope: "following", title: "Newer" });
-  assert.deepEqual([...new Set((await w.list()).filter((e) => e.title === "Newer").map((e) => e.uid))], [r.body.uid]);
+  // one that got halfway, with another name then: the name it got instead
+  const v = await world(t, event("RRULE:FREQ=DAILY;COUNT=10")), e = (await v.list())[4];
+  v.fail = (m, p) => (m === "DELETE" || (m === "PUT" && p === "/w/x.ics") ? 500 : null);
+  assert.equal((await v.edit(e, { scope: "following", title: "New" })).body.at, "twice");
+  v.fail = () => null;
+  r = await v.edit(e, { scope: "following", title: "Newer" });
+  assert.deepEqual([...new Set((await v.list()).filter((x) => x.title === "Newer").map((x) => x.uid))], [r.body.uid]);
 });
 
 test("a delete whose answer was lost is done, not reported as failed", async (t) => {
@@ -274,6 +281,7 @@ test("every step of a move, a split and a delete, with every kind of answer: not
       const name = `${what}, ${rewrite ? "own way" : "as sent"}, then "${again}": ${JSON.stringify(plan.map(([[m, p], a, once]) => [m, isOld === p ? "old" : "new", a, once ? "once" : "always"]))}`;
       w.rewrite = rewrite; w.store.clear(); w.store.set(W, { etag: '"1"', data: rewrite ? rewrite(series) : series });
       const seen = plan.map(() => 0);
+      w.form = `f${runs}`; // (each is a form of its own)
       let reads = 0; // (the read before a change is not one of its steps)
       w.fail = (m, p) => {
         if (m === "GET" && isOld(p) && !reads++) return null;
@@ -289,13 +297,73 @@ test("every step of a move, a split and a delete, with every kind of answer: not
   assert.ok(runs > 1000);
 });
 
+// Two devices at random: one with a form whose answers get lost, or go wrong at any request, and whose choices change from
+// try to try; the other one (or another app) saves the same files in between. EDIT_RUNS: more of them.
+test("two devices, lost answers and changing choices, at random: nothing lost, doubled, written over or falsely said saved", async (t) => {
+  let seed = Number(process.env.EDIT_SEED ?? 7);
+  const rnd = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor((seed / 2147483648) * n); }, any = (l) => l[rnd(l.length)];
+  const w = await world(t), base = new URL((await w.list())[0].ref.href).origin, found = { lost: [], doubled: [], overwritten: [], "falsely saved": [] };
+  const faults = ["cut", "done", "page", "empty", ["done", "empty"], 500, 412, ["done", "page"], ["done", 500], ["done", 412], ["done", 404]], seen = { saved: 0, refused: 0 };
+  for (let run = 0; run < Number(process.env.EDIT_RUNS ?? 400); run++) {
+    Object.assign(w, { form: `f${run}`, rewrite: any([null, ownWay]), etags: any([null, null, "none", "same"]), fail: () => null });
+    w.store.clear(); w.store.set("/w/x.ics", { etag: `"r${run}"`, data: event("RRULE:FREQ=DAILY;COUNT=6") });
+    // (one of the events there now, as a screen that has just read them shows it)
+    const open = () => { const [p, o] = any([...w.store]), e = any(upcoming(parseIcs(o.data).events, at - DAY, at + 9 * DAY)); return { ...e, src: p[1], uid: parseIcs(o.data).events[0].uid, ref: { href: base + p, etag: w.etags === "same" ? '"1"' : o.etag } }; };
+    const marks = [], story = [];
+    let e = open(), told = false, title = 0, wish = null;
+    const check = (r) => {
+      const hours = w.times().map((x) => x[1]), all = [...w.store.values()].map((o) => o.data).join(), note = (k) => found[k].push(`run ${run} ${w.etags} ${!!w.rewrite}: ${story.join("; ")}`);
+      if (new Set(hours).size !== 6) note("lost");
+      if (marks.some((m) => !all.includes(m))) note("overwritten");
+      if (r?.status !== 200) return;
+      if (hours.length > 6 && !told) note("doubled");
+      if (!w.times().some(([src, h, name]) => src === (wish.to ?? e.src) && h === (e.at - at) / HOUR && name === wish.title)) note("falsely saved");
+    };
+    for (let step = 0; step < 5; step++) {
+      if (!rnd(4)) { // the other device
+        const [p, f] = any([...w.store]), m = `X-THEIRS:${run}-${step}`, name = rnd(2) ? "SUMMARY:Theirs" : null;
+        w.store.set(p, { etag: `"t${run}-${step}"`, data: f.data.replace(/SUMMARY[^:]*:.*/g, (l) => `${name ?? l}\r\n${m}`).replace(/LAST-MODIFIED:.*/g, `LAST-MODIFIED:${st(Date.now() + (step + 9) * DAY)}`) });
+        marks.push(m); story.push(`theirs ${p}${name ? " renamed" : ""}`);
+        check();
+      }
+      if (!wish || rnd(2)) wish = { title: `T${++title}`, ...any([{ scope: "one" }, { scope: "following" }, { scope: "all" }, { to: any(["w", "a", "c"].filter((x) => x !== e.src)) }]) };
+      let skip = rnd(6), left = rnd(2) ? 0 : any([1, 1, 2, 99]);
+      const how = any(faults);
+      // (a file that is there is never said not to be: nothing else could tell that one is gone)
+      w.fail = (m) => (!left || skip-- > 0 || (m === "GET" && String(how) === "done,404") ? null : (left--, how));
+      const r = await w.edit(e, wish);
+      w.fail = () => null;
+      story.push(`${JSON.stringify(wish)} of ${e.src} ${(e.at - at) / DAY}, ${JSON.stringify(how)}: ${r.status} ${JSON.stringify(r.body)}`);
+      check(r);
+      seen[r.status === 200 ? "saved" : "refused"]++;
+      told ||= r.body.error === "twice";
+      if (!rnd(4)) { e = open(); wish = null; story.push("opened again"); if (w.times().length > 6) told = true; } // (it shows them twice)
+    }
+  }
+  if (process.env.EDIT_RUNS) console.log(seen, Object.entries(found).map(([k, l]) => `${k}: ${l.length}`).join(", "));
+  assert.deepEqual(Object.entries(found).filter(([, l]) => l.length).map(([k, l]) => `${k} x${l.length}: ${l[0]}`), []);
+  assert.ok(seen.saved > 100 && seen.refused > 100);
+});
+
+test("an empty answer proves nothing: another device's change in between isn't told as this one, a server's own moments are no trouble", async (t) => {
+  for (const wish of [{ title: "Mine" }, { notes: "Mine" }, { at: at + HOUR, end: at + 2 * HOUR }, { alarms: [15] }]) for (const theirs of [true, false]) {
+    const w = await world(t), [e] = await w.list();
+    w.rewrite = (text) => text.replace(/(DTSTAMP|LAST-MODIFIED):.*/g, "$1:20300101T000000Z").replace(/X-KEEP:1\r\n/, "");
+    if (theirs) w.fail = (m) => { if (m === "PUT") w.store.set("/w/x.ics", { etag: '"9"', data: event("LOCATION:Theirs") }); return m === "PUT" ? "empty" : null; };
+    else w.bare = true;
+    const r = await w.edit(e, wish);
+    assert.deepEqual([r.status === 200, w.store.get("/w/x.ics").data.includes("Theirs")], [!theirs, theirs], JSON.stringify(wish));
+  }
+});
+
 test("a page instead of an answer is never taken for a calendar's: not saved, not deleted, not still there, not another event", async (t) => {
   const series = event("RRULE:FREQ=DAILY;COUNT=10");
   for (const etags of [null, "none", "same"]) for (const rewrite of [null, ownWay]) {
-    const w = await world(t, series), first = (await w.list())[4], name = `${etags} ${!!rewrite}`;
-    Object.assign(w, { etags, rewrite });
-    const go = async (how, act) => {
-      w.store.clear(); w.store.set("/w/x.ics", { etag: '"1"', data: series });
+    const name = `${etags} ${!!rewrite}`;
+    let w, first;
+    const go = async (how, act) => { // (each in a world of its own: nothing is left by the one before)
+      w = await world(t, series); first = (await w.list())[4];
+      Object.assign(w, { etags, rewrite });
       let reads = 0;
       w.fail = (m, p) => (m === "GET" && p === "/w/x.ics" && !reads++ ? null : how(m, p) ?? null);
       const r = await act();
@@ -310,8 +378,8 @@ test("a page instead of an answer is never taken for a calendar's: not saved, no
     // a move: the old one is gone, but says not, and can't be read back; it isn't gone; the new one's answer is lost
     for (const n of [404, 412, 500]) assert.deepEqual(await go((m, p) => (m === "DELETE" ? ["done", n] : m === "GET" && old(p) && "page"), move), ["both", 10, 1], name);
     assert.deepEqual(await go((m, p) => m === "DELETE" && old(p) && "page", move), ["old", 10, 1], name);
-    assert.deepEqual(await go((m, p) => m === "DELETE" && "page", move), ["both", 20, 2], name);
     assert.deepEqual(await go((m, p) => !old(p) && (m === "PUT" ? "done" : "page"), move), ["maybe", 20, 2], name);
+    assert.deepEqual(await go((m, p) => m === "DELETE" && "page", move), ["both", 20, 2], name);
     // plain changes and deletes; and what is there now being a page
     for (const act of [change({ title: "New" }), remove("one"), remove("all")]) {
       assert.deepEqual(await go((m) => m !== "GET" && "page", act), ["failed", 10, 1], name);
