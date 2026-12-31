@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import crypto from "node:crypto";
 import http from "node:http";
 import https from "node:https";
 import tls from "node:tls";
@@ -460,7 +461,7 @@ test("iCloud's way: the calendars are on another host than the sign-in, listed, 
   const login = { address: "https://caldav.icloud.com/", user: "demo", pass: "pw" }, browse = (call) => call("POST /api/calendar/browse", login);
   const add = (call, url) => call("POST /api/calendar/sources", { kind: "dav", name: "Home", dav: { ...login, url } });
   try {
-    await withCalendar([], { lookup: find }, async ({ call, look, saved }) => {
+    await withCalendar([], { lookup: find }, async ({ call, look, saved, dir }) => {
       const r = await browse(call);
       assert.deepEqual(r.body.calendars?.map((c) => c.url), ["https://p42-caldav.icloud.com/1/calendars/home/"]);
       assert.equal((await add(call, "https://p42-caldav.icloud.com/1/calendars/other/")).status, 400, "one that server didn't name");
@@ -477,6 +478,22 @@ test("iCloud's way: the calendars are on another host than the sign-in, listed, 
       home = "https://p42-caldav.icloud.com/1/calendars/";
       tls.setDefaultCACertificates([...trusted, sign.cert.toString()]);
       assert.equal((await browse(call)).body.error, "unreachable");
+      assert.equal(two.seen.length, 0);
+      // nor is one trusted by hand for that host, also when it was once
+      const file = path.join(dir, "calendar.json"), all = JSON.parse(fs.readFileSync(file, "utf8")), id = all.sources[0].id;
+      const trust = new crypto.X509Certificate(hold.cert).fingerprint256;
+      for (const kept of [{}, { ca: hold.cert.toString(), fingerprint: trust }]) {
+        fs.writeFileSync(file, JSON.stringify({ ...all, sources: [{ ...all.sources[0], dav: { ...all.sources[0].dav, ...kept } }] }));
+        const now = createCalendar(dir, { dockerHost: "", lookup: find, containers: async () => [], hostName: "" });
+        for (const body of [{}, { trust }]) {
+          const r = {}, q = Object.assign(Readable.from([JSON.stringify(body)]), { headers: {}, user: { id: "me", admin: true } });
+          await now["POST /api/calendar/sources/cert"](q, {}, new URL(`http://x/?id=${id}`), (_, status, b) => Object.assign(r, { status, error: b.error }));
+          assert.deepEqual(r, { status: 409, error: "cert-invalid" });
+        }
+        const r = await now.events("me", Date.now() - DAY, Date.now() + 20 * DAY, { tz: "UTC" });
+        assert.deepEqual([names(r), r.failed.map((f) => f.error), r.sources[0].problem], [[], ["cert-invalid"], "cert-invalid"]);
+        assert.match(problemText(r.failed[0], r.sources[0]).fix, /password wasn't sent/);
+      }
       assert.equal(two.seen.length, 0);
     });
   } finally { https.request = real; tls.setDefaultCACertificates(trusted); await one.close(); await two.close(); }

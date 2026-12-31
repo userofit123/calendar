@@ -113,6 +113,7 @@ export function problemText(f, s = {}) {
       ? ["1 event left out", "Its date or length can't be read. Correct it in the app it was made in."]
       : [`${s.skipped} events left out`, "Their dates or lengths can't be read. Correct them in the app they were made in."],
     "cert-changed": ["Its certificate changed", `${where} doesn't show the certificate it had, so your password wasn't sent. If you renewed the certificate, look at the new one and trust it in Settings → Calendars.`],
+    "cert-invalid": ["Its certificate isn't valid", `${where} doesn't show a valid certificate, so your password wasn't sent. Your calendars there show again once it does.`],
     "cert-expired": ["Its certificate has expired", `Renew the certificate on ${where}. Then trust the new one here, if Calendar asks.`],
     blocked: ["Address not allowed", "Calendar doesn't read calendars from that address."],
     elsewhere: ["Sent to another server", "The calendar server pointed somewhere else, so the password wasn't sent there. Add the calendar again under This server."],

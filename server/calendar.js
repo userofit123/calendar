@@ -14,7 +14,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { parseIcs, upcoming, faulty, cutText, MAX_TEXT } from "./ics.js";
-import { esc, fold, newEvent, changeEvent, removeEvent, repeatOf, sameText, REPEATS } from "./icsEdit.js";
+import { esc, fold, newEvent, changeEvent, removeEvent, repeatOf, sameText, savedAs, REPEATS } from "./icsEdit.js";
 import { guard, body, bodyJson } from "./net.js";
 import { findServices, KINDS } from "./services.js";
 import { probe, listCalendars, sameProvider, calendarObjects, repeatingObjects, wholeCalendar, getObject, putObject, deleteObject } from "./caldav.js";
@@ -397,7 +397,9 @@ export function createCalendar(dir, opts = {}) {
     const out = [];
     for (const [uid, list] of groups) {
       const master = list.find((e) => !e.recurrenceId) ?? list[0];
-      for (const it of upcoming(list, from, to, budget)) out.push({ ...it, uid: uid.slice(0, 1000), rep: !!(master.rrule || master.rdates?.length || list.length > 1), ...extra(master, list) });
+      // changed: some of its days were changed on their own (the form says what turning off repeating does to them)
+      const changed = list.some((e) => e !== master && e.recurrenceId && e.status !== "CANCELLED");
+      for (const it of upcoming(list, from, to, budget)) out.push({ ...it, uid: uid.slice(0, 1000), rep: !!(master.rrule || master.rdates?.length || list.length > 1), ...(changed ? { changed } : {}), ...extra(master, list) });
     }
     budget.ms -= Date.now() - t0;
     return out;
@@ -667,7 +669,9 @@ export function createCalendar(dir, opts = {}) {
   // way it must be for the same name as then (certName), whatever address Docker gives the server. No password is ever
   // sent without that check.
   // A calendar on another host of the provider than the address typed (caldav.js, sameProvider) is never one at home.
-  const tls = ({ dav, url }) => (!dav?.server ? { ...(dav?.ca ? { ca: dav.ca } : {}), ...(dav?.address && new URL(url).origin !== new URL(dav.address).origin ? { publicOnly: true } : {}) } : dav.ca ? { ca: dav.ca, anyName: dav.certName || true }
+  // Nobody gave the password for that host but the server that named it, so only a valid certificate will do there.
+  const elsewhere = ({ dav, url }) => !dav?.server && !!dav?.address && new URL(url).origin !== new URL(dav.address).origin;
+  const tls = ({ dav, url }) => (elsewhere({ dav, url }) ? { publicOnly: true } : !dav?.server ? (dav?.ca ? { ca: dav.ca } : {}) : dav.ca ? { ca: dav.ca, anyName: dav.certName || true }
     : dav.certName && /^https:/i.test(url ?? "") ? { anyName: dav.certName } : {});
   // The certificate a server found in Docker had, kept the first time it is used. (certName "": it names nothing usable)
   // Asked with no password. Calendars added before this was kept get it on their next read.
@@ -692,8 +696,9 @@ export function createCalendar(dir, opts = {}) {
   const certTrouble = (src, e) => {
     if (src.kind !== "dav" || e?.status || e?.reason) return null;
     const said = `${e?.code ?? ""} ${e?.message ?? ""}`;
-    return /CERT_HAS_EXPIRED|certificate (has )?expired|CertificateExpired/i.test(said) ? "cert-expired"
+    const why = /CERT_HAS_EXPIRED|certificate (has )?expired|CertificateExpired/i.test(said) ? "cert-expired"
       : /SELF_SIGNED|UNABLE_TO_(VERIFY|GET_ISSUER)|CERT_(SIGNATURE|UNTRUSTED|REJECTED)|INVALID_(CA|PURPOSE)|ALTNAME|trust anchor|CertPath|not verified/i.test(said) ? "cert-changed" : null;
+    return why && elsewhere(src) ? "cert-invalid" : why; // (that one can't be trusted by hand)
   };
   const findSrc = (u, id) => { const all = read(u); return { all, src: all.sources.find((s) => s.id === id) }; };
   const newKey = (u, id) => { const secret = crypto.randomBytes(24).toString("base64url"); return { key: `calfeed.${u}.${id}.${secret}`, hash: hash(secret).toString("hex") }; };
@@ -765,11 +770,11 @@ export function createCalendar(dir, opts = {}) {
   // On the error: `there`, what the file holds instead, and `untouched`: this clearly didn't change it, and can't any more.
   async function putFile(src, href, text, etag, old = null) {
     const creds = credsOf(src), ask = () => putObject(request, href, text, etag, creds, tls(src));
-    let lost = false, empty = false, e;
+    let lost = false, empty = false, ok = false, e;
     try {
       const r = await ask().catch((x) => { if (!unclear(x)) throw x; lost = true; return ask(); });
       if (proves(r)) return { was: false };
-      empty = !r.body?.length;
+      ok = true; empty = !r.body?.length;
       e = odd();
     } catch (x) { e = x; }
     const now = unsent(e) ? {} : await look(src, href), has = now.data != null;
@@ -777,6 +782,8 @@ export function createCalendar(dir, opts = {}) {
     const asItWas = etag === null ? now.gone : has && old !== null && sameText(now.data, old);
     // (a bare "OK", and the event is there in words of the server's own)
     if (empty && has && !asItWas && holds(now.data, parseIcs(text).events[0]?.uid)) return { was: false };
+    // (or it wrote the event down with other words: its times are those sent, and it is this change that shows)
+    if (has && !asItWas && (lost || !e.changed) && savedAs(now.data, text, ok ? old : null)) return { was: false };
     throw Object.assign(e, { there: has ? now : null, untouched: unsent(e) || (!lost && !!(asItWas || (e.changed && has))) });
   }
   // Takes a file away, asked and looked after in the same way. On the error: `gone`, it wasn't there to begin with;
@@ -1026,6 +1033,7 @@ export function createCalendar(dir, opts = {}) {
       try {
         // (it may be right again: then there is nothing to ask)
         if (!(await answers(old).then(() => true, (e) => { if (!certTrouble(src, e)) throw e; return false; }))) {
+          if (elsewhere(src)) return send(res, 409, { error: "cert-invalid" });
           const cert = await certOf(base);
           if (!cert.trusted && b.trust !== cert.fingerprint) return send(res, 409, { error: "cert", fingerprint: cert.fingerprint, name: cert.name, why: cert.why });
           got = old.server ? certKept(cert, base) : cert.trusted ? {} : { ca: cert.pem, fingerprint: cert.fingerprint };

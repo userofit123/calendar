@@ -238,13 +238,26 @@ function saidIn(text) {
       if (depth || !READ.has(p.name) || (p.name === "RDATE" && p.params.VALUE === "PERIOD")) rest.add(`${p.name}:${p.value.trim().toLowerCase()}`);
       if (p.name === "END") depth--;
     }
-    return { rest, key: JSON.stringify([e.uid, when(e.recurrenceId), when(e.start), e.start ? lengthOf(e) : null, e.rrule || e.rdates.length ? e.start?.tz : null, rule(e.rrule), list(e.exdates), list(e.rdates), word(e.title), word(e.where), word(e.notes)]) };
+    const times = [e.uid, when(e.recurrenceId), when(e.start), e.start ? lengthOf(e) : null, e.rrule || e.rdates.length ? e.start?.tz : null, rule(e.rrule), list(e.exdates), list(e.rdates)];
+    return { rest, times: JSON.stringify(times), key: JSON.stringify([...times, word(e.title), word(e.where), word(e.notes)]) };
   }).sort((a, b) => (a.key < b.key ? -1 : 1));
 }
 export function sameText(there, sent) {
   if (there === sent) return true;
   const a = saidIn(there), b = saidIn(sent);
   return a.length === b.length && b.every((x, i) => a[i].key === x.key && [...x.rest].every((l) => a[i].rest.has(l)));
+}
+// Whether a file that says something else than what was sent is still that change, written down in other words: the same
+// events at the same times with the same rules, and either the moment of this change stands in it, or (old: what it held
+// before, when that is known) all that the change took out is gone. Anything less proves nothing.
+export function savedAs(there, sent, old = null) {
+  const times = (t) => saidIn(t).map((x) => x.times).sort().join();
+  if (times(there) !== times(sent)) return false;
+  const lined = (t) => new Set(unfold(t ?? "").map((l) => l.trim()).filter(Boolean)), now = lined(there), was = lined(old), said = lined(sent);
+  const stamp = (l) => STAMPS.has(prop(l)?.name);
+  if ([...said].some((l) => /^(DTSTAMP|LAST-MODIFIED)[;:]/i.test(l) && !was.has(l) && now.has(l))) return true;
+  const out = [...was].filter((l) => !said.has(l) && !stamp(l));
+  return out.length > 0 && !out.some((l) => now.has(l));
 }
 const BUDGET = () => ({ left: 200_000, until: Date.now() + 1000 });
 // How many times a series' rule came before a time (for a COUNT carried over to the series that goes on from there).

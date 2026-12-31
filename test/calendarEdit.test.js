@@ -309,3 +309,41 @@ test("an event in the other calendar that says less than the one being moved is 
   const r = await w.edit((await w.list()).find((x) => x.src === "w"), { to: "a" });
   assert.deepEqual([r.status, r.body, w.store.size], [409, { error: "exists", status: 412, at: "old" }, 2]);
 });
+
+test("a server that answers with a text and writes the event down in other words: a change it did is saved, one it didn't isn't", async (t) => {
+  const louder = (text) => text.replace(/SUMMARY:(.*)/g, (_, s) => `SUMMARY:${s.replace(/ \(kept\)$/, "")} (kept)`), restamped = (text) => louder(text).replace(/(DTSTAMP|LAST-MODIFIED):.*/g, "$1:20200101T000000Z");
+  for (const rewrite of [louder, restamped]) {
+    const w = await world(t, event("RRULE:FREQ=DAILY;COUNT=10")), first = (await w.list())[4], text = w.store.get("/w/x.ics").data;
+    const go = async (more, how) => {
+      w.store.clear(); w.store.set("/w/x.ics", { etag: '"1"', data: text });
+      Object.assign(w, { rewrite, fail: (m, p) => (m === "GET" ? null : how(m, p)) });
+      const r = await w.edit(first, more);
+      return [r.status === 200 ? "ok" : r.body.at ?? "failed", w.times().length, w.store.size];
+    };
+    const done = () => ["done", "page"], old = (p) => p === "/w/x.ics", split = { scope: "following", title: "New" };
+    for (const more of [{ title: "New" }, { at: first.at + HOUR, end: first.end + HOUR }]) {
+      assert.deepEqual(await go(more, done), ["ok", 10, 1]);
+      assert.deepEqual(await go(more, () => "page"), ["failed", 10, 1]);
+    }
+    // (a new file has nothing before it to compare with: only the moment of the change tells)
+    if (rewrite === louder) for (const [more, files] of [[split, 2], [{ to: "a" }, 1]]) assert.deepEqual(await go(more, done), ["ok", 10, files]);
+    assert.deepEqual(await go(split, (m, p) => (old(p) ? "page" : m === "PUT" ? ["done", 201] : null)), ["failed", 10, 1]);
+  }
+});
+
+test("another device's change is never taken for the one that was refused", async (t) => {
+  const w = await world(t), [e] = await w.list();
+  w.fail = (m) => { if (m === "PUT") w.store.set("/w/x.ics", { etag: '"9"', data: event().replace("SUMMARY:Ev", "SUMMARY:Theirs") }); return null; };
+  assert.deepEqual([(await w.edit(e, { title: "Mine" })).body.error, w.times()[0][2]], ["changed", "Theirs"]);
+});
+
+test("a series with days changed on their own says so, and turning off its repeating takes those days too", async (t) => {
+  const own = (status) => event("RRULE:FREQ=DAILY;COUNT=5", "END:VEVENT", "BEGIN:VEVENT", "UID:x", `RECURRENCE-ID:${st(at + 2 * DAY)}`, `DTSTART:${st(at + 2 * DAY + HOUR)}`, `DTEND:${st(at + 2 * DAY + 2 * HOUR)}`, "SUMMARY:Own", ...status);
+  const w = await world(t, own([])), list = await w.list();
+  assert.ok(list.length === 5 && list.every((e) => e.changed === true));
+  assert.equal((await w.edit(list[0], { repeat: "none" })).status, 200);
+  assert.deepEqual(w.times(), [["w", 0, "Ev"]]);
+  assert.equal((await w.list())[0].changed, undefined);
+  // (a day only deleted isn't one that was changed)
+  for (const first of [event("RRULE:FREQ=DAILY;COUNT=5"), event("RRULE:FREQ=DAILY;COUNT=5", `EXDATE:${st(at + DAY)}`), own(["STATUS:CANCELLED"])]) assert.ok((await (await world(t, first)).list()).every((e) => e.changed === undefined));
+});
