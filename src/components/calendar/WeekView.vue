@@ -49,8 +49,10 @@ const nowTop = computed(() => minutesOf(props.now) * (HOUR / 60));
 const grid = ref(null);
 // The day grid opens an hour or so before now (else 7:30), never with an event cut in half at the top (D-21). Late in
 // the day the browser can't scroll that far, so the point is first kept to what it can reach. Opened before the
-// events came: once they come, it opens again, unless the person has scrolled since.
-let openedAt = null;
+// events came: once they come, it opens again, unless the person has scrolled since. (Moved and by a person: the browser
+// moves it too, when the hours get taller for a moment, as while the top bar is measured.)
+let openedAt = null, handled = false; // handled: a wheel, finger, button or key on the hours since they opened
+function open() { handled = false; scrollToNow(); }
 function scrollToNow() {
   const g = grid.value;
   if (!g) return;
@@ -62,13 +64,13 @@ function scrollToNow() {
   g.scrollTop = Math.max(0, top * HOUR / 60 - (top < at ? 8 : 0));
   openedAt = blocks.length ? null : g.scrollTop;
 }
-const stillOpening = () => openedAt != null && grid.value?.scrollTop === openedAt;
+const stillOpening = () => openedAt != null && !(handled && grid.value?.scrollTop !== openedAt);
 // (once they are drawn: the whole-day ones across the top leave the hours less room)
 watch(events, () => { if (stillOpening()) nextTick(scrollToNow); });
 // The search takes this view's place: where the hours stood (null: nobody has scrolled and the events are still to come),
 // and back to there after it (null: it opens as usual).
 const hoursAt = () => (stillOpening() ? null : grid.value?.scrollTop ?? null);
-function scrollBack(top) { if (top == null) scrollToNow(); else if (grid.value) grid.value.scrollTop = top; }
+function scrollBack(top) { if (top == null) open(); else if (grid.value) { grid.value.scrollTop = top; openedAt = null; } }
 // A click on an empty time makes an event from that half hour; dragging (mouse or pen) makes one for the stretch
 // dragged over, in quarter hours. Esc while dragging lets go of it.
 const SNAP = 15;
@@ -215,7 +217,7 @@ function stopDrawing() {
   dragFrom = null; drag.value = null; quietTillUp();
   return true;
 }
-defineExpose({ scrollToNow, hoursAt, scrollBack, stopDrawing });
+defineExpose({ scrollToNow: open, hoursAt, scrollBack, stopDrawing });
 </script>
 
 <template>
@@ -236,7 +238,7 @@ defineExpose({ scrollToNow, hoursAt, scrollBack, stopDrawing });
           @click="openBar(b.ev)" @pointerdown="adDrag.down(b.ev, colAt($event.clientX) ?? days[b.c0], $event)" @pointermove="adDrag.move" @pointerup="adDrag.up" @pointercancel="adDrag.cancel"><b dir="auto"><PrioreMark v-if="isPrioreEvent(b.ev)" :size="12" />{{ b.ev.title || "(No title)" }}</b></button>
       </div>
     </div>
-    <div ref="grid" class="wk-grid">
+    <div ref="grid" class="wk-grid" @wheel.passive="handled = true" @touchmove.passive="handled = true" @pointerdown.capture="handled = true" @keydown.capture="handled = true">
       <div class="wk-hours" :class="{ two: zone2 }" aria-hidden="true"><span v-for="h in hours" :key="h"><i v-if="zone2 && h" class="wk-z2">{{ timeIn(zone2, new Date(days[0]).setHours(h, 0, 0, 0)) }}</i>{{ hourLabel(h).n }}<small v-if="hourLabel(h).p">{{ hourLabel(h).p }}</small></span></div>
       <div v-for="d in days" :key="d" class="wk-col" :class="{ today: d === today, dragging: drag?.d === d }" @click="clickCol(d, $event)"
         @pointerdown="downCol(d, $event)" @pointermove="moveCol" @pointerup="upCol" @pointercancel="upCol">

@@ -305,10 +305,12 @@ async function viewDuringDrag(b) {
   await c.close();
 }
 
-// The hours open at the same place whether the events are there already or come late (whole-day events leave them less room).
+// The hours open at the same place whether the events are there already or come late (whole-day events leave them less room),
+// also when the page gets taller for a moment before they come (the browser then moves the hours, as it did by itself with
+// some fonts while the top bar was measured). Scrolled by the person meanwhile, they stay there.
 async function hoursOpenLate(b) {
-  const at = {};
-  for (const late of [0, 1200]) {
+  const at = {}, left = {}; // left: where the person left them
+  for (const late of ["", "late", "taller", "scrolled"]) {
     const c = await b.newContext(PHONE), p = await c.newPage();
     await p.clock.install({ time: new Date(2026, 11, 30, 19) });
     await putEvents(p, (d) => [...[1, 2, 3, 4, 5].map((n) => wholeDay(`Fair ${n}`, d)), { title: "Dinner", at: d + 17 * H, end: d + 21 * H }]);
@@ -316,13 +318,25 @@ async function hoursOpenLate(b) {
     const hours = async () => { await p.locator(".wk-ev", { hasText: "Dinner" }).first().waitFor(); await rest(p); return p.locator(".wk-grid").evaluate((g) => Math.round(g.scrollTop)); };
     for (const v of ["Week", "Day"]) {
       await tabOf(p, v).click(); await rest(p); // (what it opens in from here on is this view)
-      if (late) { await p.route(/\/api\/calendar\/events\?/, async (r) => { await new Promise((ok) => setTimeout(ok, late)); await r.fallback(); }, { times: 1 }); await p.evaluate(() => { for (const k of Object.keys(localStorage)) if (/events/i.test(k)) localStorage.removeItem(k); }); await p.reload(); }
+      if (late) {
+        let come; const held = new Promise((ok) => (come = ok)), grid = p.locator(".wk-grid"), top = () => grid.evaluate((g) => g.scrollTop);
+        await p.route(/\/api\/calendar\/events\?/, async (r) => { await held; await r.fallback(); }); await p.reload();
+        await p.waitForFunction(() => document.querySelector(".wk-grid")?.scrollTop > 0); await p.waitForTimeout(500); // (the page drawn; it never rests while the events are awaited)
+        const { width, height } = p.viewportSize(), was = await top();
+        if (late === "taller") { await p.setViewportSize({ width, height: height + 60 }); await p.waitForFunction((t) => document.querySelector(".wk-grid").scrollTop < t - 20, was); await p.setViewportSize({ width, height }); await p.waitForTimeout(200); }
+        if (late === "scrolled") { await grid.hover(); await p.mouse.wheel(0, -200); await p.waitForFunction((t) => document.querySelector(".wk-grid").scrollTop < t - 100, was); await p.waitForTimeout(300); left[v] = Math.round(await top()); }
+        come();
+      }
       else { await tabOf(p, "Month").click(); await rest(p); await tabOf(p, v).click(); }
       (at[v] ??= []).push(await hours());
     }
     await c.close();
   }
-  for (const v in at) res(at[v][0] > 0 && at[v][0] === at[v][1], `phone, ${v}: the hours open at the same place when the events come late (${at[v].join(" / ")} px)`);
+  for (const [v, [there, late, taller, scrolled]] of Object.entries(at)) {
+    res(there > 0 && there === late, `phone, ${v}: the hours open at the same place when the events come late (${there} / ${late} px)`);
+    res(there > 0 && there === taller, `phone, ${v}: also when the page was taller for a moment before they came (${there} / ${taller} px)`);
+    res(left[v] > 0 && left[v] === scrolled, `phone, ${v}: scrolled before the events come, the hours stay there (${left[v]} / ${scrolled} px)`);
+  }
 }
 
 // The keyboard keeps its place: Tab stays inside what is open, and closed, the focus is back on what opened it. And what a
@@ -409,11 +423,12 @@ async function longList(b) {
     if (big > 1) await p.addStyleTag({ content: `html { --fs-body: ${14 * big}px !important; --fs-small: ${12.5 * big}px !important; }` });
     await tabOf(p, "List").click(); await rest(p);
     const top = () => p.evaluate(() => { const b = document.querySelector(".cal-agenda").getBoundingClientRect().top, d = [...document.querySelectorAll(".ca-day")].find((e) => e.getBoundingClientRect().bottom > b + 12);
-      return `${new Date(+d.dataset.day).getDate() === new Date().getDate() ? "today" : new Date(+d.dataset.day).getDate()} ${Math.round(d.getBoundingClientRect().top - b)}`; });
+      const now = new Date(), day = +d.dataset.day, is = (...x) => day === new Date(...x).getTime();
+      return `${is(now.getFullYear(), now.getMonth(), now.getDate()) ? "today" : is(now.getFullYear(), now.getMonth() + 1, 1) ? "next 1st" : new Date(day).toDateString()} ${Math.round(d.getBoundingClientRect().top - b)}`; });
     const opened = await top(), rows = await p.evaluate(() => { const l = [...document.querySelectorAll(".ca-ev")]; return [l.length, l.filter((e) => e.checkVisibility({ contentVisibilityAuto: true })).length]; });
     await p.locator(".cal").focus(); await p.keyboard.press("j"); await rest(p);
     const next = await top();
-    res(opened === "today 0" && next === "1 0" && rows[0] > 3000 && rows[1] < rows[0] / 3, `${name}: a list of ${rows[0]} events draws ${rows[1]}, opens on today (${opened}) and the arrow goes to the next month's 1st (${next})`);
+    res(opened === "today 0" && next === "next 1st 0" && rows[0] > 3000 && rows[1] < rows[0] / 3, `${name}: a list of ${rows[0]} events draws ${rows[1]}, opens on today (${opened}) and the arrow goes to the next month's 1st (${next})`);
     await c.close();
   }
 }
@@ -768,7 +783,9 @@ async function quickChanges(p, name, phone, own) {
   await rest(p); own.slow(6000); await watch();
   await drag(16); await day(16); await saved(16);
   await drag(18); await day(18); await saved(18);
-  await p.locator("button", { hasText: /^Undo$/ }).last().click(); await day(16); await saved(16);
+  // (the last move's own note: the file is written before the page has the answer, and the first move's note, with an Undo
+  // too, is then still on its way out)
+  await p.locator(".toast", { hasText: /\b18\b/ }).locator("button", { hasText: /^Undo$/ }).click(); await day(16); await saved(16);
   const bar = p.locator(".cal-view .mg-ev:not(.day-ghost)", { hasText: "Dentist" }).first();
   await p.waitForTimeout(450); // (a press right after a drag opens nothing)
   if (phone) { await p.locator(".cal-view .mg-day:not(.out)").nth(15).click(); await rest(p); await p.locator(".cal-daylist .dl-ev", { hasText: "Dentist" }).click(); }
