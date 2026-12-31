@@ -1,29 +1,31 @@
 import { pickCal } from "../../core/defaultCal.js";
-import { call, whyNot } from "../../core/server.js";
-import { doneParam } from "../../core/viewPrefs.js";
-import { addDays, isLong, sameDay, span, startOfDay, timeOf } from "../../lib/calendar.js";
-import { canShift, shiftEvent } from "../../lib/calendarMove.js";
-import { eventMaker, sendChange } from "../../lib/createEvent.js";
+import { whyNot } from "../../core/server.js";
+import { isLong, sameDay, span, timeOf } from "../../lib/calendar.js";
+import { calledNow, canShift, shiftEvent } from "../../lib/calendarMove.js";
+import { newest, sendChange } from "../../lib/changeEvent.js";
+import { eventMaker } from "../../lib/createEvent.js";
 import { dismissToast, toast } from "../../stores/notes.js";
 
 // What dragging an event does once it is let go: another time, another day, or a block of time for a Priore task, saved,
 // with Undo. The dragging itself is the views' (WeekView.vue, MonthGrid.vue). cal: what useEvents gives.
 export function useEventMoves(cal) {
-  const { sources, shownSources, writable, load, changed } = cal;
+  const { events, sources, shownSources, writable, load, changed } = cal;
   // may it be dragged to another time: on a calendar the app writes to, and inside one day
   function canMove(ev) {
     const src = shownSources.value.find((x) => x.id === ev.src), { s, e } = span(ev);
     return !!src?.writable && !!ev.ref && !isLong(ev) && sameDay(s, Math.max(s, e - 1));
   }
-  // at, end: where it goes; was: where it was (for Undo)
+  // moved on screen first, then saved. at, end: where it goes
   async function putTimes(ev, at2, end2) {
-    await sendChange({ src: ev.src, ref: ev.ref, uid: ev.uid, rid: ev.rid, scope: ev.rep ? "one" : "all", repeat: "keep",
-      tz: Intl.DateTimeFormat().resolvedOptions().timeZone, title: ev.title ?? "", where: ev.where ?? "", notes: ev.notes ?? "", allDay: false, at: at2, end: end2 });
+    const shown = { ...ev };
+    ev.at = at2; ev.end = end2;
+    const r = await sendChange({ src: ev.src, ref: ev.ref, uid: ev.uid, rid: ev.rid, scope: ev.rep ? "one" : "all", repeat: "keep",
+      tz: Intl.DateTimeFormat().resolvedOptions().timeZone, title: ev.title ?? "", where: ev.where ?? "", notes: ev.notes ?? "", allDay: false, at: at2, end: end2 }, shown, true);
+    calledNow(ev, r.ev);
   }
   // It is moved on screen at once, with Undo; if the server says no, it goes back and says why. onlyEnd: its end was dragged.
   async function retime(ev, at2, end2, onlyEnd) {
     const was = { at: ev.at, end: ev.end };
-    ev.at = at2; ev.end = end2;
     try {
       await putTimes(ev, at2, end2);
       changed();
@@ -36,15 +38,6 @@ export function useEventMoves(cal) {
       toast("Couldn't move it", { message: why ?? whyNot(err), level: "warn" });
     }
   }
-  // the event as the server has it now (a change gives it a new mark, which the next change must name), read for Undo
-  async function fresh(ev) {
-    const d = startOfDay(span(ev).s), tz = encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone ?? "");
-    try {
-      // the same event, at the time it was moved to (one time of a repeating one keeps its own mark)
-      const list = ((await call(`calendar/events?from=${addDays(d, -1)}&to=${addDays(d, 2)}&tz=${tz}${doneParam()}&now&wait=4000`)).events ?? []).filter((x) => x.uid === ev.uid && x.src === ev.src);
-      return list.find((x) => x.at === ev.at) ?? (list.length === 1 ? list[0] : ev);
-    } catch { return ev; }
-  }
   // one note for the last move, with its Undo (a new move takes its place)
   let moveNote = null;
   function movedNote(title, message, undo) {
@@ -52,9 +45,9 @@ export function useEventMoves(cal) {
     moveNote = toast(title, { message, life: 8000, action: { label: "Undo", run: () => { moveNote = null; undo(); } } });
   }
   async function undoTimes(ev, was) {
-    const now = await fresh(ev);
-    try { await putTimes(now, was.at, was.end); Object.assign(now, was); changed(); }
-    catch (err) { toast("Couldn't put it back", { message: err.data?.error === "changed" ? "It was changed somewhere else." : whyNot(err), level: "warn" }); }
+    const now = newest(events.value, ev), then = { at: now.at, end: now.end };
+    try { await putTimes(now, was.at, was.end); changed(); }
+    catch (err) { Object.assign(now, then); load(); toast("Couldn't put it back", { message: err.data?.error === "changed" ? "It was changed somewhere else." : whyNot(err), level: "warn" }); }
   }
 
   // to another day (whole-day events and Priore tasks, or any event in the month)
@@ -63,7 +56,7 @@ export function useEventMoves(cal) {
     try {
       await shiftEvent(ev, days, sources.value); changed();
       if (!undoing) movedNote(`Moved “${ev.title || "(No title)"}”`, `To ${new Date(span(ev).s).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}${ev.task ? " (its due date)" : ""}.`,
-        async () => shift(ev.task ? ev : await fresh(ev), -days, true));
+        () => shift(newest(events.value, ev), -days, true));
     }
     catch (err) { load(); toast("Couldn't move it", { message: err.message, level: "warn" }); }
   }

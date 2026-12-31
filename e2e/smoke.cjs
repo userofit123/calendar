@@ -271,6 +271,60 @@ async function overnightAndEscape(b) {
   await c.close();
 }
 
+// Another view chosen (a key) while an event is dragged: one let go of just before still moves, one still held stays where it
+// was, and the page isn't left as if something were dragged.
+async function viewDuringDrag(b) {
+  const c = await b.newContext({ viewport: { width: 1280, height: 800 }, ...PAGE }), p = await c.newPage();
+  await p.clock.install({ time: new Date(2026, 11, 30, 10) }); // (a Wednesday: the day after is in the same week)
+  await putEvents(p, (d) => [wholeDay("Fair", d), { title: "Walk", at: d + 11 * H, end: d + 12 * H }]);
+  const sent = [];
+  await p.route(/\/api\/calendar\//, (r) => { if (r.request().method() === "GET") return r.fallback(); sent.push(r.request().method()); return r.fulfill({ json: { ok: true } }); });
+  await p.goto(U); await p.locator(".cal-views").waitFor({ timeout: 15000 });
+  const pick = async (sel, title, dx, dy) => {
+    const e = await p.locator(sel, { hasText: title }).first().boundingBox();
+    await p.mouse.move(e.x + 20, e.y + 8); await p.mouse.down(); await p.mouse.move(e.x + 20 + dx, e.y + 8 + dy, { steps: 5 });
+    return p.evaluate(() => document.documentElement.classList.contains("cal-dragging"));
+  };
+  const left = () => p.evaluate(() => document.documentElement.classList.contains("cal-dragging") || !!document.querySelector(".day-ghost, .wk-ghost"));
+  for (const [v, sel, col, key] of [["Week", ".wk-adbars .mg-ev", ".wk-col", "m"], ["Month", ".cal-view .mg-ev", ".cal-view .mg-day", "w"]]) {
+    await tabOf(p, v).click(); await rest(p);
+    const w = (await p.locator(col).first().boundingBox()).width, n = sent.length;
+    const held = await pick(sel, "Fair", w, 0);
+    await p.mouse.up(); await p.keyboard.press(key); await rest(p);
+    res(held && sent.length === n + 1 && !(await left()), `desktop, ${v}: a whole-day event let go on another day moves, also when another view is chosen at once (${held ? "" : "not dragged, "}${sent.length - n} sent)`);
+  }
+  for (const [sel, title, key] of [[".wk-ev", "Walk", "m"], [".wk-ev", "Walk", "d"], [".wk-ev", "Walk", "ArrowRight"], [".wk-adbars .mg-ev", "Fair", "m"]]) {
+    await p.reload(); await p.locator(".cal-views").waitFor({ timeout: 15000 });
+    await tabOf(p, "Week").click(); await rest(p);
+    const n = sent.length, held = await pick(sel, title, 0, sel === ".wk-ev" ? 60 : 12);
+    await p.keyboard.press(key); await p.waitForTimeout(300);
+    const still = await left(); await p.mouse.up(); await rest(p);
+    const open = await p.locator(".cal-panel").count();
+    res(held && !still && !open && sent.length === n, `desktop, Week: ${key} while ${title} is held lets go of it${held ? "" : " (it wasn't dragged)"}${still ? " (the page still looks dragged)" : ""}${open ? " (an event opened)" : ""} (${sent.length - n} sent)`);
+  }
+  await c.close();
+}
+
+// The hours open at the same place whether the events are there already or come late (whole-day events leave them less room).
+async function hoursOpenLate(b) {
+  const at = {};
+  for (const late of [0, 1200]) {
+    const c = await b.newContext(PHONE), p = await c.newPage();
+    await p.clock.install({ time: new Date(2026, 11, 30, 19) });
+    await putEvents(p, (d) => [...[1, 2, 3, 4, 5].map((n) => wholeDay(`Fair ${n}`, d)), { title: "Dinner", at: d + 17 * H, end: d + 21 * H }]);
+    await p.goto(U); await p.locator(".cal-views").waitFor({ timeout: 15000 }); await rest(p);
+    const hours = async () => { await p.locator(".wk-ev", { hasText: "Dinner" }).first().waitFor(); await rest(p); return p.locator(".wk-grid").evaluate((g) => Math.round(g.scrollTop)); };
+    for (const v of ["Week", "Day"]) {
+      await tabOf(p, v).click(); await rest(p); // (what it opens in from here on is this view)
+      if (late) { await p.route(/\/api\/calendar\/events\?/, async (r) => { await new Promise((ok) => setTimeout(ok, late)); await r.fallback(); }, { times: 1 }); await p.evaluate(() => { for (const k of Object.keys(localStorage)) if (/events/i.test(k)) localStorage.removeItem(k); }); await p.reload(); }
+      else { await tabOf(p, "Month").click(); await rest(p); await tabOf(p, v).click(); }
+      (at[v] ??= []).push(await hours());
+    }
+    await c.close();
+  }
+  for (const v in at) res(at[v][0] > 0 && at[v][0] === at[v][1], `phone, ${v}: the hours open at the same place when the events come late (${at[v].join(" / ")} px)`);
+}
+
 // The keyboard keeps its place: Tab stays inside what is open, and closed, the focus is back on what opened it. And what a
 // screen reader goes by has its name: the + button, the main area, the period as a heading, the date picker's weeks.
 async function keyboardPlace(b) {
@@ -326,7 +380,8 @@ async function signInEnds(b) {
     await p.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
     await p.locator(".gate").waitFor({ timeout: 15000 }); await rest(p);
     const said = await p.locator("body").innerText();
-    await p.locator(".toast .t-x").first().click({ timeout: 3000 }).catch(() => {}); await rest(p);
+    await p.locator(".toast .t-x").first().click({ timeout: 3000 }).catch(() => {});
+    await p.locator(".toast").first().waitFor({ state: "detached", timeout: 3000 }).catch(() => {}); // (it fades out)
     res(!/Secret plan/.test(said) && /An event wasn't saved/.test(said) && !(await p.locator(".toast").count()), `${name}: signed out with an event open, the sign-in screen says one wasn't saved, without its name, and the note can be put away`);
     await c.close();
   }
@@ -644,18 +699,20 @@ async function sameLineEachWeek(b) {
 
 // A server of its own for a part that saves: Calendar with throw-away data, and one calendar with one event on the 14th that
 // can be changed, on a small CalDAV server here. → { url, file: () → what is saved, slow(ms): how long it takes to read,
-// fail(on): whether reading it fails, elsewhere(title): the event gets another title on another device, stop }
+// fail(on): whether reading it fails, elsewhere(title): the event gets another title on another device,
+// again(): the event is there as at the start, stop }
 async function ownServer() {
   const { start } = await import("../test/server.js"), ends = [], d = new Date(new Date().getFullYear(), new Date().getMonth(), 14, 9);
   const stamp = (t) => new Date(t).toISOString().replace(/[-:]|\.\d+/g, "");
   let n = 1, late = 0, broken = false, text = ["BEGIN:VCALENDAR", "VERSION:2.0", "BEGIN:VEVENT", "UID:one", `DTSTART:${stamp(d)}`, `DTEND:${stamp(+d + H)}`, "SUMMARY:Dentist", "END:VEVENT", "END:VCALENDAR", ""].join("\r\n");
+  const first = text;
   const dav = http.createServer((q, r) => { let body = ""; q.on("data", (x) => (body += x)); q.on("end", () => {
     const say = (code, out = "") => { r.writeHead(code, { etag: `"${n}"` }); r.end(out); };
     if (q.method === "REPORT" && broken) return say(500);
-    if (q.method === "REPORT") return setTimeout(() => say(207, `<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:response><d:href>/w/one.ics</d:href><d:propstat><d:prop><d:getetag>"${n}"</d:getetag><c:calendar-data>${text}</c:calendar-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>`), late);
-    if (q.url !== "/w/one.ics") return say(404);
+    if (q.method === "REPORT") { const xml = `<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">${text ? `<d:response><d:href>/w/one.ics</d:href><d:propstat><d:prop><d:getetag>"${n}"</d:getetag><c:calendar-data>${text}</c:calendar-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>` : ""}</d:multistatus>`; return setTimeout(() => say(207, xml), late); } // (as it was when asked)
+    if (q.url !== "/w/one.ics" || !text) return say(404);
     if (q.method === "GET") return say(200, text);
-    if (q.method !== "PUT") return say(405);
+    if (!["PUT", "DELETE"].includes(q.method)) return say(405);
     if (q.headers["if-match"] !== `"${n}"`) return say(412);
     text = body; n++; say(204);
   }); });
@@ -663,7 +720,7 @@ async function ownServer() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cal-smoke-"));
   fs.writeFileSync(path.join(dir, "calendar.json"), JSON.stringify({ holidaysChosen: true, sources: [{ id: "own", kind: "dav", name: "Own", color: 9, hidden: false, writable: true, url: `http://127.0.0.1:${dav.address().port}/w/`, dav: { server: null, user: "u", pass: "p" } }] }));
   const s = await start({ after: (end) => ends.push(end) }, { AUTH: "off" }, dir);
-  return { url: `http://127.0.0.1:${s.port}/`, file: () => text, slow: (ms) => (late = ms), fail: (on) => (broken = on),
+  return { url: `http://127.0.0.1:${s.port}/`, file: () => text, slow: (ms) => (late = ms), fail: (on) => (broken = on), again: () => { text = first; n++; },
     elsewhere: (title) => { text = text.replace(/SUMMARY:.*/, `SUMMARY:${title}`); n++; }, stop: async () => { await s.stop(); ends.forEach((end) => end()); dav.close(); dav.closeAllConnections(); fs.rmSync(dir, { recursive: true, force: true }); } };
 }
 
@@ -680,6 +737,53 @@ async function editKeepsOpen(p, name, phone, own) {
   await rest(p); // (the form is still there for a moment as it leaves)
   res(shown && (await panel.locator("h2").allInnerTexts()).join() === now && !(await panel.locator("input").count()), `${name}: after Save the changed event stays open, as it is now`);
   res(own.file().includes(`SUMMARY:${now}`), `${name}: and the change is in the calendar`);
+}
+
+// The month's "Dentist": watch(), then seen() says what the month said, and drag(day) takes it to another day (a finger holds it first)
+function monthDrags(p, touch = false) {
+  // what the month says, frame by frame, each time it changes: "14 Dentist" (so going back to a day shows as well)
+  const watch = () => p.evaluate(() => { const saw = (window.barsSeen = []); (function look() { if (window.barsSeen !== saw) return; const now = [...document.querySelectorAll(".cal-view .mg-ev:not(.day-ghost)")].filter((e) => /Dentist/.test(e.textContent)).map((e) => `${new Date(+e.closest(".mg-day").dataset.day).getDate()} ${/Dentist[^\n]*/.exec(e.textContent)[0].trim()}`).join(" and "); if (saw.at(-1) !== now) saw.push(now); requestAnimationFrame(look); })(); });
+  const seen = () => p.evaluate(() => window.barsSeen);
+  const drag = async (day) => {
+    const from = await p.locator(".cal-view .mg-ev:not(.day-ghost)", { hasText: "Dentist" }).first().boundingBox(), to = await p.locator(".cal-view .mg-day:not(.out)").nth(day - 1).boundingBox();
+    const a = [from.x + Math.min(20, from.width / 2), from.y + from.height / 2], b = [to.x + to.width / 2, to.y + to.height / 2];
+    if (!touch) { await p.mouse.move(...a); await p.mouse.down(); await p.mouse.move(a[0] + 20, a[1] + 14, { steps: 4 }); await p.mouse.move(...b, { steps: 6 }); return p.mouse.up(); }
+    const cdp = await p.context().newCDPSession(p), at = (type, x, y) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y }] });
+    await at("touchStart", ...a); await p.locator(".day-ghost").waitFor({ timeout: 5000 });
+    for (let i = 1; i <= 8; i++) { await at("touchMove", a[0] + (b[0] - a[0]) * i / 8, a[1] + (b[1] - a[1]) * i / 8); await p.waitForTimeout(16); }
+    await at("touchEnd"); await cdp.detach();
+  };
+  return { watch, seen, drag };
+}
+
+// One change right after another while the calendar server is slow to read: two drags, Undo and Delete, none of them
+// refused, and the month always shows the last one
+async function quickChanges(p, name, phone, own) {
+  const { watch, seen, drag } = monthDrags(p, phone), day = (d) => p.waitForFunction((n) => window.barsSeen.at(-1)?.startsWith(`${n} `), d, { timeout: 10000 });
+  const saved = async (d) => { for (let i = 0; i < 100 && !(d ? new RegExp(`DTSTART[^\\r]*${String(d).padStart(2, "0")}T`).test(own.file()) : !own.file()); i++) await p.waitForTimeout(50); };
+  if (phone) { await p.keyboard.press("Escape"); await p.locator(".cal-panel").waitFor({ state: "detached" }); await p.locator(".dl-hide").click(); }
+  await rest(p); own.slow(6000); await watch();
+  await drag(16); await day(16); await saved(16);
+  await drag(18); await day(18); await saved(18);
+  await p.locator("button", { hasText: /^Undo$/ }).last().click(); await day(16); await saved(16);
+  const bar = p.locator(".cal-view .mg-ev:not(.day-ghost)", { hasText: "Dentist" }).first();
+  await p.waitForTimeout(450); // (a press right after a drag opens nothing)
+  if (phone) { await p.locator(".cal-view .mg-day:not(.out)").nth(15).click(); await rest(p); await p.locator(".cal-daylist .dl-ev", { hasText: "Dentist" }).click(); }
+  else await bar.click();
+  await p.locator(".cal-panel .cp-del").click(); await p.locator(".ask[role=alertdialog] button", { hasText: /^Delete$/ }).click();
+  await p.locator(".cal-panel").waitFor({ state: "detached" }); await saved(null);
+  await p.waitForTimeout(8000); // (time for the event to come back, until its calendar is read)
+  const days = (await seen()).map((x) => x.split(" ")[0] || "gone");
+  res(!own.file() && days.join() === "14,16,18,16,gone", `${name}: with a slow calendar server, two drags, Undo and Delete right after each other are all saved, and shown (on day ${days.join(", then ")})`);
+  const said = await p.locator("body").innerText();
+  res(!/Couldn't|somewhere else/.test(said), `${name}: and none is refused`);
+  own.slow(0);
+}
+// (the event back as at the start, for the checks after it: a calendar is read again after 10 seconds at the soonest)
+async function eventAgain(p, own) {
+  own.again(); await p.waitForTimeout(10_000);
+  await p.locator(".cal-refresh, .cal-side-refresh").filter({ visible: true }).first().click();
+  await p.locator(".cal-view .mg-ev", { hasText: "Dentist" }).first().waitFor({ timeout: 15000 }); await rest(p);
 }
 
 // Slow or missing answers after a change never bring back the event as it was: not in the open panel when another look takes the
@@ -705,15 +809,9 @@ async function changeHolds(p, name, own) {
     res(text === now, `${name}: the changed event stays as it is now when ${what} (${text})`);
   }
   await p.keyboard.press("Escape"); await panel.waitFor({ state: "detached" }); await rest(p);
-  // what the month says, frame by frame, each time it changes: "14 Dentist" (so going back to a day shows as well)
-  const watch = () => p.evaluate(() => { const saw = (window.barsSeen = []); (function look() { if (window.barsSeen !== saw) return; const now = [...document.querySelectorAll(".cal-view .mg-ev:not(.day-ghost)")].filter((e) => /Dentist/.test(e.textContent)).map((e) => `${new Date(+e.closest(".mg-day").dataset.day).getDate()} ${/Dentist[^\n]*/.exec(e.textContent)[0].trim()}`).join(" and "); if (saw.at(-1) !== now) saw.push(now); requestAnimationFrame(look); })(); });
-  const seen = () => p.evaluate(() => window.barsSeen);
+  const { watch, seen, drag } = monthDrags(p);
   const answer = (ok, ms = 15000) => p.waitForResponse(async (r) => url.test(r.url()) && ok(await r.json().catch(() => ({}))), { timeout: ms }).catch(() => null); // (none: the checks say what shows then)
   const isRead = (r) => r.pending?.length === 0 && r.failed?.length === 0, isFailed = (r) => r.failed?.some((f) => f.id === "own");
-  const drag = async (day) => {
-    const from = await bar().first().boundingBox(), to = await p.locator(".cal-view .mg-day:not(.out)").nth(day - 1).boundingBox();
-    await p.mouse.move(from.x + 20, from.y + 6); await p.mouse.down(); await p.mouse.move(from.x + 40, from.y + 20, { steps: 4 }); await p.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 6 }); await p.mouse.up();
-  };
   // (over 8 seconds: the server gives up waiting for that read, and asks again)
   for (const [a, b, ms] of [[14, 16, 1800], [16, 18, 9500]]) {
     await watch(); own.slow(ms);
@@ -1162,6 +1260,27 @@ async function searchFromButton(p, name) {
   await p.keyboard.press("Escape"); await rest(p);
 }
 
+// A search takes the place of the week, 3 days or the day: closed again, also after opening an event it found, the hours
+// stand where they were. (They stood at midnight.)
+async function searchKeepsHours(p, name) {
+  const grid = p.locator(".wk-grid"), top = () => grid.evaluate((e) => e.scrollTop);
+  const sizes = name === "phone" ? [["3 days", "Week"], ["Day", "Day"]] : [["Week", "Week"], ["Day", "Day"]];
+  for (const [label, v] of sizes) {
+    await tabOf(p, v).click(); await rest(p);
+    await grid.evaluate((e) => (e.scrollTop = 300)); await rest(p);
+    const was = await top();
+    await p.locator(".cal-find").click(); await rest(p);
+    await p.keyboard.press("Escape"); await rest(p);
+    res(was > 0 && await top() === was, `${name}, ${label}: after a search the hours stand where they were (${was} -> ${await top()})`);
+    await p.locator(".cal-find").click(); await rest(p);
+    await p.locator(".cal-q input").fill("Later 0"); await rest(p);
+    await p.locator(".ca-ev").first().click(); await rest(p);
+    const opened = await p.locator(".cal-panel").count();
+    for (let i = 0; i < 4 && (await p.locator(".cal-panel, .cal-q").count()); i++) { await p.keyboard.press("Escape"); await rest(p); }
+    res(opened > 0 && await top() === was, `${name}, ${label}: and after opening an event it found (${was} -> ${await top()})`);
+  }
+}
+
 async function settings(p, name) {
   await p.locator(".cal-set").click();
   const tabs = p.locator(".set-navb");
@@ -1285,7 +1404,7 @@ const someEvents = (d) => { const on = (day, h) => new Date(new Date(d).getFullY
 // The parts, each a page of its own: { page, events (put in from the start) , steps } or { steps of the browser }
 const PARTS = {
   month: { page: DESK, events: someEvents, steps: [(p) => views(p, "desktop"), (p) => arrows(p, "desktop"), (p) => noCarriedDay(p, "desktop"), wheelWeeks, (p) => monthStates(p, "desktop", false), (p) => roomAfterShort(p, "desktop")] },
-  desktop: { page: DESK, events: someEvents, steps: [otherSizes, (p) => searchFromButton(p, "desktop"), (p) => startsInEveryView(p, "desktop"), (p) => deleteAsks(p, "desktop"), (p) => quickSettings(p, "desktop"), (p) => showTasksToggle(p, "desktop"), (p) => moreOpensDay(p, "desktop"), sideNoSideways, (p) => settings(p, "desktop"), sidebar] },
+  desktop: { page: DESK, events: someEvents, steps: [otherSizes, (p) => searchFromButton(p, "desktop"), (p) => searchKeepsHours(p, "desktop"), (p) => startsInEveryView(p, "desktop"), (p) => deleteAsks(p, "desktop"), (p) => quickSettings(p, "desktop"), (p) => showTasksToggle(p, "desktop"), (p) => moreOpensDay(p, "desktop"), sideNoSideways, (p) => settings(p, "desktop"), sidebar] },
   list: { page: DESK, events: someEvents, steps: [(p) => listSparse(p, "desktop"), (p) => listLinesUp(p, "desktop")], also: [listArrows, overnightAndEscape, calendarList, longList] },
   "list-sizes": { also: [listRests] },
   "list-off": { also: [listNoServer] },
@@ -1294,13 +1413,14 @@ const PARTS = {
   bar: { also: [(b) => periodFits(b, [[700, 1], [900, 1], [1280, 1], [1920, 1]])] },
   "bar-phone": { also: [(b) => periodFits(b, [[320, 1], [360, 1], [390, 1], [412, 1]])] },
   "bar-large": { also: [(b) => periodFits(b, [[320, 1.3], [360, 1.3], [1280, 1.3], [1920, 1.3]])] }, // (larger text)
+  "week-drag": { also: [viewDuringDrag, hoursOpenLate] },
   sideways: { also: [sideways] },
-  phone: { page: PHONE, events: someEvents, steps: [(p) => views(p, "phone"), (p) => startsInEveryView(p, "phone"), (p) => deleteAsks(p, "phone"), (p) => quickSettings(p, "phone"), (p) => showTasksToggle(p, "phone"), (p) => listSparse(p, "phone"), (p) => moreOpensDay(p, "phone"), (p) => arrows(p, "phone"), (p) => noCarriedDay(p, "phone")] },
+  phone: { page: PHONE, events: someEvents, steps: [(p) => views(p, "phone"), (p) => startsInEveryView(p, "phone"), (p) => searchKeepsHours(p, "phone"), (p) => deleteAsks(p, "phone"), (p) => quickSettings(p, "phone"), (p) => showTasksToggle(p, "phone"), (p) => listSparse(p, "phone"), (p) => moreOpensDay(p, "phone"), (p) => arrows(p, "phone"), (p) => noCarriedDay(p, "phone")] },
   "phone-day": { page: PHONE, events: someEvents, steps: [hideDaySmooth, dotsOwnPlaces, dotsEveryTime, slowDragEven, letGoSmooth, (p) => roomAfterShort(p, "phone")] },
   "phone-month": { page: PHONE, events: someEvents, steps: [phoneWeeks, (p) => monthStates(p, "phone", true), pullTurn, (p) => sideFoot(p, "phone", true), headLine, settingsFit, phoneMonth] },
   // (these two save for real, on a server of their own)
-  save: { page: DESK, own: true, steps: [(p, own) => editKeepsOpen(p, "desktop", false, own), (p, own) => changeHolds(p, "desktop", own)] },
-  "phone-save": { page: PHONE, own: true, steps: [(p, own) => editKeepsOpen(p, "phone", true, own)] },
+  save: { page: DESK, own: true, steps: [(p, own) => quickChanges(p, "desktop", false, own), eventAgain, (p, own) => editKeepsOpen(p, "desktop", false, own), (p, own) => changeHolds(p, "desktop", own)] },
+  "phone-save": { page: PHONE, own: true, steps: [(p, own) => editKeepsOpen(p, "phone", true, own), (p, own) => quickChanges(p, "phone", true, own)] },
   lines: { page: PHONE, steps: [(p) => oneLineUnderNames(p, "phone (412 wide at 2.625)")], also: [sameLineEachWeek, midnightRolls] }, // (last: scaled pages and clocks of their own)
 };
 

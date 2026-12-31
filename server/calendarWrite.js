@@ -7,7 +7,7 @@ import { parseIcs, cutText, MAX_TEXT } from "./ics.js";
 import { newEvent, changeEvent, removeEvent, sameText, sameWriting } from "./icsEdit.js";
 import { splitForImport } from "./icsFile.js";
 import { eventInput, tooLong, str, scopeOf, ridOf, repeatIn } from "./eventInput.js";
-import { inside, missing, holds, sameVersion, newHref } from "./davFiles.js";
+import { inside, missing, holds, sameVersion, itsOwn, newHref } from "./davFiles.js";
 import { hash } from "./calendarStore.js";
 
 // What went wrong, as it was (R: a delete said "isn't answering" though the server had answered): the server's own
@@ -106,6 +106,9 @@ export function createWrite({ store, files, pin, sourceEntry, stale, changed }) 
     turns.set(k, over);
     try { return await mine; } finally { if (turns.get(k) === over) turns.delete(k); }
   }
+  // The version a file has after a change, when the answer to it says so. (one that is as it was says nothing)
+  const known = (x, was) => (x?.etag && !sameVersion(x.etag, was) ? x.etag : null);
+  // (at: when it was saved. What was read before that doesn't have it)
   const done = (u, src, res, send, extra = {}) => { stale(u, src.id); changed(u, "calendar"); send(res, 200, { ok: true, ...extra }); };
 
   return {
@@ -161,6 +164,8 @@ export function createWrite({ store, files, pin, sourceEntry, stale, changed }) 
     // The very same request again (its answer was lost): saved, when the files are still as it left them. `tried` with
     // "changed": an earlier try from the same version may be what changed it. "twice": one left the event in two places, and
     // the copy this one would write to was changed since. `twice` with "ok": saved, and an earlier try's copy may be there.
+    // ref, rid: the event's file, version and time as they are now, for a next change before it is read again. Only when the
+    // calendar server itself named the new version: a version looked up afterwards could be another device's.
     "PUT /api/calendar/event": async (req, res, url, send) => {
       const b = await bodyJson(req, 100_000), u = req.user.id;
       const { src } = findSrc(u, String(b?.src ?? ""));
@@ -176,11 +181,14 @@ export function createWrite({ store, files, pin, sourceEntry, stale, changed }) 
         const k = JSON.stringify([u, src.id, href]);
         await inTurn(k, async () => {
           const t = tries.get(k), wish = hash(JSON.stringify(b)).toString("hex"), ref = b.ref.etag || null, tried = !!t && t.ref === ref;
-          const answer = (x) => { stale(u, src.id); done(u, to ?? src, res, send, x); };
+          const answer = (c, x) => {
+            const f = c.want.at(-1), ref = c.rid !== undefined && f.etag && itsOwn(f.etag) ? { ref: { href: f.href, etag: f.etag }, rid: c.rid } : {};
+            stale(u, src.id); done(u, to ?? src, res, send, { at: (c.at ??= Date.now()), ...c.answer, ...ref, ...x });
+          };
           if (t?.wish === wish) {
             let all = true;
             for (const f of t.want) { const there = sure(await lookAt(u, f)); all &&= f.texts ? asLeft(f, there, f.texts.slice(-1)) : !!there.gone; }
-            if (all) { t.left = t.left.filter((f) => !t.want.includes(f)); return answer({ ...t.answer, ...(await clearLeft(u, t)) }); }
+            if (all) { t.left = t.left.filter((f) => !t.want.includes(f)); return answer(t, await clearLeft(u, t)); }
           }
           const now = await getFile(src, href).catch((err) => { throw missing(err) ? Object.assign(err, { tried }) : err; });
           if (ref && now.etag && !sameVersion(now.etag, ref)) throw Object.assign(new Error("it changed"), { changed: true, tried });
@@ -199,10 +207,10 @@ export function createWrite({ store, files, pin, sourceEntry, stale, changed }) 
             if (!at.gone) mine = { f, at };
           }
           const same = !!mine && t.wish === wish && asLeft(mine.f, mine.at, mine.f.texts.slice(-1));
-          const text = out.next?.text ?? out.text, known = (x) => (x?.etag && !sameVersion(x.etag, etag) ? x.etag : null); // (a version that changes with the file)
+          const text = out.next?.text ?? out.text;
           const own = { src: src.id, href, texts: to ? null : [out.text] };
           const copy = to || next ? { src: there, href: next ?? mine?.f.href, uid: out.next?.uid ?? out.uid, split: !!next, texts: same ? mine.f.texts : [...(mine?.f.texts ?? []), text].slice(-5), etag: same ? mine.f.etag : null } : null;
-          const change = { wish, ref, before: now.data, want: [own, copy].filter(Boolean), left: [...left, copy].filter(Boolean), answer: to ? { moved: to.id } : next ? { uid: out.next.uid } : {} }; // (uid: the new series, which has the time that was changed)
+          const change = { wish, ref, rid: out.rid, before: now.data, want: [own, copy].filter(Boolean), left: [...left, copy].filter(Boolean), answer: to ? { moved: to.id } : next ? { uid: out.next.uid } : {} }; // (uid: the new series, which has the time that was changed)
           tries.delete(k);
           if (now.data.length < 500_000) tries.set(k, change);
           if (tries.size > 50) tries.delete(tries.keys().next().value);
@@ -210,16 +218,16 @@ export function createWrite({ store, files, pin, sourceEntry, stale, changed }) 
             if (to) {
               await pin(u, to).catch(() => {});
               try { await moveFile(u, src, href, etag, to, out, now.data, copy, mine?.at, same); }
-              finally { copy.etag = known(copy); }
+              finally { copy.etag = known(copy, etag); }
             } else {
               // The new series first: if that fails, the old one is still whole. It goes again only when the old one clearly
               // wasn't shortened: else the times from here on would be in neither. When both may be there, that is said.
               // (one that is there already and isn't an earlier try's as it was left: someone changed it, and it stays)
               if (next && !same) {
-                try { copy.etag = known(await putFile(src, next, text, mine?.at.etag ?? null, mine?.at.data ?? null, now.data)); }
+                try { copy.etag = known(await putFile(src, next, text, mine?.at.etag ?? null, mine?.at.data ?? null, now.data), etag); }
                 catch (err) { throw err.untouched && !mine && !(err.changed && err.there) ? err : Object.assign(err, { at: "twice" }); }
               }
-              try { own.etag = known(await putFile(src, href, out.text, etag, now.data)); }
+              try { own.etag = known(await putFile(src, href, out.text, etag, now.data), etag); }
               catch (err) {
                 const undone = !next || (err.untouched && await dropFile(src, next, null, out.next.uid).then(() => true, (x) => x.gone));
                 throw undone ? err : Object.assign(err, { at: "twice" });
@@ -231,7 +239,8 @@ export function createWrite({ store, files, pin, sourceEntry, stale, changed }) 
             throw err;
           }
           change.left = left;
-          answer({ ...change.answer, ...(await clearLeft(u, change)) });
+          change.at = Date.now();
+          answer(change, await clearLeft(u, change));
         });
       } catch (err) { writeErr(res, send, err); }
     },
@@ -247,9 +256,11 @@ export function createWrite({ store, files, pin, sourceEntry, stale, changed }) 
         const now = await getFile(src, href);
         if (now.etag && !sameVersion(now.etag, etag)) return send(res, 409, { error: "changed" });
         const out = removeEvent(now.data, { uid: b.uid ? str(b.uid, 1000) : undefined, rid: ridOf(b), scope: scopeOf(b), now: moment() });
+        // (ref: for the other times of the series, as a change's)
+        let next = null;
         if (out.gone) await dropFile(src, href, etag);
-        else await putFile(src, href, out.text, etag, now.data);
-        done(req.user.id, src, res, send);
+        else next = known(await putFile(src, href, out.text, etag, now.data), etag);
+        done(req.user.id, src, res, send, { at: Date.now(), ...(next && itsOwn(next) ? { ref: { href, etag: next } } : {}) });
       } catch (err) { writeErr(res, send, err); }
     },
   };

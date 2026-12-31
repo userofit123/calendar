@@ -1,38 +1,80 @@
-// While a calendar is still to be read again, an answer has its events as they were the last time: from before a change made
-// here. The changes saved here are kept, and laid over every answer until that calendar has been read: so an event changed
-// or dragged shows as it was saved, once, however slow its calendar server is. From then on what was read counts, also when
-// the event was changed or deleted elsewhere since.
-// An answer: { events, pending, failed } (server/calendarEvents.js).
+import { joinPieces } from "./calendar.js";
+
+// A calendar server can take a while, so an answer can have a calendar's events as they were read before a change made
+// here. The changes made here are kept, and laid over every answer whose copy of that calendar is from before them: so an
+// event changed, dragged or deleted shows as it was saved, once, however slow its server is, in every stretch of days. A copy
+// read since the change is shown as it is, also when the event was changed or deleted elsewhere after it.
+// An answer: { events, pending, failed, asOf } (server/calendarEvents.js). asOf: { calendar: when its events were read }, and
+// a change's `at` is when it was saved, both by the server's clock.
 
 // The calendars (ids) an answer has nothing new of: still being read, or not readable now. (part: it was read, but has too much to show)
 export const unread = (answers) => new Set(answers.flatMap((a) => [...(a.pending ?? []), ...(a.failed ?? []).filter((f) => !f.part).map((f) => f.id)]));
 
-let saved = []; // { src, uid, rid, when, now: what the event has now }
-const same = (a, b) => a.src === b.src && a.uid === b.uid && (a.rid ?? "") === (b.rid ?? "");
-// ev: which event, by the names it had before the change (one time of a repeating one: that time)
-export function justSaved(ev, now) {
-  saved = [...saved.filter((s) => !same(s, ev)), { src: ev.src, uid: ev.uid, rid: ev.rid, when: performance.now(), now }];
+// { src, names: what the event was and is called ([{ uid, rid }]), rep: whether it is one time of a series, at, and
+//   now: what it says since, whole: all of it, for days it wasn't on before; or gone: "one", "following" or "all" (deleted),
+//   href, ref: the file it is in, and that file's version now (null: not known), next: a series that goes on under this name }
+let changes = [];
+const byName = (rep, a, b) => a.uid === b.uid && (!rep || (a.rid ?? "") === (b.rid ?? ""));
+export const sameEvent = (a, b) => a.src === b.src && byName(a.rep, a, b);
+const isIt = (c, e) => c.names.some((n) => byName(c.rep, n, e));
+const fromItOn = (c, e) => e.uid === c.names[0].uid && e.rid >= c.names[0].rid;
+const goes = (c, e) => (c.gone === "one" ? isIt(c, e) : c.gone === "following" ? fromItOn(c, e) : c.names.some((n) => n.uid === e.uid));
+// The other events of a file that changed: a next change has to name the file's version now. Not known: read first (old).
+const inFile = (c, e) => {
+  if (!c.href || e.ref?.href !== c.href || e.ref.old) return e;
+  return { ...e, ...(c.next && fromItOn(c, e) ? { uid: c.next } : {}), ref: c.ref && !(c.next && fromItOn(c, e)) ? c.ref : { ...e.ref, old: true } };
+};
+// events: read as asOf says. add: a changed event that isn't among them is put in, until its calendar was read for any days
+// (from then on it may have been changed or deleted elsewhere, and only what was read says so).
+function laid(events, asOf, add = false) {
+  for (const c of changes) {
+    if (asOf?.[c.src] >= c.at) c.read = true;
+    if (!(asOf?.[c.src] < c.at)) continue;
+    let there = false;
+    const out = [];
+    for (const e of events) {
+      if (e.src !== c.src) out.push(e);
+      else if (c.gone ? goes(c, e) : isIt(c, e)) { there = true; if (!c.gone) out.push({ ...e, ...c.now }); }
+      else out.push(inFile(c, e));
+    }
+    if (add && !there && c.whole && !c.read) out.push(c.whole);
+    events = out;
+  }
+  return events;
 }
-export function withSaved(events) {
-  if (!saved.length) return events;
-  return events.map((e) => { const s = saved.find((x) => same(x, e)); return s ? { ...e, ...s.now } : e; });
+export const withSaved = (answer) => [...laid(answer.events ?? [], answer.asOf)];
+
+// Keeps a change (as above, without `at`) once it is saved. dragged: it is on screen already, so from the moment it is sent
+// (it would go back while it is on its way). work(change): sends it, and gives the server's answer ({ at }); when that
+// fails, the change is forgotten.
+export async function whileSaving(change, work, dragged = false) {
+  const c = { ...change, at: dragged ? Infinity : 0 };
+  changes = [...changes.slice(-99), c];
+  try { const r = await work(c); c.at = r?.at ?? 0; return r; }
+  catch (e) { changes = changes.filter((x) => x !== c); throw e; }
 }
 
-// The events to show between from and to: the answer's (got), and of calendars it has nothing of yet (new days while
-// scrolling), those already on screen. shown: lists of these, the first one first. asked: when it was asked for
-// (performance.now()): an answer to a question from before a change says nothing about it.
+// The events to show between from and to, out of the answers for those days (several pieces of a long stretch), and how
+// old they are: { events, asOf }. Of calendars that weren't read yet (new days while scrolling), those already on screen
+// stay. shown: lists of these, the first one first; shownAsOf: how old they are.
 const nameOf = (e) => (e.uid ? `${e.src}|${e.uid}|${e.rid ?? ""}` : `${e.src}||${e.at}|${e.title}`);
-export function toShow(got, shown, behind, { from, to, asked }) {
-  saved = saved.filter((s) => behind.has(s.src) || s.when > asked);
-  const inside = (e) => (e.end ?? e.at) >= from && e.at < to;
+export function toShow(answers, shown, shownAsOf, { from, to }) {
+  const behind = unread(answers), asOf = {}, oldest = {};
+  for (const a of answers) for (const [id, t] of Object.entries(a.asOf ?? {})) oldest[id] = Math.min(oldest[id] ?? Infinity, t);
+  for (const id of Object.keys(oldest)) asOf[id] = oldest[id] || (shownAsOf[id] ?? 0); // (nothing read of it yet: what is shown is what was shown)
+  const got = answers.length > 1 ? joinPieces(answers.map(withSaved)) : withSaved(answers[0]);
   let all = got;
   // (only what two lists share is left out: some web links use one name for several events, and those all show)
   for (const list of behind.size ? shown : []) {
     const have = new Set(all.map(nameOf));
-    all = [...all, ...list.filter((e) => behind.has(e.src) && !have.has(nameOf(e)))];
+    all = [...all, ...laid(list.filter((e) => behind.has(e.src)), shownAsOf).filter((e) => !have.has(nameOf(e)))];
   }
-  if (all === got && !saved.length) return got;
-  const there = new Set(got);
+  // changed events that weren't on these days before
+  const added = laid([], oldest, true).filter((w) => !all.some((e) => sameEvent(w, e)));
+  if (all === got && !added.length && !Object.keys(oldest).some((id) => changes.some((c) => c.src === id && oldest[id] < c.at))) return { events: got, asOf };
+  const colors = new Map((answers[0].sources ?? []).map((s) => [s.id, s.color]));
+  const plain = new Set(answers.flatMap((a) => a.events ?? [])), inside = (e) => (e.end ?? e.at) >= from && e.at < to;
   // (one moved to other days than these goes)
-  return withSaved(all).filter((e) => there.has(e) || inside(e)).sort((a, b) => a.at - b.at);
+  return { asOf, events: [...all, ...added.map((e) => ({ ...e, color: e.ownColor ?? colors.get(e.src) ?? e.color }))]
+    .filter((e) => plain.has(e) || inside(e)).sort((a, b) => a.at - b.at) };
 }

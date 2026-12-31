@@ -32,6 +32,8 @@ const proves = (r) => r.status === 201 || r.status === 204 || (!!r.etag && !r.bo
 // Versions (ETags). A proxy that compresses an answer marks its version as weak (W/"5") or adds how it was packed
 // ("5-gzip"): still the same version. The one from the calendar's list is the server's own, so that one is sent back.
 const bare = (t) => String(t ?? "").trim().replace(/^W\//i, "").replace(/[-;]{1,2}(?:gzip|br|deflate|zstd|df)(?="?$)/i, "");
+// (as the server itself writes it: one marked on the way isn't sent back)
+export const itsOwn = (t) => bare(t) === String(t ?? "");
 export const sameVersion = (a, b) => bare(a) === bare(b);
 export const newHref = (src, uid) => new URL(`${uid.replace(/@/, "-")}.ics`, src.url.replace(/\/?$/, "/")).href;
 

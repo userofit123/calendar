@@ -376,9 +376,9 @@ test("a calendar that is down, or refuses, stops no change in another one, and i
   w.fail = (m, p) => (m === "DELETE" ? 500 : null);
   assert.equal((await w.edit(e, { to: "a" })).body.at, "both");
   w.fail = (m, p) => (p.startsWith("/a/") ? "down" : null);
-  for (const title of ["One", "Two"]) assert.deepEqual((await w.edit(again(), { title })).body, { ok: true, twice: true });
+  for (const title of ["One", "Two"]) assert.equal((await w.edit(again(), { title })).body.twice, true);
   w.fail = () => null;
-  assert.deepEqual([(await w.edit(again(), { title: "Three" })).body, w.times()], [{ ok: true }, [["w", 0, "Three"]]]);
+  assert.deepEqual([(await w.edit(again(), { title: "Three" })).body.twice, w.times()], [undefined, [["w", 0, "Three"]]]);
 });
 
 test("a new event whose answer was lost, changed on another device since: nothing of theirs is written over", async (t) => {

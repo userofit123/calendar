@@ -1,8 +1,9 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from "vue";
-import { call, noAnswer, whyNot } from "../../core/server.js";
+import { noAnswer, whyNot } from "../../core/server.js";
 import { tellChanged } from "../../core/live.js";
-import { eventMaker, notSaved, sendChange } from "../../lib/createEvent.js";
+import { sendChange, sendDelete } from "../../lib/changeEvent.js";
+import { eventMaker, notSaved } from "../../lib/createEvent.js";
 import { fillForm, formHand, setStart } from "../../lib/eventForm.js";
 import PrioreTask from "../priore/PrioreTask.vue";
 import EventMap from "./EventMap.vue";
@@ -250,15 +251,13 @@ async function save(scope) {
   ask.value = null;
   busy.value = true; err.value = "";
   try {
-    const r = props.mode === "edit" ? await sendChange(body) : await add(body);
+    const r = props.mode === "edit" ? await sendChange(body, props.ev) : await add(body);
     const start = body.at ?? fromKey(body.day);
     saved = true;
     if (gone) tellChanged("calendar");
     else if (props.mode === "new") emit("close", true, r?.uid ? { uid: r.uid, at: start } : null);
     // a change: the event stays open, as it is now (R), right away from the form, then as the calendar reads it back
-    else emit("close", true, { uid: r?.uid ?? props.ev.uid, at: start, src: body.to ?? x.src, kept: true,
-      ev: { ...props.ev, uid: r?.uid ?? props.ev.uid, title: x.title, where: x.where, notes: x.notes, allDay: x.allDay, src: body.to ?? x.src, at: start,
-        end: body.end ?? fromKey(body.endDay), color: x.color || props.ev.color } });
+    else emit("close", true, { uid: r?.uid ?? props.ev.uid, at: start, src: body.to ?? x.src, kept: true, ev: r.ev });
   }
   catch (e) { if (noAnswer(e)) unsure = e; if (gone) notSaved(draft(), e, msgOf(e, "save")); else err.value = msgOf(e, "save"); if (noAnswer(e)) tellChanged("calendar"); } // (it may be done: the calendar looks)
   finally { busy.value = false; }
@@ -272,7 +271,7 @@ async function remove(scope) {
   if (!(await askSure(`Delete ${name}?`, `${which}It's removed from ${src.value?.name ?? "its calendar"} for good.`, "Delete"))) return;
   ask.value = null;
   busy.value = true;
-  try { await call("calendar/event", { method: "DELETE", body: { src: props.ev.src, ref: props.ev.ref, uid: props.ev.uid, rid: props.ev.rid, scope: props.ev.rep ? scope : "all" } }); emit("close", true); }
+  try { await sendDelete({ src: props.ev.src, ref: props.ev.ref, uid: props.ev.uid, rid: props.ev.rid, scope: props.ev.rep ? scope : "all" }, props.ev); emit("close", true); }
   catch (e) { err.value = msgOf(e, "delete"); if (noAnswer(e)) tellChanged("calendar"); }
   finally { busy.value = false; }
 }

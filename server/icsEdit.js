@@ -454,7 +454,8 @@ function movedDates(l, form, m) {
 }
 
 // Change an event. o: { uid?, rid?, scope: "one" | "following" | "all", e (eventInput), repeat? (REPEATS or "keep"), tz?, now? }.
-// Returns { uid, text } and, for "following", next: { uid, text } (the new series, for a file of its own).
+// Returns { uid, text } and, for "following", next: { uid, text } (the new series, for a file of its own). rid: what the changed
+// time is called now, when every other time in the file is still called what it was (not when a series moved).
 export function changeEvent(text, o) {
   const { ls, mine, master, repeats, uid } = load(text, o.uid);
   const now = o.now ?? Date.now(), opened = changedTime(mine, master, o.rid);
@@ -477,7 +478,8 @@ export function changeEvent(text, o) {
       const stays = target.ev.start && sameTime(target.ev.start, lengthOf(target.ev), form, e, nf);
       const { lines: rest, seq } = body(ls, target, (n) => drop(n) || STAMPS.has(n) || (!stays && WHEN.has(n)) || (target === master && n === "RECURRENCE-ID"), noAlarms(e));
       const lines = vevent(rest, [...stamps(now, seq), ...(stays ? [] : timeLines(e, nf)), ...wordLines(e, guestLines(ls, target)), ...(starts ? [ruleLine(kind)] : [])], alarmLines(e, e.title ?? target.ev.title));
-      return { uid, text: wrapLines(rebuild(ls, new Map([[target, lines]]))) };
+      const rid = target !== master || stays ? o.rid : e.allDay ? e.day : e.at;
+      return { uid, text: wrapLines(rebuild(ls, new Map([[target, lines]]))), ...(starts ? {} : { rid }) };
     }
     if (o.rid == null) throw notFound();
     // a copy of the series for this one time, named by the time it replaces (written as the series writes its start)
@@ -485,7 +487,7 @@ export function changeEvent(text, o) {
     const { lines: rest } = body(ls, master, (n) => drop(n) || STAMPS.has(n) || WHEN.has(n) || SERIES.has(n) || n === "RECURRENCE-ID", noAlarms(e));
     const rid = timeProp("RECURRENCE-ID", form, form.kind === "date" ? String(o.rid) : Number(o.rid));
     const copy = vevent(rest, [rid, ...stamps(now, 0), ...timeLines(e, formFor(form, e, o.tz)), ...wordLines(e, guestLines(ls, master))], alarmLines(e, e.title ?? master.ev.title));
-    return { uid, text: wrapLines(rebuild(ls, new Map(), new Map([[master, copy]]))) };
+    return { uid, text: wrapLines(rebuild(ls, new Map(), new Map([[master, copy]]))), rid: o.rid };
   }
 
   const form = formOf(master.start, master.ev.start), first = master.ev.start;

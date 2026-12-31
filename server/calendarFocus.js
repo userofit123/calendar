@@ -112,9 +112,10 @@ export function focusRoutes({ focus, store, homeOk, stale, changed }) {
       if (!/^[A-Za-z0-9_-]{1,80}$/.test(id) || !body) return send(res, 400, { error: "bad-request" });
       try {
         await focus.ask({ ...found, pub: !homeOk(req.user.id) }, `/api/v1/tasks/${id}`, { method: "PATCH", body });
+        const at = Date.now();
         stale(req.user.id, found.id);
         changed(req.user.id, "priore");
-        send(res, 200, { ok: true });
+        send(res, 200, { ok: true, at });
       } catch (e) {
         if (e.reason === "locked") return send(res, 422, { error: "locked" });
         send(res, e.status === 401 || e.status === 403 ? 403 : e.status === 404 ? 404 : e.status === 400 ? 400 : 502, { error: e.status === 403 ? "read-only" : e.status === 404 ? "not-found" : e.blocked ? "blocked" : "unreachable", said: e.said ?? prioreSaid(null, e) });

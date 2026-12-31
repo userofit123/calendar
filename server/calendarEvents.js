@@ -131,11 +131,12 @@ export function createEvents({ store, cache, dav, focus, feeds, links, sourceMs 
 
   // Every shown calendar's events between from and to, soonest first. only: the ids to read (else all that are shown).
   // wait: how long to wait for calendars that have nothing kept yet; those still being read are listed in `pending`.
+  // asOf: when each calendar's events here were read (0: none of it yet), so the page knows which don't have a change made since.
   async function events(u, from, to, { only = null, fresh = false, tz = "", wait = sourceMs + 500, byDone = false, max = Infinity } = {}) {
     to = Math.min(to, from + MAX_RANGE);
     const store = read(u);
     const list = store.sources.filter((s) => (only ? only.includes(s.id) : !s.hidden && !muted(store, s)));
-    const failed = [], pending = [];
+    const failed = [], pending = [], asOf = {};
     let out = [];
     // a calendar some of whose events aren't in the answer, there being too many: said, and those there are shown
     const partly = (src) => { problems.set(`${u}:${src.id}`, "part"); if (!failed.some((f) => f.id === src.id)) failed.push({ id: src.id, name: src.name, error: "too-big", part: true }); };
@@ -147,6 +148,7 @@ export function createEvents({ store, cache, dav, focus, feeds, links, sourceMs 
       // Nothing to show yet, or a newer copy is being read: wait for it, but not past `until`.
       if (c.job && (c.value == null || c.stale)) await Promise.race([c.job, new Promise((r) => setTimeout(r, Math.max(0, until - Date.now())).unref?.())]);
       let cut = false;
+      asOf[src.id] = c.value == null ? 0 : c.asOf ?? Date.now();
       if (c.value != null) {
         try { const l = listOf(c.value, from, to); cut = !!l.cut; for (const e of l) out.push({ ...e, src: src.id, color: e.ownColor ?? src.color, so: place.get(src.id) });
           leftOut.set(`${u}:${src.id}`, (typeof c.value === "string" ? texts.get(c.value)?.skipped : c.value.skipped) || 0); }
@@ -164,7 +166,7 @@ export function createEvents({ store, cache, dav, focus, feeds, links, sourceMs 
     let size = 0;
     const fits = out.findIndex((e) => (size += sizeOf([e])) > max);
     if (fits >= 0) { const left = new Set(out.slice(fits).map((e) => e.src)); out = out.slice(0, fits); for (const s of list) if (left.has(s.id)) partly(s); }
-    return { events: out, failed, pending, sources: store.sources.map((s) => shown(s, u)), off: offOf(store) };
+    return { events: out, failed, pending, asOf, sources: store.sources.map((s) => shown(s, u)), off: offOf(store) };
   }
 
   const routes = {

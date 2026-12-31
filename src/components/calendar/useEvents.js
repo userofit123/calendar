@@ -7,7 +7,7 @@ import { refreshUpdate } from "../../core/update.js";
 import { doneBy, doneParam, showDone, showTasks, withDone } from "../../core/viewPrefs.js";
 import { dayMap, failedText, hourOpts, joinPieces, rangePieces, span, startOfDay } from "../../lib/calendar.js";
 import { eventCache } from "../../lib/eventCache.js";
-import { toShow, unread, withSaved } from "../../lib/reading.js";
+import { toShow, withSaved } from "../../lib/reading.js";
 import { keptJson } from "../../lib/storage.js";
 import { toast } from "../../stores/notes.js";
 
@@ -26,6 +26,7 @@ export function useEvents({ wanted, range, today, forget }) {
   const off = ref({ all: false, kinds: [] });
   const failed = ref([]);
   const state = ref("wait"); // wait | ok | off (the server can't be reached)
+  let asOf = {}; // when each calendar's events on screen were read (lib/reading.js)
   let asked = 0, loading = null; // loading: the latest load, which a Refresh waits for when one takes its place
   // Calendars come in as they are read: the first ask waits a moment, then shows whatever is ready (what was read
   // before shows at once); while some are still coming (`pending`), it asks again, and that ask waits for them.
@@ -36,7 +37,12 @@ export function useEvents({ wanted, range, today, forget }) {
   // again once. Not every calendar read again from its source (that is Refresh's): the server already waits for the one
   // that changed (audit 2026-12-19: each save read every calendar again, twice).
   let changedAt = 0;
-  function reload() { changedAt = Date.now(); cache.clear(); return load(); }
+  // What is on screen gets the change at once: a next one, or Undo, can come before the answer does.
+  function reload() {
+    changedAt = Date.now(); cache.clear();
+    put(events, withSaved({ events: events.value, asOf }).sort((a, b) => a.at - b.at));
+    return load();
+  }
   const cache = eventCache(() => wanted.value);
   // Once what's on screen is in, the stretch before it and the one after are read too, when the page is idle, so the
   // next or last month (week, day) shows its events at once.
@@ -50,7 +56,7 @@ export function useEvents({ wanted, range, today, forget }) {
         if (n !== ahead || cache.get(a, b)) continue;
         try {
           const rs = await Promise.all(rangePieces(a, b).map(([x, y]) => call(`calendar/events?from=${x}&to=${y}&tz=${tz}${doneParam()}&wait=700`)));
-          if (n === ahead && !rs.some((r) => r.pending?.length)) cache.put(a, b, joinPieces(rs.map((r) => r.events)));
+          if (n === ahead && !rs.some((r) => r.pending?.length)) cache.put(a, b, joinPieces(rs.map(withSaved)));
         } catch { return; }
       }
     }, { timeout: 2000 });
@@ -70,7 +76,7 @@ export function useEvents({ wanted, range, today, forget }) {
     try {
       const rs = await Promise.all(rangePieces(a, b).map(([x, y]) => call(`calendar/events?from=${x}&to=${y}&tz=${tz}${doneParam()}&wait=9000`)));
       if (rs.some((r) => r.pending?.length || r.failed?.length)) savedTry = Date.now() - 9 * 60_000; // (a calendar still coming or failing: tried again in a minute, what is there is kept)
-      const copy = { at: Date.now(), from: a, to: b, events: joinPieces(rs.map((r) => r.events)), sources: rs[0].sources };
+      const copy = { at: Date.now(), from: a, to: b, events: joinPieces(rs.map(withSaved)), asOf: Object.assign({}, ...rs.map((r) => r.asOf)), sources: rs[0].sources };
       localStorage.setItem(SAVED, JSON.stringify(copy));
       savedCopy.value = copy;
     } catch { savedTry = Date.now() - 9 * 60_000; }
@@ -80,7 +86,7 @@ export function useEvents({ wanted, range, today, forget }) {
     const c = savedCopy.value;
     if (!c) return;
     if (!sources.value?.length) put(sources, c.sources);
-    if (!cache.get(from, to)) put(events, withSaved(c.events).filter((e) => { const x = span(e); return x.s < to && x.e > from; }));
+    if (!cache.get(from, to)) { put(events, withSaved(c).filter((e) => { const x = span(e); return x.s < to && x.e > from; })); asOf = c.asOf ?? {}; }
   }
   const savedWhen = computed(() => {
     const at = savedCopy.value?.at;
@@ -105,17 +111,15 @@ export function useEvents({ wanted, range, today, forget }) {
     if (!events.value.length && state.value !== "off") state.value = "wait"; // (the note stays while it is asked again)
     const tz = encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone ?? "");
     for (let round = 0; round < 4; round++) {
-      const sent = performance.now();
       try {
         // (the server reads at most 120 days per ask: a longer list is asked for in pieces)
         const rs = await Promise.all(rangePieces(from, to).map(([a, b]) => call(`calendar/events?from=${a}&to=${b}&tz=${tz}${doneParam()}&wait=${round ? 9000 : 700}${fresh && !round ? "&now" : ""}`)));
         if (n !== asked) return false;
         const r = rs[0];
-        let got = rs.length > 1 ? joinPieces(rs.map((x) => x.events)) : r.events;
         // A calendar still being read for these days (a new stretch while scrolling, Priore's tasks most often) isn't in
         // this answer yet: what it showed stays until its new copy is in, so nothing already on screen goes (R)
-        got = toShow(got, [events.value, cache.get(from, to) ?? []], unread(rs), { from, to, asked: sent });
-        put(events, got);
+        const now = toShow(rs, [events.value, cache.get(from, to) ?? []], asOf, { from, to });
+        put(events, now.events); asOf = now.asOf;
         put(failed, rs.length > 1 ? [...new Map(rs.flatMap((x) => x.failed ?? []).map((f) => [f.id, f])).values()] : r.failed);
         put(sources, r.sources); if (r.off && !offBusy) put(off, r.off); put(pending, [...new Set(rs.flatMap((x) => x.pending ?? []))]); state.value = "ok";
         misses = 0; clearTimeout(retryT);

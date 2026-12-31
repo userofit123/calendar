@@ -29,7 +29,7 @@ export function createCache({ sourceMs, heldMax = HELD_MAX, heldMs = HELD_MS }) 
   // newer copy is fetched behind it, and no calendar waits on another. One that takes longer than sourceMs is
   // reported as slow; its answer, if it still comes, is kept for the next look. A failure is kept too (a minute), with
   // its reason, so a calendar that can't be read doesn't make every look wait again.
-  const kept = new Map(); // `${user}:${source}:…` → { at, value, error, job, run, home }
+  const kept = new Map(); // `${user}:${source}:…` → { at, value, asOf, error, job, run, home } (asOf: when the read that gave the value began)
   const KEPT_MAX = 300;
   // (start: how the names of one calendar's copies start, `${user}:${source}:`)
   const forget = (start) => { for (const k of [...kept.keys()]) if (k.startsWith(start)) { kept.delete(k); letGo(k); } };
@@ -83,17 +83,17 @@ export function createCache({ sourceMs, heldMax = HELD_MAX, heldMs = HELD_MS }) 
       // (one slow answer or one missed connection isn't "Couldn't read" (R): it is asked again at once, and only a
       // second miss in a row is told; a refusal, like a wrong password, is told at once. After a change made here what is
       // kept is known to be old, so until the calendar is read it stays listed as pending)
-      const land = (value, error) => {
+      const land = (value, error, asOf) => {
         if (error && passing(error) && !c.missed) { c.missed = true; c.at = 0; c.error = null; c.stale = !!c.changed && c.value != null; return; }
         c.missed = !!error; c.at = Date.now(); c.error = error; c.stale = false;
         if (error) return;
-        c.value = value; c.changed = false;
+        c.value = value; c.asOf = asOf; c.changed = false;
         if (stretch && kept.get(k) === c) hold(k, sizeOf(value), () => kept.delete(k));
       };
       // One read at a time: one that is slower than sourceMs goes on, and the next look waits for the same one.
       if (!c.run) {
-        const run = (c.run = {});
-        const end = (value, error) => { if (c.run === run) { c.run = null; land(value, error); } };
+        const run = (c.run = {}), asOf = Date.now();
+        const end = (value, error) => { if (c.run === run) { c.run = null; land(value, error, asOf); } };
         run.done = loader().then((v) => end(v, null), (e) => end(null, e));
       }
       const run = c.run;

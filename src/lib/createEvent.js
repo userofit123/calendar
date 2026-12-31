@@ -2,19 +2,8 @@ import { markRaw, shallowRef, watch } from "vue";
 import { call, noAnswer, session } from "../core/server.js";
 import { dismissToast, notes, toast } from "../stores/notes.js";
 import { addDays, fromKey } from "./calendar.js";
-import { justSaved } from "./reading.js";
+import { says, sendChange } from "./changeEvent.js";
 import { kept } from "./storage.js";
-
-// A change of an event, sent to its calendar. (twice: saved, but a move or split that failed before may have left a copy)
-export async function sendChange(body) {
-  const r = await call("calendar/event", { method: "PUT", body });
-  // (one put in another calendar shows there once that one is read)
-  if (!body.to || body.to === body.src) justSaved(body, { title: body.title, where: body.where, notes: body.notes, allDay: body.allDay,
-    ...(body.allDay ? { at: fromKey(body.day), end: fromKey(body.endDay), day: body.day, endDay: body.endDay } : { at: body.at, end: body.end, day: undefined, endDay: undefined }),
-    ...(body.color ? { color: body.color, ownColor: body.color } : {}) });
-  if (r.twice) toast("The event may be there twice", { message: "This change is saved, but an earlier try may have left a copy. If you see two, delete the one you don't want.", level: "warn", life: 15_000 });
-  return r;
-}
 
 // Adding a new event so that trying again never makes it twice. When the server didn't answer, the event may be in the
 // calendar all the same: the next try looks for it first, by the UID every try sends, and if it's there, gives it what
@@ -32,10 +21,10 @@ export function eventMaker() {
       if (!there) continue;
       if (sent.length > 1 || JSON.stringify(b) !== JSON.stringify(body)) {
         // (changed on another device since: that isn't written over)
-        if (!sent.some((x) => says(there, x))) throw Object.assign(new Error("it changed"), { status: 409, data: { error: "changed", tried: true } });
+        if (!sent.some((x) => asAsked(there, x))) throw Object.assign(new Error("it changed"), { status: 409, data: { error: "changed", tried: true } });
         sent = [...sent, body];
         await sendChange({ ...body, src: b.src, ...(body.src !== b.src ? { to: body.src } : {}),
-          ref: there.ref, uid: there.uid, rid: there.rid, scope: "all" });
+          ref: there.ref, uid: there.uid, rid: there.rid, scope: "all" }, there);
       }
       return { uid: there.uid };
     }
@@ -86,12 +75,8 @@ watch(() => session.status, (now, was) => {
   }
 }, { flush: "sync" });
 
-// Whether an event is as a try asked for it: everything the form sends.
-const text = (v) => String(v ?? "").trim(), asked = (l) => (l ?? []).map((g) => `${text(g.email).toLowerCase()} ${g.status ?? "needs-action"}`).sort().join();
-const says = (e, b) => ["title", "where", "notes", "url"].every((k) => text(e[k]) === text(b[k])) && !!e.allDay === !!b.allDay
-  && (b.allDay ? e.day === b.day && e.endDay === b.endDay : e.at === b.at && e.end === b.end && (e.zone ? e.zone === (b.zone || b.tz) : !b.zone || b.zone === "UTC"))
-  && (e.repeat?.kind ?? "none") === (b.repeat ?? "none") && (e.repeat?.every ?? 1) === 1 && text(e.ownColor).toLowerCase() === text(b.color).toLowerCase()
-  && asked(e.guests) === asked(b.guests) && JSON.stringify(e.alarms ?? null) === JSON.stringify(b.alarms ? [...new Set(b.alarms)].sort((x, y) => x - y) : null);
+// Whether an event is as a try asked for it: everything the form sends (which can't say "every two weeks").
+const asAsked = (e, b) => says(e, b) && (e.repeat?.every ?? 1) === 1;
 // The event a try asked for, as its calendar has it now, or null. Throws when that calendar can't be read: then it
 // isn't known either, and nothing is added. (only: that calendar, also while it is switched off in the side panel)
 async function find(b, uid) {
