@@ -256,3 +256,7 @@ export function suggestCountry(tz = "", lang = "") {
   const id = region === "uk" ? "gb" : region;
   return C.some(([c]) => c === id) ? id : null;
 }
+
+export const HOLIDAYS = [...COUNTRIES, ...OTHER];
+// Where a holiday calendar's list is now (a list can move to a better source), whatever address was saved with it.
+export const holidayUrl = (src) => (src.kind === "holiday" ? HOLIDAYS.find((h) => h.id === src.holiday)?.url : null);

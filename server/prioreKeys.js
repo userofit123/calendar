@@ -7,9 +7,8 @@ import crypto from "node:crypto";
 import { guard } from "./net.js";
 import { secretBox } from "./secrets.js";
 import { savedFile } from "./saved.js";
+import { askPriore, prioreBase } from "./prioreAsk.js";
 
-const PRIORE = "https://app.priore.app";
-export const prioreBase = (url) => (!url || /^https:\/\/(www\.)?priore\.app\/?$/i.test(url) ? PRIORE : String(url).replace(/\/+$/, ""));
 const ME_MS = 10 * 60_000;
 
 export function createPrioreKeys(dir, opts = {}) {
@@ -55,15 +54,11 @@ export function createPrioreKeys(dir, opts = {}) {
     if (hit && Date.now() - hit.at < ME_MS) return hit.v;
     let v;
     try {
-      const r = await request(new URL("/api/v1/me", prioreBase(url)).href, { keys: { authorization: `Bearer ${key}`, accept: "application/json" }, time });
-      if (r.status === 401 || r.status === 403) v = { error: "key" };
-      else if (r.status < 200 || r.status >= 300) v = { error: "unreachable" };
-      else {
-        const d = JSON.parse(r.body.toString("utf8"))?.data ?? {};
-        const s = (x) => (x == null ? "" : String(x).slice(0, 80));
-        v = { account: s(d.account_name), keyName: s(d.key?.name), person: s(d.name) };
-      }
-    } catch (e) { v = { error: e.blocked ? "blocked" : "unreachable" }; }
+      const r = await askPriore(request, prioreBase(url), "/api/v1/me", { key, time });
+      const d = JSON.parse(r.body.toString("utf8"))?.data ?? {};
+      const s = (x) => (x == null ? "" : String(x).slice(0, 80));
+      v = { account: s(d.account_name), keyName: s(d.key?.name), person: s(d.name) };
+    } catch (e) { v = { error: e.status === 401 || e.status === 403 ? "key" : e.blocked ? "blocked" : "unreachable" }; }
     told.set(k, { at: Date.now(), v });
     return v;
   }

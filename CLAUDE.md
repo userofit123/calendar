@@ -11,6 +11,13 @@ looks: [DESIGN.md](DESIGN.md). Running it while you work: [docs/development.md](
 ## Layout
 - `server/`: `index.js` serves the app and the API; each part (`calendar.js`, `auth.js`, `reminders.js`…) gives its own
   routes as `"GET /api/…": handler`. Settings are JSON files in `DATA_DIR` (`./data` unless set).
+  - `calendar.js` puts the calendars' parts together. Setting them up: `calendarSources.js` (kept by `calendarStore.js`).
+    Reading: `calendarEvents.js`, with `davRead.js`, `calendarLinks.js` (links, holidays), `calendarFocus.js` (Priore),
+    `calendarFeed.js` (sent or uploaded) and `calendarCache.js`. Changing events: `calendarWrite.js`, over `davFiles.js`
+    (one file on a calendar server). Calendar servers, sign-ins and certificates: `davServers.js`.
+  - One place each: `icsText.js` how a calendar file is written, `eventInput.js` what the event form sends, `zoneOk` in
+    `ics.js` whether a time zone is one, `prioreAsk.js` a request to Priore.
+  - Server files stay side by side in `server/`: the stand-ins are swapped in by the exact text of an import (`"./net.js"`).
 - `src/components/`: `calendar/` the views, the event panel and the sources; `app/` Settings and pop-ups; `auth/`
   sign-in; `fields/` date, time, colour and choice fields; `priore/` Priore tasks.
 - `src/core/`: app-wide behaviour (theme, accounts, live updates, Back, tooltips, motion, time zone).

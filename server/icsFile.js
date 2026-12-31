@@ -2,7 +2,7 @@
 // app taken apart into events to put in a calendar (import), each with the time zones it names.
 import crypto from "node:crypto";
 import { lines } from "./ics.js";
-import { esc, fold } from "./icsEdit.js";
+import { esc, fold } from "./icsText.js";
 
 // (body: lines already folded)
 const wrap = (body, name) => ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Calendar//Calendar//EN", "CALSCALE:GREGORIAN",

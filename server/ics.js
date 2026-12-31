@@ -1,6 +1,7 @@
 // Reads calendar files (.ics, as given by Nextcloud, Google "secret address", Outlook, Proton...): events and tasks.
 // Repeating events (daily, weekly, monthly, yearly, with their "which days" rules) are spread out over the days asked for.
 // Repeats are worked out on the event's own wall clock (its TZID), so a 09:00 meeting stays at 09:00 after a clock change.
+import { stamp } from "./icsText.js";
 
 // Long lines are folded: a line starting with a space continues the one before.
 export function lines(text) {
@@ -88,6 +89,10 @@ function formatter(name) {
   return fmts.get(tz);
 }
 const validZone = (tz) => !!tz && !!formatter(tz);
+// Whether a zone sent to the server (an event's, a device's) is one: stricter than a calendar file's, which can also hold an
+// offset like "+05:00".
+const ZONE = /^[A-Za-z]+(?:\/[A-Za-z0-9_+-]+){0,2}$/;
+export const zoneOk = (z) => { if (!ZONE.test(String(z ?? ""))) return false; try { new Intl.DateTimeFormat("en", { timeZone: z }); return true; } catch { return false; } };
 
 // A TZID as written in the file → a zone Intl knows, or null (then the calendar's own zone or the server's is used).
 export function resolveZone(name, aliases = {}) {
@@ -119,7 +124,7 @@ function rulesZone(tz) {
   const changes = JSON.parse(tz.slice(RULES.length)).map(([at, before, after, rrule, rdates]) => {
     // (a rule's end is a moment, its times are the wall clock's)
     const end = rrule?.UNTIL?.endsWith("Z") ? parseDate(rrule.UNTIL, {}, "UTC") : null;
-    if (end) rrule.UNTIL = new Date(end.at + before).toISOString().replace(/[-:]|\.\d+/g, "");
+    if (end) rrule.UNTIL = stamp(end.at + before);
     return { at, before, after, rrule, rdates: rdates.map((x) => ({ at: x, wall: wallOf(x, "UTC") })) };
   });
   // (a file can say anything: working it out has a limit, past which the changes found so far count)

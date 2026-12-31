@@ -5,7 +5,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
-import { createCalendar, patchIcs, newIcs, feedToIcs, eventInput } from "../server/calendar.js";
+import { createCalendar } from "../server/calendar.js";
+import { newIcs, feedToIcs } from "../server/calendarFeed.js";
+import { eventInput } from "../server/eventInput.js";
+import { changeEvent } from "../server/icsEdit.js";
 import { parseIcs } from "../server/ics.js";
 
 const lookup = (h, o, cb) => cb(Object.assign(new Error("no"), { code: "ENOTFOUND" }));
@@ -151,7 +154,7 @@ test("CalDAV: new events are added without overwriting, changes and removals sen
 
 test("changing an event keeps what Calendar doesn't show", () => {
   const text = newIcs("u1", eventInput({ title: "Old", at: 0, end: 3600_000 })).replace("END:VEVENT", "BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT10M\r\nEND:VALARM\r\nCATEGORIES:Work\r\nEND:VEVENT");
-  const out = patchIcs(text, eventInput({ title: "New; better", notes: "line one\nline two", allDay: true, day: "2027-01-02", endDay: "2027-01-03" }));
+  const out = changeEvent(text, { scope: "all", e: eventInput({ title: "New; better", notes: "line one\nline two", allDay: true, day: "2027-01-02", endDay: "2027-01-03" }) }).text;
   const ev = parseIcs(out).events[0];
   assert.deepEqual([ev.uid, ev.title, ev.notes, ev.start.day], ["u1", "New; better", "line one\nline two", "2027-01-02"]);
   assert.match(out, /BEGIN:VALARM[\s\S]*TRIGGER:-PT10M[\s\S]*END:VALARM/);

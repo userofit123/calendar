@@ -11,7 +11,7 @@
 import path from "node:path";
 import crypto from "node:crypto";
 import { bodyJson, safeFetch } from "./net.js";
-import { toMoment } from "./ics.js";
+import { toMoment, zoneOk } from "./ics.js";
 import { loadKeys, sendPush, endpointOk } from "./webpush.js";
 import { savedFile, isObject } from "./saved.js";
 import { complain } from "./log.js";
@@ -24,11 +24,9 @@ const LOOK_MS = 60_000, LATE_MS = 15 * 60_000; // looked for every minute; one m
 const DAY = 86400_000;
 const MAX_SPAN = 8 * DAY; // the longest time GET /api/reminders answers for: the Android app asks for a week (src/core/reminders.js)
 const AHEAD = MAX_LEAD * 60_000 + DAY; // how far ahead an event can be whose reminder goes off now (whole days: a day more)
-const ZONE = /^[A-Za-z]+(?:\/[A-Za-z0-9_+-]+){0,2}$/;
 
 const minutesList = (v, max = 5) => Array.isArray(v) && v.length <= max && v.every((m) => Number.isInteger(m) && m >= -1440 && m <= MAX_LEAD)
   ? [...new Set(v)].sort((a, b) => a - b) : null;
-const zoneOk = (z) => { if (!ZONE.test(String(z ?? ""))) return false; try { new Intl.DateTimeFormat("en", { timeZone: z }); return true; } catch { return false; } };
 
 // A calendar's own usual reminders, where the person changed them for it ({ timed, allDay }, each a list or left
 // out for the usual ones): an event without reminders of its own gets these in place of the usual ones.

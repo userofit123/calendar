@@ -11,7 +11,7 @@ import { createAuth } from "../server/auth.js";
 import { createReminders, firesOf } from "../server/reminders.js";
 import { parseIcs, upcoming } from "../server/ics.js";
 import { newEvent, changeEvent } from "../server/icsEdit.js";
-import { eventInput } from "../server/calendar.js";
+import { eventInput } from "../server/eventInput.js";
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "cal-rem-"));
 const b64u = (b) => Buffer.from(b).toString("base64url");

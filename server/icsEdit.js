@@ -8,27 +8,9 @@
 // Times keep the zone they were written in (TZID), so a weekly 09:00 stays at 09:00 after a clock change.
 import crypto from "node:crypto";
 import { lines as unfold, prop, parseIcs, parseDate, cutText, MAX_TEXT, upcoming, lengthOf, wallOf, toMoment, resolveZone } from "./ics.js";
+import { esc, fold, stamp, ymd } from "./icsText.js";
 
 const DAY = 86400_000;
-// Text as a calendar file holds it. Every kind of line break becomes the written "\n", so text can never start a line
-// (a property) of its own; other control characters aren't allowed in a file, so they go.
-export const esc = (s) => String(s).replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,")
-  .replace(/\r\n|[\n\v\f\r\x85\u2028\u2029]/g, "\\n").replace(/(?!\t)\p{Cc}/gu, "");
-// Lines longer than 75 bytes are folded (a space at the start of the next line), without splitting a character.
-export function fold(line) {
-  if (Buffer.byteLength(line) <= 75) return line;
-  const out = [];
-  let cur = "", len = 0;
-  for (const ch of line) {
-    const n = Buffer.byteLength(ch);
-    if (len + n > (out.length ? 74 : 75)) { out.push(cur); cur = ""; len = 0; }
-    cur += ch; len += n;
-  }
-  out.push(cur);
-  return out.join("\r\n ");
-}
-const stamp = (ms) => new Date(ms).toISOString().replace(/[-:]/g, "").replace(/\.\d+/, "");
-const ymd = (s) => s.replace(/-/g, "");
 const pad = (n, w = 2) => String(n).padStart(w, "0");
 const wallText = (w) => `${pad(w[0], 4)}${pad(w[1] + 1)}${pad(w[2])}T${pad(w[3])}${pad(w[4])}${pad(w[5])}`;
 const dayOfWall = (w) => Math.floor(Date.UTC(w[0], w[1], w[2]) / DAY);
