@@ -6,6 +6,7 @@ import PrioreMenu from "./PrioreMenu.vue";
 import PrioreDue from "./PrioreDue.vue";
 import { ago } from "../../lib/when.js";
 import { hourOpts } from "../../lib/calendar.js";
+import { leadsOut } from "../../lib/noteText.js";
 import Icon from "../Icon.vue";
 
 // One Priore task in full: status, priority, due date, where it is (folder › list), tags, who it's given to, its
@@ -98,7 +99,7 @@ async function saveEdit() {
 }
 
 const title = computed(() => t.value?.title ?? (at.value === props.id ? props.first?.title : "") ?? "");
-const link = computed(() => t.value?.url ?? (at.value === props.id ? props.first?.url : null) ?? null);
+const link = computed(() => { const u = t.value?.url ?? (at.value === props.id ? props.first?.url : null); return u && leadsOut(u) ? u : null; });
 const PRI = { urgent: "Urgent", high: "High", medium: "Medium", low: "Low" };
 const dueText = computed(() => {
   const at = t.value?.due;

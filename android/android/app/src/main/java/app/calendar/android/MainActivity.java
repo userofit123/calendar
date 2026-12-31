@@ -14,6 +14,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(CalendarNotifyPlugin.class);
         registerPlugin(CalendarFilesPlugin.class);
         registerPlugin(CalendarHttpPlugin.class);
+        registerPlugin(CalendarSecretsPlugin.class);
         registerPlugin(CalendarUpdaterPlugin.class);
         registerPlugin(CalendarIncomingPlugin.class);
         registerPlugin(CalendarWherePlugin.class);

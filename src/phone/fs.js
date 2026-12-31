@@ -1,6 +1,8 @@
 // The calendar's files on the phone: kept in the app's own storage (IndexedDB), read once into memory at the start
 // (load) and written back a moment after each change, so the server's code can read and write them as it does a
-// disk. Nothing leaves the phone.
+// disk. Nothing leaves the phone. Passwords are encrypted on their way to the storage (secrets.js).
+import { adopt, reveal, sealAll, stored, unsealed } from "./secrets.js";
+
 const DB = "calendar-phone", STORE = "files";
 const files = new Map();
 const dirty = new Set();
@@ -20,7 +22,9 @@ export async function load() {
     db = await open();
     const store = db.transaction(STORE).objectStore(STORE);
     const [keys, values] = await Promise.all([done(store.getAllKeys()), done(store.getAll())]);
-    keys.forEach((k, i) => files.set(k, values[i]));
+    const texts = await reveal(values);
+    keys.forEach((k, i) => files.set(k, texts[i]));
+    for (const [k, text] of files) { const now = adopt(k, text); if (now) { files.set(k, now); changed(k); } }
   } catch { db = null; } // no storage: works for this run only
   // asks the phone not to clear it when space runs low
   try { await navigator.storage?.persist?.(); } catch {}
@@ -30,9 +34,12 @@ export async function load() {
 export async function flush() {
   clearTimeout(timer); timer = null;
   if (!db || !dirty.size) return;
+  // new passwords are encrypted first (asked again if one was added meanwhile); without any, it is written at once
+  for (let ids; (ids = unsealed([...dirty].map((k) => files.get(k) ?? ""))).length; ) await sealAll(ids);
+  if (!dirty.size) return; // written by another flush while this one waited
   const keys = [...dirty]; dirty.clear();
   const tx = db.transaction(STORE, "readwrite"), store = tx.objectStore(STORE);
-  for (const k of keys) files.has(k) ? store.put(files.get(k), k) : store.delete(k);
+  for (const k of keys) files.has(k) ? store.put(stored(files.get(k)), k) : store.delete(k);
   await new Promise((ok) => { tx.oncomplete = tx.onerror = tx.onabort = ok; });
 }
 const changed = (p) => { dirty.add(p); clearTimeout(timer); timer = setTimeout(flush, 300); };

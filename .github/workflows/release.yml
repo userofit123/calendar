@@ -32,7 +32,7 @@ jobs:
       # The screen checks, phone and computer, before anything is released (R: a fix shouldn't break something else).
       # They fail the release, which then publishes nothing (the other jobs wait for this one).
       - name: Install a browser for the screen checks
-        run: npm i --no-save playwright@1 && npx playwright install --with-deps chromium
+        run: npx playwright install --with-deps chromium
       - name: Screen checks
         run: |
           # (one calendar, that can't be reached: the month shows, not the welcome for a first visit)

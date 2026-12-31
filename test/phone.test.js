@@ -12,7 +12,7 @@ import { build } from "esbuild";
 // CalendarHttp plugin.
 const SRC = fileURLToPath(new URL("../src/", import.meta.url));
 const NODE = { "node:fs": "phone/fs.js", "node:path": "demo/shims/path.js", "node:crypto": "demo/shims/crypto.js" };
-const SERVER = { "./net.js": "phone/net.js", "./services.js": "phone/services.js", "./webpush.js": "demo/shims/webpush.js", "./secrets.js": "demo/shims/secrets.js" };
+const SERVER = { "./net.js": "phone/net.js", "./services.js": "phone/services.js", "./webpush.js": "demo/shims/webpush.js", "./secrets.js": "phone/secrets.js" };
 
 async function phoneServer() {
   const out = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "phone-")), "server.mjs");
@@ -84,4 +84,91 @@ test("the phone's own account signs in to a CalDAV server by its address, and sa
     assert.equal(closed.body.error, "unreachable");
     assert.ok(closed.body.detail, "a reason is given");
   } finally { srv.close(); delete globalThis.Capacitor; }
+});
+
+// The app's storage: as much of IndexedDB as src/phone/fs.js uses, over a Map that outlives a restart.
+function storage(kept) {
+  const later = (r, result) => { r.result = result; queueMicrotask(() => r.onsuccess?.()); return r; };
+  const db = { createObjectStore() {}, transaction() {
+    const tx = { objectStore: () => ({ getAllKeys: () => later({}, [...kept.keys()]), getAll: () => later({}, [...kept.values()]),
+      put: (v, k) => kept.set(k, v), delete: (k) => kept.delete(k) }) };
+    setTimeout(() => tx.oncomplete?.());
+    return tx;
+  } };
+  return { open: () => later({}, db) };
+}
+// A stand-in for CalendarSecretsPlugin.java: seals reversibly, and can be made to fail.
+const flip = (s) => Buffer.from(s).reverse();
+const keystore = (state) => ({
+  seal: async ({ values }) => { if (state.broken) throw new Error("keystore"); return { values: values.map((v) => flip(v).toString("base64")) }; },
+  open: async ({ values }) => { if (state.broken) throw new Error("keystore"); return { values: values.map((v) => flip(Buffer.from(v, "base64")).toString()) }; },
+});
+const CAL = "/data/calendar.json", KEYS = "/data/priore-keys.json", PASS = "pa\"ss wörd", KEY = "priore-key-1";
+const before = () => new Map([
+  [CAL, JSON.stringify({ sources: [{ id: "d1", kind: "dav", name: "Home", color: 1, hidden: false, url: "http://dav.test/home/", dav: { address: "http://dav.test/", user: "demo", pass: PASS } },
+    { id: "p1", kind: "focus", name: "Tasks", color: 2, hidden: false, url: "https://tasks.test", key: KEY }], holidaysChosen: true })],
+  [KEYS, JSON.stringify({ keys: [{ id: "k1", url: "https://tasks.test", key: KEY, at: 1 }], seeded: true })],
+]);
+// Starts the phone's server on this storage; seen: the sign-ins its requests carried.
+async function start(kept, state) {
+  const seen = new Set();
+  globalThis.window = globalThis;
+  globalThis.indexedDB = storage(kept);
+  globalThis.Capacitor = { Plugins: { CalendarSecrets: keystore(state), CalendarHttp: { request: async (o) => { if (o.headers.authorization) seen.add(o.headers.authorization); return { status: 500, url: o.url, headers: {}, body: "" }; } } } };
+  const { answer } = await phoneServer();
+  return {
+    seen,
+    look: () => answer("/api/calendar/events", `?from=${Date.UTC(2030, 0, 1)}&to=${Date.UTC(2030, 1, 1)}&now=1&wait=2000`),
+    rename: async (name) => assert.equal((await answer("/api/calendar/sources", "?id=d1", { method: "PATCH", body: JSON.stringify({ id: "d1", name }) })).status, 200),
+    written: () => new Promise((ok) => setTimeout(ok, 450)), // (fs.js writes 300 ms after a change)
+  };
+}
+const LOGIN = "Basic " + Buffer.from(`demo:${PASS}`).toString("base64"), BEARER = `Bearer ${KEY}`;
+const plainIn = (kept) => [...kept.values()].some((t) => t.includes(JSON.stringify(PASS).slice(1, -1)) || t.includes(KEY));
+const signsIn = async (app) => { await app.look(); assert.ok(app.seen.has(LOGIN), "the calendar's password is used"); assert.ok(app.seen.has(BEARER), "the Priore key is used"); };
+const cleanUp = () => { delete globalThis.Capacitor; delete globalThis.indexedDB; };
+
+test("passwords an earlier version stored are encrypted at the first start, and go on working after the next", async () => {
+  const kept = before();
+  try {
+    const first = await start(kept, {});
+    await signsIn(first);
+    await first.written();
+    assert.equal(plainIn(kept), false, "no plain password or key in the storage");
+    assert.equal([...kept.values()].join().includes("held-"), false, "nor a stand-in");
+    const next = await start(kept, {});
+    await signsIn(next);
+    await next.rename("Renamed");
+    await next.written();
+    assert.equal(JSON.parse(kept.get(CAL)).sources[0].name, "Renamed");
+    assert.equal(plainIn(kept), false);
+    await signsIn(await start(kept, {}));
+  } finally { cleanUp(); }
+});
+
+test("a keystore that fails loses no password: kept as it was stored, and encrypted or opened once it works", async () => {
+  try {
+    const kept = before(), state = { broken: true };
+    // can't encrypt: stored as before, still working
+    const first = await start(kept, state);
+    await signsIn(first);
+    await first.rename("One");
+    await first.written();
+    assert.equal(JSON.parse(kept.get(CAL)).sources[0].dav.pass, PASS);
+    // works at the next start: encrypted then
+    state.broken = false;
+    await (await start(kept, state)).written();
+    assert.equal(plainIn(kept), false);
+    const sealed = JSON.parse(kept.get(CAL)).sources[0].dav.pass;
+    assert.match(sealed, /^ks1:/);
+    // can't open: a change made meanwhile keeps the encrypted password as it is
+    state.broken = true;
+    const shut = await start(kept, state);
+    await shut.rename("Two");
+    await shut.written();
+    assert.equal(JSON.parse(kept.get(CAL)).sources[0].name, "Two");
+    assert.equal(JSON.parse(kept.get(CAL)).sources[0].dav.pass, sealed);
+    state.broken = false;
+    await signsIn(await start(kept, state));
+  } finally { cleanUp(); }
 });

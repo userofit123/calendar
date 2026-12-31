@@ -24,7 +24,7 @@ jobs:
       - run: npm ci && npm test
       - run: npm run build && npm run build:demo
       - name: Install a browser for the screen checks
-        run: npm i --no-save playwright@1 && npx playwright install --with-deps chromium
+        run: npx playwright install --with-deps chromium
       - name: Screen checks
         run: |
           # (one calendar, that can't be reached: the month shows, not the welcome for a first visit)

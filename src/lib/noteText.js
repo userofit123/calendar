@@ -8,6 +8,14 @@ const decode = (s) => s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e) => {
 const SAFE = /^(https?:|mailto:|tel:)/i;
 const URL_RE = /\b(?:https?:\/\/|www\.)[^\s<>"]+[^\s<>".,;:!?)\]'}]/gi;
 
+// The Android app opens a link to its own address inside itself, as a part of Calendar, so a link that came with an event
+// may not lead there: it is shown as text. The app compares the scheme and the host only, so any port counts. Resolved
+// from the page, as a tap would ("https:/x" stays on the page's own host).
+export function leadsOut(href) {
+  if (!globalThis.window?.calendarApp?.android) return true;
+  try { const u = new URL(href, location.href); return u.protocol !== location.protocol || u.hostname !== location.hostname; } catch { return false; }
+}
+
 // A long address is shown short (host and path, no query); the whole of it is the link and its tooltip.
 export function shortUrl(href) {
   try {
@@ -23,7 +31,7 @@ function bare(text, out) {
   for (const m of text.matchAll(URL_RE)) {
     if (m.index > i) out.push({ text: text.slice(i, m.index) });
     const href = /^www\./i.test(m[0]) ? `https://${m[0]}` : m[0];
-    out.push({ href, text: shortUrl(href) });
+    out.push(leadsOut(href) ? { href, text: shortUrl(href) } : { text: m[0] });
     i = m.index + m[0].length;
   }
   if (i < text.length) out.push({ text: text.slice(i) });
@@ -46,7 +54,7 @@ export function noteParts(raw) {
   for (const [i, piece] of t.split(/\u0001(\d+)\u0002/).entries()) {
     if (i % 2 === 0) { if (piece) bare(piece, out); continue; }
     const l = links[+piece];
-    if (!SAFE.test(l.href)) { if (l.label) out.push({ text: l.label }); continue; }
+    if (!SAFE.test(l.href) || !leadsOut(l.href)) { if (l.label) out.push({ text: l.label }); continue; }
     out.push({ href: l.href, text: !l.label || l.label === l.href || /^(?:https?:\/\/|www\.)\S+$/i.test(l.label) ? shortUrl(l.href) : l.label });
   }
   return out;

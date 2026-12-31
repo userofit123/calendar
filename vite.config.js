@@ -25,10 +25,11 @@ const demo = {
 
 // The Android app's build (npm run build:android, into dist-android): the usual app, plus the phone's own account,
 // which runs the server's calendar code inside the app (src/phone/). What that code needs from Node is swapped for the
-// phone's own: its files in the app's storage, the network through the app (CalendarHttpPlugin.java).
+// phone's own: its files in the app's storage, with the passwords in them encrypted by Android's keystore
+// (CalendarSecretsPlugin.java), and the network through the app (CalendarHttpPlugin.java).
 const phone = (f) => fileURLToPath(new URL(`src/phone/${f}`, import.meta.url));
 const PHONE_NODE = { "node:fs": phone("fs.js"), "node:path": shim("path.js"), "node:crypto": shim("crypto.js") };
-const PHONE_SERVER = { "./net.js": phone("net.js"), "./services.js": phone("services.js"), "./webpush.js": shim("webpush.js"), "./secrets.js": shim("secrets.js") };
+const PHONE_SERVER = { "./net.js": phone("net.js"), "./services.js": phone("services.js"), "./webpush.js": shim("webpush.js"), "./secrets.js": phone("secrets.js") };
 const android = {
   name: "calendar-android",
   enforce: "pre",

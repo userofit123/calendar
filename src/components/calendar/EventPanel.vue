@@ -10,7 +10,7 @@ import Icon from "../Icon.vue";
 import DateField from "../fields/DateField.vue";
 import TimeField from "../fields/TimeField.vue";
 import SelectBox from "../fields/SelectBox.vue";
-import { noteParts, callLink } from "../../lib/noteText.js";
+import { noteParts, callLink, leadsOut } from "../../lib/noteText.js";
 import { colorOf, whenText, relText, dayKey, fromKey, addDays, span, atTime, KIND_LABEL as KIND,
   EVENT_COLORS, TIMED_REMINDERS, DAY_REMINDERS, reminderText, inZone, atZone, zones, clockText } from "../../lib/calendar.js";
 import { remind } from "../../core/reminders.js";
@@ -177,7 +177,7 @@ const soon = computed(() => relText(props.ev, props.now ?? Date.now()));
 const whereLink = computed(() => {
   const w = props.ev.where?.trim();
   if (!w) return null;
-  if (/^https?:\/\/\S+$/i.test(w)) return { href: w, label: "Join" };
+  if (/^https?:\/\/\S+$/i.test(w)) return leadsOut(w) ? { href: w, label: "Join" } : null;
   return { href: `https://www.openstreetmap.org/search?query=${encodeURIComponent(w)}`, label: "Map" };
 });
 // The notes as text and links (HTML from Google and others is never shown as code); a call link in them gets a Join button.
@@ -299,7 +299,7 @@ const MSG = {
       <p v-if="zoneTimes" class="cp-row"><Icon name="auto" :size="16" /><span>{{ zoneTimes }}<small>Its own time zone</small></span></p>
       <p v-if="src" class="cp-row"><Icon name="calendar" :size="16" /><span>{{ src.name }}<small>{{ KIND[src.kind] }}</small></span></p>
       <p v-if="shownAlarms" class="cp-row"><Icon name="bell" :size="16" /><span>{{ shownAlarms }}<small v-if="!remind.on">Reminders are off on this device</small></span></p>
-      <p v-if="ev.url && urlOk(ev.url)" class="cp-row"><Icon name="link" :size="16" /><span><a class="cp-link" :href="ev.url" target="_blank" rel="noopener noreferrer">{{ ev.url }}</a></span></p>
+      <p v-if="ev.url && urlOk(ev.url)" class="cp-row"><Icon name="link" :size="16" /><span><a v-if="leadsOut(ev.url)" class="cp-link" :href="ev.url" target="_blank" rel="noopener noreferrer">{{ ev.url }}</a><template v-else>{{ ev.url }}</template></span></p>
       <div v-if="ev.guests?.length || ev.organizer" class="cp-row"><Icon name="user" :size="16" />
         <ul class="cp-guests">
           <li v-if="ev.organizer">{{ ev.organizer.name || ev.organizer.email }}<small>Organiser</small></li>
@@ -308,7 +308,7 @@ const MSG = {
       </div>
       <a v-if="join" class="btn tonal sm" :href="join" target="_blank" rel="noopener noreferrer"><Icon name="video" :size="15" />Join the call</a>
       <p v-if="notes.length" class="cp-notes" dir="auto"><template v-for="(n, i) in notes" :key="i"><a v-if="n.href" :href="n.href" :title="n.href" target="_blank" rel="noopener noreferrer">{{ n.text }}</a><template v-else>{{ n.text }}</template></template></p>
-      <a v-if="ev.link" class="btn tonal sm" :href="ev.link" target="_blank" rel="noopener"><Icon name="external" :size="15" />Open in Priore</a>
+      <a v-if="ev.link && leadsOut(ev.link)" class="btn tonal sm" :href="ev.link" target="_blank" rel="noopener"><Icon name="external" :size="15" />Open in Priore</a>
       <p v-if="src && !src.writable" class="cp-hint">{{ src.kind === "focus" ? "Change the task in Priore." : "Read only. Change it where it comes from." }}</p>
       <p v-if="err" class="srv-err" role="alert">{{ err }}</p>
       <div v-if="ask === 'delete'" class="cp-which" role="group" aria-label="Delete which?">
