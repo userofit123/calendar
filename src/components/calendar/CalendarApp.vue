@@ -33,7 +33,7 @@ import PriorePlace from "../priore/PriorePlace.vue";
 import { isPrioreEvent } from "../../lib/priore.js";
 import { forApp } from "../../lib/appKeys.js";
 import { useBack, useBackTrail } from "../../core/back.js";
-import { giveFocus } from "../../core/focus.js";
+import { giveFocus, keepTab, useFocusBack } from "../../core/focus.js";
 import { animate, movePx, moves, motionMs, EASE } from "../../core/motion.js";
 import { periodName, yearOf, noPlaceText, timeOn, timesOn, hourOpts, addDays, addMonths, startOfDay, startOfWeek, monthDays, dayMap, layoutDay, isLong, span, timeOf, colorOf, sameDay, dayKey, minutesOf, problemText, failedText, searchEvents, byPlace, rangePieces, joinPieces, dayOfSpan, openAt } from "../../lib/calendar.js";
 
@@ -1036,36 +1036,57 @@ const dragText = (x) => { const b = new Date(startOfDay(x.d)), t = (m) => timeOf
 // ---- The list ----
 // Going to a day: read around it if it's beyond what's read, then that day's row at the top.
 const listEl2 = ref(null);
-let listBusy = false, going = 0;
-let ownScroll = false; // the person scrolled the list themselves while it was going to a day
+let listBusy = false, going = 0, gliding = false;
+// The day the list was put on stays at its top, whatever is read, drawn or taken away above it (a slow calendar, a stretch
+// more, a day taller than the room kept for it), until the person moves the list themselves. null: they did.
+let pin = null, pinned = ""; // pinned: the day's place, the rows' height and the list's own when it was last put there
+const listRows = ref(null); // the rows' own box: its size tells of every change of them
+// (the browser keeps things in place too as rows come above; held here, it would move the list a second time)
+function letGo() { pin = null; listEl2.value?.style.removeProperty("overflow-anchor"); }
+const MOVES = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " ", "Tab"]);
+function listKey(e) { if (win.cview === "agenda" && MOVES.has(e.key) && !e.target.closest?.("input, textarea, select, .cal-panel")) letGo(); }
+onMounted(() => addEventListener("keydown", listKey, true));
+onBeforeUnmount(() => removeEventListener("keydown", listKey, true));
+// Where a day is in the list: its row, or that of the first day after it with something on it
+function dayPlace(d) {
+  const box = listEl2.value, rows = [...(box?.querySelectorAll(".ca-day[data-day]") ?? [])], row = rows.find((r) => Number(r.dataset.day) >= d) ?? rows.at(-1);
+  return row ? row.offsetTop : null; // (the list is its rows' own offsetParent: calendar.css)
+}
+const sizes = (at) => `${at} ${listEl2.value.scrollHeight} ${listEl2.value.clientHeight}`;
+function holdDay() {
+  const at = pin === null || gliding ? null : dayPlace(pin);
+  if (at === null) return;
+  pinned = sizes(at);
+  listEl2.value.style.overflowAnchor = "none";
+  if (Math.abs(listEl2.value.scrollTop - at) >= 1) listEl2.value.scrollTop = at;
+}
+const rowsSized = new ResizeObserver(holdDay); // (told before the change is painted, so nothing is seen to move)
+watch([listEl2, listRows], (els) => { rowsSized.disconnect(); els.forEach((el) => el && rowsSized.observe(el)); }, { flush: "post" });
+onBeforeUnmount(() => rowsSized.disconnect());
 // Read, and on screen: a load whose place a newer one took (the days asked changed meanwhile) is done when that one is
 async function listRead() { let done = await load(); while (!done) done = await loading; await nextTick(); }
-async function listGo(d, smooth = true) {
+// (opening: the list has just come, and is read from the start)
+async function listGo(d, { smooth = true, opening = false } = {}) {
   d = startOfDay(d);
   // while it moves to the day, no reading more at either end (that moved it on, a month arrow then skipped months: R)
-  const me = ++going;
-  ownScroll = false;
+  const me = ++going, off = () => { if (me !== going) return true; if (pin !== null) return false; going = 0; listScroll(); return true; };
+  pin = d; gliding = false;
   list.top = d; // (at once, so another press while it reads on goes on from here)
-  if (d < list.from || d >= list.to) { listAround(d); await listRead(); }
+  if (opening || d < list.from || d >= list.to) { listAround(d); await listRead(); }
   await nextTick();
-  if (me !== going) return;
+  if (off()) return;
   const box = listEl2.value;
-  if (!box) return;
-  // the day itself, or the first day after it with something on it
-  const place = () => { const rows = [...box.querySelectorAll(".ca-day[data-day]")], row = rows.find((r) => Number(r.dataset.day) >= d) ?? rows[rows.length - 1]; return row ? row.offsetTop - box.offsetTop : null; };
+  if (!box) { going = 0; return; }
   // it can only come to the top with a screen's worth after it: read on until there is (each stretch has at least its
   // months' own lines, so this ends)
-  while (me === going && state.value === "ok" && place() !== null && box.scrollHeight - place() < box.clientHeight) { listGrow(false); await listRead(); }
-  const top = place();
-  if (me !== going || top === null) return;
-  box.scrollTo({ top, behavior: smooth && moves() && Math.abs(top - box.scrollTop) < 2500 ? "smooth" : "auto" }); // (a long way: at once)
-  setTimeout(() => {
-    if (me !== going) return;
-    // (what is above the day can have changed on the way: more was read, or a day turned out taller than the room kept
-    // for it, calendar.css. The day comes to the top all the same, unless the person has scrolled on meanwhile)
-    if (!ownScroll) box.scrollTop = place() ?? top;
-    going = 0; listScroll(true);
-  }, smooth ? 700 : 50);
+  while (me === going && pin !== null && state.value === "ok" && dayPlace(d) !== null && box.scrollHeight - dayPlace(d) < box.clientHeight) { listGrow(false); await listRead(); }
+  if (off()) return;
+  const top = dayPlace(d);
+  const land = () => { if (me !== going) return; gliding = false; going = 0; holdDay(); listScroll(pin !== null); };
+  if (top === null || !smooth || !moves() || Math.abs(top - box.scrollTop) >= 2500) return land(); // (a long way: at once)
+  gliding = true;
+  box.scrollTo({ top, behavior: "smooth" });
+  setTimeout(land, 700);
 }
 // One stretch more at an end (a longer one while the list is short: few events, a big window); at its most, the far end
 // lets go of what is more than a screen away from what's in sight (scrolling on for years stays as light as at first).
@@ -1079,7 +1100,7 @@ function listGrow(back) {
     const cut = back ? addDays(list.to, -LIST_STEP) : addDays(list.from, LIST_STEP);
     const row = back ? rows.findLast((r) => Number(r.dataset.day) < cut) : rows.find((r) => Number(r.dataset.day) >= cut);
     if (!row) return;
-    const y = row.offsetTop - box.offsetTop - box.scrollTop;
+    const y = row.offsetTop - box.scrollTop;
     if (back ? y + row.offsetHeight < box.clientHeight + far : y > -far) return;
     if (back) list.to = cut; else list.from = cut;
   }
@@ -1088,30 +1109,34 @@ function listGrow(back) {
 async function listMore(back) {
   if (listBusy) return;
   listBusy = true;
-  const box = listEl2.value, anchor = [...box.querySelectorAll(".ca-day[data-day]")].find((r) => r.offsetTop - box.offsetTop >= box.scrollTop) ?? null;
+  const box = listEl2.value, anchor = [...box.querySelectorAll(".ca-day[data-day]")].find((r) => r.offsetTop >= box.scrollTop) ?? null;
   const was = anchor ? anchor.offsetTop - box.scrollTop : 0, st0 = box.scrollTop;
   listGrow(back);
-  // (kept in place unless something else moved the list meanwhile: going to a day)
-  try { await listRead(); if (anchor?.isConnected && box.scrollTop === st0) box.scrollTop = anchor.offsetTop - was; }
+  // (kept in place unless something else moved the list meanwhile, or holds it: going to a day)
+  try { await listRead(); if (pin === null && anchor?.isConnected && box.scrollTop === st0) box.scrollTop = anchor.offsetTop - was; }
   finally { listBusy = false; }
   nextTick(listFill); // (and on, until there is a screen's worth below)
 }
 function listScroll(settled = false) {
   const box = listEl2.value;
   if (!box || (going && settled !== true)) return;
-  const top = box.scrollTop + box.offsetTop;
+  // moved while everything else stayed as it was: by the person, some way that no key or finger tells of (a screen reader, find
+  // in page). (At the very end of the list it may only have had no room to go further)
+  const at = pin === null ? null : dayPlace(pin);
+  if (at !== null && sizes(at) === pinned && Math.abs(box.scrollTop - at) > 2 && box.scrollTop < box.scrollHeight - box.clientHeight - 1) letGo();
+  const top = box.scrollTop;
   const rows = [...box.querySelectorAll(".ca-day[data-day]")];
   const first = rows.find((r) => r.offsetTop + r.offsetHeight > top + 12);
-  // (right after going to a day, that day stays the month shown: the arrows go on from there)
-  if (first && settled !== true) list.top = Number(first.dataset.day);
+  // (gone to a day, that day stays the month shown: the arrows go on from there)
+  if (first && settled !== true && pin === null) list.top = Number(first.dataset.day);
   const t = rows.find((r) => Number(r.dataset.day) === today.value);
   listTodayInSight.value = !!t && t.offsetTop + t.offsetHeight > top && t.offsetTop < top + box.clientHeight;
   if (box.scrollTop < 300) listMore(true);
   else if (box.scrollTop + box.clientHeight > box.scrollHeight - 300) listMore(false);
 }
 // Opening the list: today at the top.
-watch(() => win.cview, (v) => { if (v === "agenda") { listAround(today.value); listRead().then(() => listGo(today.value, false)); } });
-onMounted(() => { if (win.cview === "agenda") listRead().then(() => listGo(today.value, false)); });
+watch(() => win.cview, (v) => { if (v === "agenda") listGo(today.value, { smooth: false, opening: true }); else letGo(); });
+onMounted(() => { if (win.cview === "agenda") listGo(today.value, { smooth: false, opening: true }); });
 // every loaded day's events, found once each time the events change (audit 2026-12-19: each day filtered them all)
 const byDay = computed(() => dayMap(events.value));
 const onThe = (d) => byDay.value.get(startOfDay(d)) ?? [];
@@ -1251,6 +1276,9 @@ useBack(() => sideOpen.value, () => (sideOpen.value = false));
 useBack(() => small.value && dayShown.value && win.cview === "month", () => closeDay());
 // A swipe toward the edge closes the side on a narrow window; it follows the finger until then.
 const sideEl = ref(null);
+// (there it is a window like the others: the keyboard goes into it, stays in it, and back to what opened it)
+useFocusBack(sideEl, sideOpen);
+watch(sideOpen, (o) => o && nextTick(() => sideEl.value?.focus({ preventScroll: true })));
 const sideSwipe = (() => {
   let from = null;
   const dir = () => (document.documentElement.dir === "rtl" ? -1 : 1);
@@ -1467,7 +1495,7 @@ onBeforeUnmount(() => { document.removeEventListener("keydown", onKey); });
     <div ref="pullEl" class="cal-pull" :class="{ spin: pull.held }" :style="pullStyle" aria-hidden="true"><Icon name="refresh" :size="18" /></div>
     <!-- the side runs the window's whole height beside the top bar and the view (a drawer over them on narrow
          windows); the bar and the view are its neighbour -->
-    <aside ref="sideEl" class="cal-side" :class="{ open: sideOpen }" @touchstart.passive="sideSwipe.start" @touchmove.passive="sideSwipe.move" @touchend="sideSwipe.end" @touchcancel="sideSwipe.end">
+    <aside ref="sideEl" class="cal-side" :class="{ open: sideOpen }" tabindex="-1" @keydown.tab="sideOpen && keepTab($event)" @touchstart.passive="sideSwipe.start" @touchmove.passive="sideSwipe.move" @touchend="sideSwipe.end" @touchcancel="sideSwipe.end">
       <div v-if="narrow" class="cal-side-top">
         <b>Calendar</b>
         <button class="ib sm" aria-label="Close the sidebar" @click="sideOpen = false"><Icon name="close" :size="18" /></button>
@@ -1639,12 +1667,13 @@ onBeforeUnmount(() => { document.removeEventListener("keydown", onKey); });
           </div>
         </div>
 
-        <div v-else ref="listEl2" class="cal-agenda" @scroll.passive="listScroll" @wheel.passive="ownScroll = true" @touchmove.passive="ownScroll = true" @pointerdown="ownScroll = true">
+        <div v-else ref="listEl2" class="cal-agenda" @scroll.passive="listScroll" @wheel.passive="letGo" @touchmove.passive="letGo" @pointerdown="letGo">
           <p v-if="state === 'wait' && !agenda.length" class="cal-quiet w-loading"><i class="sk" /><i class="sk" /><i class="sk" /></p>
           <div v-else-if="state === 'ok' && !agenda.length" class="cal-quiet cal-none">
             <p>Nothing in the next 60 days.</p>
             <button v-if="writable.length" class="btn tonal sm" @click="newEvent()"><Icon name="plus" :size="15" />New event</button>
           </div>
+          <div ref="listRows">
           <template v-for="(g, gi) in agenda" :key="g.d">
           <section v-if="g.none" class="ca-day ca-month" :data-day="g.d">
             <h4><span>{{ new Date(g.d).toLocaleDateString(undefined, { month: 'long', year: new Date(g.d).getFullYear() === new Date(today).getFullYear() ? undefined : 'numeric' }) }}</span></h4>
@@ -1661,6 +1690,7 @@ onBeforeUnmount(() => { document.removeEventListener("keydown", onKey); });
             </div>
           </section>
           </template>
+          </div>
         </div>
         <!-- a narrow month (a phone): the days are too small to read their events, so a tap picks the day and its
              events are listed under the month -->

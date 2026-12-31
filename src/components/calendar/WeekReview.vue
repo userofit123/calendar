@@ -7,6 +7,7 @@ import PrioreMark from "./PrioreMark.vue";
 import { isPrioreEvent } from "../../lib/priore.js";
 import { call } from "../../core/server.js";
 import { useBack } from "../../core/back.js";
+import { keepTab, useFocusBack } from "../../core/focus.js";
 import { useSheetSwipe } from "../../lib/sheetSwipe.js";
 import { weekReview, weekKey, reviewDay, FREE_FROM, FREE_TO } from "../../lib/weekReview.js";
 import { weekReviewOn, dimmed, withDone, doneParam } from "../../core/viewPrefs.js";
@@ -62,6 +63,7 @@ const swipe = useSheetSwipe(() => box.value, close, { handle: ".wr-top", handOff
 function seen() { localStorage.setItem(SEEN, weekKey(startOfWeek(Date.now()))); }
 function step(by) { start.value = addDays(start.value, by * 7); r.value = null; events.value = null; load(); }
 useBack(() => open.value, close);
+useFocusBack(box, open);
 
 // the first day's note: this week's review, once (the week starting as Settings says, R)
 onMounted(async () => {
@@ -103,7 +105,7 @@ function when(e, day) {
   return t > s ? `${timeOf(s)} – ${timeOf(Math.min(t, addDays(day, 1)))}` : timeOf(s);
 }
 const others = (e) => clashOf.value.get(e)?.map((x) => x.title || "(No title)").join(", ");
-function pick(e) { emit("open", e); close(); }
+function pick(e) { close(); emit("open", e); } // (closed first: the event, closed in turn, goes back to what opened the review)
 </script>
 
 <template>
@@ -111,7 +113,7 @@ function pick(e) { emit("open", e); close(); }
   <Teleport to="body">
     <Transition name="wr-pop">
       <div v-if="open" class="wr-scrim" @pointerdown.self="close">
-        <section ref="box" class="wr glass-pop" role="dialog" aria-modal="true" tabindex="-1" aria-labelledby="wr-title" @keydown.esc.stop.prevent="close"
+        <section ref="box" class="wr glass-pop" role="dialog" aria-modal="true" tabindex="-1" aria-labelledby="wr-title" @keydown.esc.stop.prevent="close" @keydown.tab="keepTab"
           @touchstart="swipe.onStart" @touchmove="swipe.onMove" @touchend="swipe.onEnd" @touchcancel="swipe.onEnd">
           <!-- the week's dates in the middle, its arrows right beside them (‹ Dec 13 – 19 ›), the close at the end -->
           <header class="wr-top">

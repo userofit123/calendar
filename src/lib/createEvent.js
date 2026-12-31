@@ -1,6 +1,6 @@
-import { markRaw, shallowRef } from "vue";
+import { markRaw, shallowRef, watch } from "vue";
 import { call, noAnswer, session } from "../core/server.js";
-import { toast } from "../stores/notes.js";
+import { dismissToast, notes, toast } from "../stores/notes.js";
 import { addDays, fromKey } from "./calendar.js";
 
 // A change of an event, sent to its calendar. (twice: saved, but a move or split that failed before may have left a copy)
@@ -44,15 +44,41 @@ export function eventMaker() {
 // unfinished: the form to open, waiting for the calendar to take it (CalendarApp.vue).
 // draft: { mode, ev, f... }, all the form needs. e, why: it was closed while being saved, and that failed.
 export const unfinished = shallowRef(null);
-let drafts = 0;
+let drafts = 0, offered = [], held = [], heldNote = 0;
+const person = () => localStorage.getItem("calendar:user"); // (who used this device last: core/session.js)
 export function notSaved(draft, e, why) {
-  const name = draft.f.title.trim(), d = markRaw({ ...draft, id: ++drafts });
-  const what = draft.mode === "new" ? "The event" : "The changes";
-  toast(e && noAnswer(e) ? `${what} may not be saved` : `${what} ${draft.mode === "new" ? "wasn't" : "weren't"} saved`, {
-    message: [name && `“${name}”`, why].filter(Boolean).join(": ") || undefined, level: e ? "warn" : "info",
-    life: session.status === "out" ? 10 * 60_000 : 30_000, // (the sign-in ended meanwhile: it waits for the person to sign in again)
-    action: { label: "Open again", run: () => (unfinished.value = d) } });
+  const it = { draft: markRaw({ ...draft, id: ++drafts }), e, why, who: person() };
+  if (signedOut()) hold([it]); else offer(it);
 }
+function offer({ draft, e, why, who }) {
+  const name = draft.f.title.trim(), what = draft.mode === "new" ? "The event" : "The changes";
+  const note = toast(e && noAnswer(e) ? `${what} may not be saved` : `${what} ${draft.mode === "new" ? "wasn't" : "weren't"} saved`, {
+    message: [name && `“${name}”`, why].filter(Boolean).join(": ") || undefined, level: e ? "warn" : "info", life: 30_000,
+    action: { label: "Open again", run: () => (unfinished.value = draft) } });
+  offered = [...offered.filter((x) => showing(x.note)), { draft, e, why, who, note }];
+}
+const showing = (id) => notes.toasts.some((t) => t.id === id);
+// The sign-in ended: whoever is at the sign-in screen may be anybody, so no pop-up from before stays, and a form that
+// wasn't saved is only said to be there. It is offered again, by name, once the same person has signed in. (Somebody
+// else signing in starts the page over, core/session.js; here too, it is for its own person only.)
+const signedOut = () => session.status === "out" || session.status === "setup";
+function hold(list) {
+  held.push(...list.map((x) => (x.e?.status === 401 ? { ...x, e: null, why: "" } : x)));
+  if (!showing(heldNote)) heldNote = toast("An event wasn't saved", { message: "Sign in to open it again.", life: 24 * 3600_000 });
+}
+watch(() => session.status, (now, was) => {
+  if (signedOut() && (was === "in" || was === "away")) {
+    const open = offered.filter((x) => showing(x.note));
+    offered = [];
+    for (const t of notes.toasts) dismissToast(t.id);
+    if (open.length) hold(open);
+  } else if (now === "in" && held.length) {
+    const back = held;
+    held = [];
+    dismissToast(heldNote);
+    for (const x of back) if (x.who && x.who === person()) offer(x);
+  }
+}, { flush: "sync" });
 
 // Whether an event is as a try asked for it: everything the form sends.
 const text = (v) => String(v ?? "").trim(), asked = (l) => (l ?? []).map((g) => `${text(g.email).toLowerCase()} ${g.status ?? "needs-action"}`).sort().join();

@@ -50,7 +50,9 @@ globalThis.window = globalThis;
 
 const { call, limitOf, noAnswer, whyNot } = await import("../src/core/server.js");
 const { save, saver, sourceSaver } = await import("../src/core/save.js");
-const { notes, toast } = await import("../src/stores/notes.js");
+const { notes, toast, dismissToast } = await import("../src/stores/notes.js");
+const noNotes = () => notes.toasts.forEach((n) => dismissToast(n.id)); // (with their timers, or the test waits for those)
+after(noNotes);
 const { setClock } = await import("../src/core/clock.js");
 const { remind, loadSettings, saveSettings, turnOff } = await import("../src/core/reminders.js");
 const { eventMaker, notSaved, unfinished } = await import("../src/lib/createEvent.js");
@@ -89,7 +91,7 @@ test("files and calendar servers get longer than the rest", () => {
 
 test("a setting that isn't saved: a message, and the control put back", async () => {
   let on = true;
-  notes.toasts = [];
+  noNotes();
   assert.equal(await save(Promise.reject(new Error()), { title: "Couldn't remove Work", put: () => (on = false) }), false);
   assert.equal(on, false);
   assert.deepEqual([notes.toasts[0].title, notes.toasts[0].message], ["Couldn't remove Work", "The calendar server isn't answering."]);
@@ -98,7 +100,7 @@ test("a setting that isn't saved: a message, and the control put back", async ()
 });
 
 test("the time format isn't changed on this device when the server didn't save it", async () => {
-  notes.toasts = []; reloads = 0; act = () => 500;
+  noNotes(); reloads = 0; act = () => 500;
   await setClock("24");
   assert.equal(reloads, 0);
   assert.equal(notes.toasts[0].title, "Couldn't change the time format");
@@ -197,7 +199,7 @@ test("a new event asked for several times while the server is slow, and again af
 });
 
 test("a form closed before it was saved: a pop-up says so, and opens it again with all that was in it", () => {
-  notes.toasts = [];
+  noNotes();
   const draft = { mode: "new", ev: { src: "a" }, f: { title: "Dentist", where: "Room 4" }, guest: "sam@" };
   notSaved(draft);
   assert.deepEqual([notes.toasts[0].title, notes.toasts[0].message], ["The event wasn't saved", "“Dentist”"]);
@@ -210,7 +212,7 @@ test("a form closed before it was saved: a pop-up says so, and opens it again wi
   assert.deepEqual([notes.toasts[2].title, notes.toasts[2].message], ["The event may not be saved", "“Dentist”: No answer."]);
   notSaved({ ...draft, mode: "edit" }, new TypeError("fetch failed"));
   assert.equal(notes.toasts[3].title, "The changes may not be saved");
-  notes.toasts = []; unfinished.value = null;
+  noNotes(); unfinished.value = null;
 });
 
 test("a backup's events go into a calendar of their own, once, also after no answer", async () => {
@@ -333,21 +335,21 @@ test("reminder choices made quickly reach the server in order, each with the one
 });
 
 test("the same message again keeps one pop-up; one with a button is never replaced", () => {
-  notes.toasts = [];
+  noNotes();
   for (let i = 0; i < 5; i++) toast("Couldn't save that change", { message: "Try again in a moment.", level: "warn" });
   assert.equal(notes.toasts.length, 1);
   toast("Couldn't save that change", { message: "Another reason.", level: "warn" });
   assert.equal(notes.toasts.length, 2);
   for (let i = 0; i < 2; i++) toast("The event wasn't saved", { action: { label: "Open again", run() {} } });
   assert.equal(notes.toasts.length, 4);
-  notes.toasts = [];
+  noNotes();
 });
 
 test("something that failed on this computer doesn't blame the server", async () => {
-  notes.toasts = [];
+  noNotes();
   await save(Promise.reject(new Error()), { message: "Try again in a moment." });
   assert.equal(notes.toasts[0].message, "Try again in a moment.");
-  notes.toasts = [];
+  noNotes();
 });
 
 test("turning reminders off when the server can't let go of this browser: said, and they stay on", async () => {
@@ -379,15 +381,32 @@ test("the server's own reasons have their own words", async () => {
   assert.match(problemText("locked", { kind: "dav" }).fix, /Remove this calendar here, then add it again with its password/);
 });
 
-test("a form closed because the sign-in ended is offered until the person can have signed in again", async () => {
-  const { session } = await import("../src/core/server.js");
+test("while signed out no unsaved event is named; the same person gets it back after signing in, nobody else", async () => {
+  const { session } = await import("../src/core/server.js"), { dismissToast } = await import("../src/stores/notes.js");
+  const said = () => notes.toasts.map((t) => [t.title, t.message, !!t.action]);
+  const neutral = ["An event wasn't saved", "Sign in to open it again.", false], named = ["The event wasn't saved", "“Walk”", true];
+  const form = (title) => ({ mode: "new", ev: {}, f: { title } });
   mock.timers.enable({ apis: ["setTimeout"] });
   try {
-    for (const [status, there] of [["in", 0], ["out", 1]]) {
-      notes.toasts = []; session.status = status;
-      notSaved({ mode: "new", ev: {}, f: { title: "Walk" } });
-      mock.timers.tick(5 * 60_000);
-      assert.equal(notes.toasts.length, there);
+    for (const [who, before] of [["me", false], ["me", true], ["other", false], ["other", true]]) {
+      notes.toasts = []; store.set("calendar:user", "me"); session.status = "in";
+      toast("Planned “Secret”");
+      if (before) notSaved(form("Walk")); // (its pop-up is up when the sign-in ends)
+      session.status = "out";
+      if (!before) notSaved(form("Walk"), Object.assign(new Error("no"), { status: 401 }), "Couldn't save it.");
+      assert.deepEqual(said(), [neutral]);
+      mock.timers.tick(60 * 60_000);
+      assert.deepEqual(said(), [neutral]);
+      if (before) dismissToast(notes.toasts[0].id); // (the note put away, the form is still there)
+      store.set("calendar:user", who); session.status = "in";
+      assert.deepEqual(said(), who === "me" ? [named] : []);
+      if (who !== "me") continue;
+      unfinished.value = null; notes.toasts[0].action.run();
+      assert.equal(unfinished.value.f.title, "Walk");
     }
-  } finally { mock.timers.reset(); session.status = "unknown"; notes.toasts = []; }
+    // one put away before the sign-in ended doesn't come back
+    notes.toasts = []; store.set("calendar:user", "me"); notSaved(form("Gone")); dismissToast(notes.toasts[0].id);
+    session.status = "out"; assert.deepEqual(said(), []);
+    session.status = "in"; assert.deepEqual(said(), []);
+  } finally { mock.timers.reset(); session.status = "unknown"; notes.toasts = []; store.delete("calendar:user"); unfinished.value = null; }
 });

@@ -4,6 +4,7 @@ import Icon from "../Icon.vue";
 import { dayWords, dayAt, dayText } from "../../lib/priore.js";
 import { addDays, addMonths, monthDays, startOfDay, startOfWeek, weekStart } from "../../lib/calendar.js";
 import { useBack } from "../../core/back.js";
+import { keepTab, useFocusBack } from "../../core/focus.js";
 import { usePlace } from "../../core/popPlace.js";
 
 // A due date that is changed where it shows: the day in words; pressed, a small picker opens under it (as Priore's
@@ -38,6 +39,7 @@ async function toggle() {
 }
 function pick(v) { open.value = false; if (v !== (props.value || "")) emit("pick", v); btn.value?.focus(); }
 useBack(() => open.value, () => (open.value = false));
+useFocusBack(pop, open);
 
 const PRESETS = computed(() => {
   const t = today();
@@ -81,7 +83,7 @@ function keys(e) {
   </span>
   <Teleport to="body">
     <div v-if="open" class="pm-catch" @pointerdown.self="open = false" @click.stop>
-      <div ref="pop" class="pdp pop-fit glass-pop" role="dialog" aria-label="Due date" @keydown="keys">
+      <div ref="pop" class="pdp pop-fit glass-pop" role="dialog" aria-label="Due date" @keydown="keys" @keydown.tab="keepTab">
         <div class="pdp-quick">
           <button v-for="p in PRESETS" :key="p.label" type="button" class="pdp-chip" :class="{ on: p.v === value }" :title="p.hint" @click="pick(p.v)">{{ p.label }}</button>
           <button v-if="value" type="button" class="pdp-chip clear" @click="pick('')">No date</button>

@@ -17,6 +17,12 @@
 .toasts { position: fixed; top: calc(var(--st) + 14px); inset-inline-end: calc(var(--sr) + 14px); z-index: var(--z-toast); width: min(380px, calc(100vw - 28px));
   display: grid; gap: 8px; pointer-events: none; }
 html.phone .toasts { top: auto; bottom: calc(var(--sb) + 14px); inset-inline: 10px; width: auto; }
+html.phone .app:has(.cal-side.open) ~ .toasts { bottom: calc(var(--sb) + 68px); } /* (above the drawer's last row, with Settings) */
+/* the sign-in screen covers everything: over it, and on a phone at the top, clear of its button. What was said before the
+   sign-in ended goes at once, not fading */
+.gate ~ .toasts { z-index: calc(var(--z-gate) + 1); }
+.gate ~ .toasts .toast-leave-active { display: none; }
+html.phone .gate ~ .toasts { top: calc(var(--st) + 14px); bottom: auto; }
 .toast { pointer-events: auto; display: flex; align-items: center; gap: 12px; padding: 12px 10px 12px 14px; border-radius: var(--r-md);
   background: color-mix(in srgb, var(--pop) 94%, var(--acc) 6%); box-shadow: 0 12px 32px -12px #0006; }
 .toast .t-ic { color: var(--acc); }

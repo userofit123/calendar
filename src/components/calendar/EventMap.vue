@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import Icon from "../Icon.vue";
 import { call } from "../../core/server.js";
 import { useBack } from "../../core/back.js";
+import { keepTab, useFocusBack } from "../../core/focus.js";
 import { placeOf, rememberPlace, loadLeaflet, tilesFor, nearParam, areaState, areaAsked, areaNotNow, deviceArea, setArea, canOpenAppSettings, openAppSettings, openLocationSettings } from "../../core/places.js";
 
 // An event's place on a small map, under the place in the event panel (EventPanel.vue). The place's words become a
@@ -81,6 +82,7 @@ function shrink() {
   large.value = false; choosing.value = false;
 }
 useBack(() => large.value, shrink);
+useFocusBack(full, large);
 
 // where to go: the point when it was found, else the words as typed
 const there = computed(() => (point.value ? `${point.value.lat},${point.value.lon}` : props.place));
@@ -133,7 +135,7 @@ function go(href) {
     <Teleport to="body">
       <Transition name="em-pop">
         <div v-if="large" class="em-scrim" @pointerdown.self="shrink">
-          <div ref="full" class="em-full glass-pop" role="dialog" aria-modal="true" tabindex="-1" :aria-label="`Map of ${place}`" @keydown.esc.stop.prevent="shrink">
+          <div ref="full" class="em-full glass-pop" role="dialog" aria-modal="true" tabindex="-1" :aria-label="`Map of ${place}`" @keydown.esc.stop.prevent="shrink" @keydown.tab="keepTab">
             <header class="em-full-top">
               <button type="button" class="ib sm" aria-label="Close the map" data-tip="Close (Esc)" @click="shrink"><Icon name="close" :size="18" /></button>
               <b dir="auto">{{ place }}</b>

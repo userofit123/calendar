@@ -1,4 +1,4 @@
-import { onBeforeUnmount, onUnmounted } from "vue";
+import { onBeforeUnmount, onUnmounted, watch } from "vue";
 import { phone } from "./device.js";
 
 // The keyboard's place, for everything that opens over the calendar: Tab stays inside it while it is open, and closed,
@@ -30,10 +30,12 @@ export function giveFocus(el, calendar = document.querySelector(".cal")) {
   calendar?.focus({ preventScroll: true });
 }
 
-// For a component that is there only while it's open: box is its element. Something that took the focus meanwhile keeps it.
-export function useFocusBack(box) {
-  const opener = document.activeElement;
-  let ours = false;
-  onBeforeUnmount(() => { const at = document.activeElement; ours = !at || at === document.body || !!box.value?.contains(at); });
+// box: the window's element. Something that took the focus meanwhile keeps it. For a component that is there only while
+// it's open; one that is always there gives open, the ref that says so (set before it takes the focus itself).
+export function useFocusBack(box, open) {
+  const inIt = () => { const at = document.activeElement; return !at || at === document.body || !!box.value?.contains(at); };
+  let opener = document.activeElement, ours = false;
+  if (open) { watch(open, (o) => { if (o) opener = document.activeElement; else if (inIt()) giveFocus(opener); }, { flush: "sync" }); return; }
+  onBeforeUnmount(() => { ours = inIt(); });
   onUnmounted(() => { if (ours) giveFocus(opener); });
 }
