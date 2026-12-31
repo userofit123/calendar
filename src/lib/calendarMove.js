@@ -1,4 +1,4 @@
-import { call } from "../core/server.js";
+import { call, whyNot } from "../core/server.js";
 import { addDays, dayKey, fromKey, span, startOfDay } from "./calendar.js";
 import { changeTask } from "./priore.js";
 
@@ -36,6 +36,6 @@ export async function shiftEvent(ev, days, sources) {
       tz: Intl.DateTimeFormat().resolvedOptions().timeZone, title: ev.title ?? "", where: ev.where ?? "", notes: ev.notes ?? "", ...when } });
   } catch (err) {
     Object.assign(ev, was);
-    throw Object.assign(new Error(WHY[err.data?.error] ?? "The calendar server isn't answering."));
+    throw Object.assign(new Error(WHY[err.data?.error] ?? whyNot(err)));
   }
 }

@@ -1,6 +1,8 @@
 <script setup>
 import { computed, nextTick, onMounted, ref, watch } from "vue";
-import { call } from "../../core/server.js";
+import { call, noAnswer, whyNot } from "../../core/server.js";
+import { tellChanged } from "../../core/live.js";
+import { eventMaker } from "../../lib/createEvent.js";
 import PrioreTask from "../priore/PrioreTask.vue";
 import EventMap from "./EventMap.vue";
 import { quickAdd, dateOrder } from "../../lib/quickAdd.js";
@@ -167,6 +169,7 @@ function startEdit() {
   err.value = "";
   emit("update:mode", props.mode === "new" ? "new" : "edit");
   quick.value = ""; quickBase = null;
+  add = eventMaker();
   if (props.mode === "new") nextTick(() => quickEl.value?.focus({ preventScroll: true }));
 }
 // Shown: the panel takes the focus, so Tab goes on from it and a screen reader reads the event.
@@ -191,11 +194,13 @@ async function copyText() {
   const e = props.ev, text = [e.title || "(No title)", whenText(e), e.where, notes.value.map((n) => n.href ?? n.text).join("")].filter(Boolean).join("\n");
   try { await navigator.clipboard.writeText(text); copied.value = true; setTimeout(() => (copied.value = false), 1600); } catch { err.value = "Couldn't copy it."; }
 }
+// What went wrong is said at the end of the panel, by the buttons: scrolled to, or a tall form would hide it.
+watch(err, (v) => { if (v) nextTick(() => box.value?.scrollTo({ top: box.value.scrollHeight })); });
 defineExpose({ startEdit, get canEdit() { return editable.value; } });
 const at = (day, time, zone) => (zone && zone !== tz ? atZone(day, time, zone) : atTime(day, time)); // on the clock, so a day the clocks change keeps its times
 // What the form says of the event's extras; only what changed is sent, so what another app wrote stays as it was.
 const extras = (x) => ({ alarms: x.alarms, color: x.color || "", url: x.url.trim(), guests: x.guests, zone: x.allDay ? "" : x.zone });
-let first = "";
+let first = "", add = null; // add: this form's new event, however often Save is pressed (lib/createEvent.js)
 async function save(scope) {
   const x = f.value;
   if (!x.title.trim()) { err.value = "Give it a name."; return; }
@@ -219,6 +224,7 @@ async function save(scope) {
     else if (k === "zone") { if (now.zone && (now.zone !== tz || props.mode !== "new")) body.zone = now.zone; }
     else if (props.mode !== "new" || (k === "guests" ? now.guests.length : now[k])) body[k] = now[k];
   }
+  if (props.mode === "new" && props.ev.copy) body.copy = props.ev.copy;
   if (props.mode === "edit") {
     Object.assign(body, { ref: props.ev.ref, uid: props.ev.uid, rid: props.ev.rid });
     // moved: sent from the calendar it is in, to the one picked (server: the whole event moves with its changes)
@@ -233,7 +239,7 @@ async function save(scope) {
   ask.value = null;
   busy.value = true; err.value = "";
   try {
-    const r = await call("calendar/event", { method: props.mode === "edit" ? "PUT" : "POST", body });
+    const r = props.mode === "edit" ? await call("calendar/event", { method: "PUT", body }) : await add(body);
     const start = body.at ?? fromKey(body.day);
     if (props.mode === "new") emit("close", true, r?.uid ? { uid: r.uid, at: start } : null);
     // a change: the event stays open, as it is now (R), right away from the form, then as the calendar reads it back
@@ -241,7 +247,7 @@ async function save(scope) {
       ev: { ...props.ev, title: x.title, where: x.where, notes: x.notes, allDay: x.allDay, src: body.to ?? x.src, at: start,
         end: body.end ?? fromKey(body.endDay), color: x.color || props.ev.color } });
   }
-  catch (e) { err.value = msgOf(e, "save"); }
+  catch (e) { err.value = msgOf(e, "save"); if (noAnswer(e)) tellChanged("calendar"); } // (it may be done: the calendar looks)
   finally { busy.value = false; }
 }
 async function remove(scope) {
@@ -253,12 +259,19 @@ async function remove(scope) {
   ask.value = null;
   busy.value = true;
   try { await call("calendar/event", { method: "DELETE", body: { src: props.ev.src, ref: props.ev.ref, uid: props.ev.uid, rid: props.ev.rid, scope: props.ev.rep ? scope : "all" } }); emit("close", true); }
-  catch (e) { err.value = msgOf(e, "delete"); }
+  catch (e) { err.value = msgOf(e, "delete"); if (noAnswer(e)) tellChanged("calendar"); }
   finally { busy.value = false; }
 }
+// A text so long that only its beginning came along (the event's `cut`): shown, but not changed here, or its end would be lost.
+const cut = (k) => !!props.ev.cut?.includes(k);
+const CUT = { title: "This name is too long to change here. It stays as it is.", where: "This place is too long to change here. It stays as it is.", notes: "These notes are too long to change here. They stay as they are." };
 // what went wrong, in words; the server's own answer by its number when it refused (so the reason can be looked up)
-const msgOf = (e, verb) => MSG[e.data?.error] ?? (e.data?.error === "refused" && e.data?.status
-  ? `The calendar server refused to ${verb} it (it answered ${e.data.status}).` : `Couldn't ${verb} it. Try again.`);
+const msgOf = (e, verb) => whyOf(e, verb) + (e.data?.at ? ` ${whereNow(e.data.at)}` : "");
+// an event that couldn't be moved to another calendar: where it is now
+const whereNow = (at) => { const from = src.value?.name ?? "its old calendar", to = props.sources.find((s) => s.id === f.value?.src)?.name ?? "the new calendar";
+  return at === "old" ? `It's still in ${from}.` : `It's in ${to}, but may still be in ${from} too. Save again to finish moving it.`; };
+const whyOf = (e, verb) => MSG[e.data?.error] ?? (e.data?.error === "refused" && e.data?.status
+  ? `The calendar server refused to ${verb} it (it answered ${e.data.status}).` : `Couldn't ${verb} it. ${whyNot(e)}`);
 const MSG = {
   changed: "It was changed somewhere else since you opened it. Close it and open it again.",
   "not-found": "It isn't there any more. Close it; the calendar shows what is there now.",
@@ -267,6 +280,8 @@ const MSG = {
   timeout: "The calendar server took too long to answer. It may still have done it: the calendar shows what is there now.",
   "read-only": "That calendar can't be changed from here.",
   exists: "That calendar already has this event.",
+  "too-long": "That's too long to save. A name, a place or notes can have up to 4,000 characters.",
+  repeats: "It repeats on days Calendar can't move, like the second Tuesday of a month. Choose “This event” to move just this one.",
 };
 </script>
 
@@ -335,7 +350,8 @@ const MSG = {
       <p v-if="mode === 'new' && quickCals.length" class="cp-quick-cals" role="listbox" aria-label="Calendars">
         <button v-for="c in quickCals" :key="c.id" type="button" role="option" class="chip" @mousedown.prevent @click="quickCal(c)"><i :style="{ background: colorOf(c.color) }"></i>{{ c.name }}</button>
       </p>
-      <input v-model="f.title" class="cp-name" placeholder="Name" aria-label="Name" maxlength="200" :autofocus="mode !== 'new'" dir="auto" />
+      <input v-model="f.title" class="cp-name" placeholder="Name" aria-label="Name" maxlength="200" :readonly="cut('title')" :autofocus="mode !== 'new'" dir="auto" />
+      <p v-if="cut('title')" class="cp-hint">{{ CUT.title }}</p>
       <!-- where it goes: on top for a new event, preset to your default (Settings > Calendars) -->
       <!-- a change can move it to another of your calendars too (R): only ones that can be written to -->
       <label v-if="(mode === 'new' || (mode === 'edit' && !ev.task)) && writable.length > 1"><span>Calendar</span>
@@ -352,7 +368,8 @@ const MSG = {
       <label><span>Repeats</span>
         <SelectBox v-model="f.repeat" :options="repeats" label="Repeats" />
       </label>
-      <label><span>Where</span><input v-model="f.where" placeholder="Optional" maxlength="200" dir="auto" /></label>
+      <label><span>Where</span><input v-model="f.where" placeholder="Optional" maxlength="200" :readonly="cut('where')" dir="auto" /></label>
+      <p v-if="cut('where')" class="cp-hint">{{ CUT.where }}</p>
       <div class="cp-field" role="group" aria-label="Reminders"><span aria-hidden="true">Reminders</span>
         <SelectBox v-model="remindKind" :options="[['usual', `Usual (${usualText(f.allDay)})`], ['own', 'Its own'], ['none', 'None']]" label="Reminders" />
         <ul v-if="f.alarms?.length" class="cp-chips">
@@ -387,7 +404,8 @@ const MSG = {
           <small v-if="f.zone !== tz" class="cp-hint">The times above are on this zone's clock.</small>
         </label>
       </template>
-      <label><span>Notes</span><textarea v-model="f.notes" rows="4" maxlength="4000" dir="auto"></textarea></label>
+      <label><span>Notes</span><textarea v-model="f.notes" rows="4" maxlength="4000" :readonly="cut('notes')" dir="auto"></textarea></label>
+      <p v-if="cut('notes')" class="cp-hint">{{ CUT.notes }}</p>
       <p v-if="err" class="srv-err" role="alert">{{ err }}</p>
       <div v-if="ask === 'save'" class="cp-which" role="group" aria-label="Change which?">
         <p>Change which?</p>

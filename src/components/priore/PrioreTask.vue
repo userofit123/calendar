@@ -1,6 +1,6 @@
 <script setup>
 import { computed, ref, watch } from "vue";
-import { call } from "../../core/server.js";
+import { call, whyNot } from "../../core/server.js";
 import { statusOptions, priorityOptions, doneStatus, PRIORITIES, changeTask, dayText, dayAt } from "../../lib/priore.js";
 import PrioreMenu from "./PrioreMenu.vue";
 import PrioreDue from "./PrioreDue.vue";
@@ -48,7 +48,7 @@ async function patch(body, now = {}) {
     return true;
   } catch (err) {
     if (t.value && was) Object.assign(t.value, was);
-    editErr.value = err.status === 403 ? "Priore didn't let this key change tasks. It needs a key that can read and change." : err.status === 404 ? "This task isn't in Priore any more." : `Couldn't save. ${err.data?.said ?? "Try again."}`;
+    editErr.value = err.status === 403 ? "Priore didn't let this key change tasks. It needs a key that can read and change." : err.status === 404 ? "This task isn't in Priore any more." : `Couldn't save. ${err.data?.said ?? whyNot(err)}`;
     return false;
   } finally { setting.value = false; }
 }

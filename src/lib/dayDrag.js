@@ -22,7 +22,7 @@ export function useDayDrag({ can, dayAt, drop, slotAt, timeAt, place }) {
     const s = { ev, day, x: e.clientX, y: e.clientY, el, id: e.pointerId };
     if (e.pointerType !== "touch") { start = s; try { s.el.setPointerCapture(s.id); } catch {} return; } // (its moves come here even off it)
     // a finger: only once it has held still (else the page scrolls as usual)
-    touchHold(e, (at) => { start = s; lift(s, at); place(at); });
+    touchHold(e, (at) => { start = s; lift(s, at); follow(at); });
   }
   function lift(s, e) {
     const r = s.el.getBoundingClientRect(), cs = getComputedStyle(s.el);
@@ -54,9 +54,9 @@ export function useDayDrag({ can, dayAt, drop, slotAt, timeAt, place }) {
       if (Math.hypot(e.clientX - s.x, e.clientY - s.y) < 5) return;
       lift(s, e);
     }
-    place(e);
+    follow(e);
   }
-  function place(e) {
+  function follow(e) {
     const s = start;
     if (!s || !ghost) return;
     ghost.style.left = `${e.clientX - s.ox}px`;

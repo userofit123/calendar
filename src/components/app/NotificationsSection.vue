@@ -2,6 +2,7 @@
 import { computed, onMounted, reactive, ref } from "vue";
 import { call, noServer } from "../../core/server.js";
 import { remind, turnOn, turnOff, test, loadSettings, saveSettings } from "../../core/reminders.js";
+import { save } from "../../core/save.js";
 import { desktopApp, desk, setKeepRunning } from "../../core/desktopApp.js";
 import { TIMED_REMINDERS, DAY_REMINDERS, reminderText, colorOf, hourOpts } from "../../lib/calendar.js";
 import SelectBox from "../fields/SelectBox.vue";
@@ -26,7 +27,8 @@ const HOW = {
   android: "Reminders show even when the app is closed. Android may delay them a little to save battery.",
 };
 const blocked = computed(() => remind.perm === "denied" || remind.error === "denied");
-async function onOff() { testMsg.value = ""; if (remind.on) await turnOff(); else await turnOn(); }
+async function onOff(box) { testMsg.value = ""; await save(remind.on ? turnOff() : turnOn(), { put: () => (box.checked = remind.on) }); }
+const background = (box) => save(setKeepRunning(box.checked), { put: () => (box.checked = desk.keepRunning) });
 async function sendTest() {
   testMsg.value = "";
   try { await test(); testMsg.value = remind.how === "push" ? "Sent. It should show in a moment." : "Shown."; }
@@ -37,12 +39,12 @@ const NONE = "none";
 const timedOpts = [[NONE, "None"], ...TIMED_REMINDERS.map((m) => [String(m), reminderText(m)])];
 const dayOpts = [[NONE, "None"], ...DAY_REMINDERS.map((m) => [String(m), reminderText(m, true)])];
 const first = (l) => (l?.length ? String(l[0]) : NONE);
-const pick = (key, v) => saveSettings({ [key]: v === NONE ? [] : [Number(v)] });
+const pick = (key, v) => save(saveSettings({ [key]: v === NONE ? [] : [Number(v)] }));
 const isOn = (s) => !remind.settings?.off?.includes(s.id);
 function toggle(s, on) {
   const off = new Set(remind.settings?.off ?? []);
   if (on) off.delete(s.id); else off.add(s.id);
-  saveSettings({ off: [...off] });
+  save(saveSettings({ off: [...off] }));
 }
 // A calendar's own: "usual" (the usual ones), "none", or a time before. Opened from its row.
 const USUAL = "usual";
@@ -55,7 +57,7 @@ function setCal(s, key, v) {
   const cals = { ...(remind.settings?.cals ?? {}) }, c = { ...(cals[s.id] ?? {}) };
   if (v === USUAL) delete c[key]; else c[key] = v === NONE ? [] : [Number(v)];
   cals[s.id] = c;
-  saveSettings({ cals });
+  save(saveSettings({ cals }));
 }
 const calLine = (s) => !isOn(s) ? "Off on this device" : owns(s) ? "Its own reminders" : "Usual reminders";
 
@@ -67,7 +69,7 @@ const dailyOpts = computed(() => {
   if (!l.includes(daily.value.at)) l.push(daily.value.at);
   return l.sort((a, b) => a - b).map((m) => [String(m), clockOf(m)]);
 });
-const setDaily = (patch) => saveSettings({ daily: { ...daily.value, ...patch } });
+const setDaily = (patch) => save(saveSettings({ daily: { ...daily.value, ...patch } }));
 
 const when = (r) => new Date(r.at).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit", ...hourOpts });
 </script>
@@ -79,14 +81,14 @@ const when = (r) => new Date(r.at).toLocaleString(undefined, { weekday: "short",
       <section class="set-sec" aria-labelledby="nt-dev">
         <h3 id="nt-dev">On this device</h3>
         <label class="set-row">Show reminders on this device
-          <input type="checkbox" class="switch" :checked="remind.on" :disabled="remind.busy" @change="onOff" />
+          <input type="checkbox" class="switch" :checked="remind.on" :disabled="remind.busy" @change="onOff($event.target)" />
         </label>
         <p class="muted set-note">{{ HOW[remind.how] }}</p>
         <p v-if="blocked" class="err" role="alert">Notifications are blocked for Calendar on this device. Allow them in the {{ remind.how === "android" ? "phone's" : remind.how === "desktop" ? "system's" : "browser's" }} settings, then turn this on again.</p>
         <p v-else-if="remind.error === 'failed'" class="err" role="alert">Couldn't turn them on. Try again.</p>
         <p v-if="remind.on && remind.how === 'android' && !remind.exact" class="muted set-note">Android isn't letting Calendar set exact alarms, so reminders may come a few minutes late. You can allow "Alarms and reminders" for Calendar in the phone's settings.</p>
         <label v-if="desktopApp && remind.on" class="set-row">Keep running in the background when the window is closed
-          <input type="checkbox" class="switch" :checked="desk.keepRunning" @change="setKeepRunning($event.target.checked)" />
+          <input type="checkbox" class="switch" :checked="desk.keepRunning" @change="background($event.target)" />
         </label>
         <div v-if="remind.on" class="set-btns">
           <button class="btn ghost sm" @click="sendTest"><Icon name="bell" :size="15" />Send a test</button>

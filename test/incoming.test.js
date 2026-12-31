@@ -24,3 +24,8 @@ test("incoming: another app's Add to calendar, a webcal link, and what isn't Cal
   assert.equal(understand("https://example.com/"), null);
   assert.equal(understand({ ics: "not a calendar" }), null);
 });
+
+test("incoming: one event with a text too long for the form is added as it is, not cut", () => {
+  const text = ICS(1).replace("SUMMARY:", `DESCRIPTION:${"a".repeat(5000)}\r\nSUMMARY:`).replace("DESCRIPTION:Bring the card", "X-A:1"), w = understand({ ics: text });
+  assert.deepEqual([w.kind, w.count, w.ics], ["many", 1, text]);
+});

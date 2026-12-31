@@ -3,12 +3,13 @@ import { defaultCal, setDefaultCal } from "../../core/defaultCal.js";
 import SelectBox from "../fields/SelectBox.vue";
 import { candlesUrl, CANDLE_MINUTES } from "../../lib/candles.js";
 import { computed, onMounted, reactive, ref, watch } from "vue";
-import { call, api, serverBase } from "../../core/server.js";
+import { call, api, serverBase, noAnswer, whyNot } from "../../core/server.js";
 import Icon from "../Icon.vue";
 import { prioreKeys, forgetPrioreKeys, keyLabel, keyProblem } from "../../lib/prioreKeys.js";
 import ColorPop from "../fields/ColorPop.vue";
 import { PALETTE, PICKS, colorOf, KIND_LABEL as KIND, problemText, netReason, hourOpts } from "../../lib/calendar.js";
 import { ask } from "../../core/ask.js";
+import { save } from "../../core/save.js";
 import { incoming } from "../../core/incoming.js";
 
 // Your calendars, and where to add more: a CalDAV calendar server, holidays (switched on and off), any calendar link,
@@ -26,18 +27,20 @@ const defaultChoices = computed(() => canWrite.value.map((s) => [s.id, s.name]))
 const defaultNow = computed({ get: () => (canWrite.value.some((s) => s.id === defaultCal.value) ? defaultCal.value : canWrite.value[0]?.id ?? ""), set: setDefaultCal });
 const others = computed(() => list.value.filter((s) => s.kind !== "holiday"));
 
-async function patch(s, body) {
-  Object.assign(s, body);
-  try { await call(`calendar/sources?id=${encodeURIComponent(s.id)}`, { method: "PATCH", body }); } catch { err.value = "Couldn't save that change."; }
+// was: what the server has, put back when the change isn't saved
+async function patch(s, body, was = Object.fromEntries(Object.keys(body).map((k) => [k, s[k]]))) {
+  Object.assign(s, body); err.value = "";
+  try { await call(`calendar/sources?id=${encodeURIComponent(s.id)}`, { method: "PATCH", body }); } catch (e) { Object.assign(s, was); err.value = `Couldn\'t save that change. ${whyNot(e)}`; }
 }
 const sure = ref(null);
 async function remove(s) {
   // an uploaded file's calendar: asked in a window, since its events go with it and can't come back but by the file
   if (s.kind === "upload") { if (!(await ask(`Remove "${s.name}"?`, "Its events are removed from Calendar. The file you uploaded isn't changed.", "Remove"))) return; }
   else if (sure.value !== s.id) { sure.value = s.id; return; }
-  await call(`calendar/sources?id=${encodeURIComponent(s.id)}`, { method: "DELETE" }).catch(() => {});
-  data.value.sources = list.value.filter((x) => x !== s);
   sure.value = null;
+  // (404: another device removed it already)
+  const gone = call(`calendar/sources?id=${encodeURIComponent(s.id)}`, { method: "DELETE" }).catch((e) => { if (e.status !== 404) throw e; });
+  if (await save(gone, { title: `Couldn't remove ${s.name}` })) data.value.sources = list.value.filter((x) => x.id !== s.id);
 }
 const swatch = ref(null); // the calendar whose colours are open
 // the calendar whose "any colour" popup is open, its button, and the colour it had: kept on the server once it closes
@@ -47,7 +50,7 @@ function openOwn(s, el) { if (own.value?.id === s.id) closeOwn(s, false); else o
 function closeOwn(s, refocus) {
   const { el, was } = own.value;
   own.value = null;
-  if (s.color !== was) patch(s, { color: s.color });
+  if (s.color !== was) patch(s, { color: s.color }, { color: was });
   if (refocus) el.focus();
 }
 
@@ -69,10 +72,11 @@ const shownHolidays = computed(() => {
   if (allCountries.value && q) return holidays.value.filter((h) => h.label.toLowerCase().includes(q));
   return holidays.value.filter((h) => allCountries.value || h.faith || h.id === data.value.holidays.suggested || holidayOn(h.id));
 });
-async function toggleHoliday(id) {
+async function toggleHoliday(id, box) {
   const ids = list.value.filter((s) => s.holiday).map((s) => s.holiday);
   const next = ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id];
-  try { data.value.sources = (await call("calendar/holidays", { method: "PUT", body: { ids: next } })).sources; } catch { err.value = "Couldn't save that change."; }
+  err.value = "";
+  try { data.value.sources = (await call("calendar/holidays", { method: "PUT", body: { ids: next } })).sources; } catch (e) { err.value = `Couldn\'t save that change. ${whyNot(e)}`; box.checked = holidayOn(id); }
 }
 
 // ---- The calendar server here ----
@@ -138,7 +142,8 @@ onMounted(() => { if (incoming.link) { tab.value = "link"; link.url = incoming.l
 const feed = reactive({ name: "", key: "", copied: false });
 const busy = ref(false);
 const focus = reactive({ url: "https://app.priore.app", key: "" });
-const ERR = { "bad-key": "Priore said no to that key. Check it, and that it can read.", key: "Paste the API key.", blocked: "That address can't be used.", "home-only": "Only an admin can add an address on the home network.", name: "Give it a name.", exists: "That calendar is already in your list.", "too-many": "You can have up to 30 calendars.", address: "That calendar isn't on this server any more." };
+const ERR = { "bad-key": "Priore said no to that key. Check it, and that it can read.", key: "Paste the API key.", blocked: "That address can't be used.", "home-only": "Only an admin can add an address on the home network.", name: "Give it a name.", exists: "That calendar is already in your list.", "too-many": "You can have up to 30 calendars.", address: "That calendar isn't on this server any more.",
+  timeout: "The calendar server took too long to answer. If the calendar isn't in your list, add it again." };
 async function add(body) {
   busy.value = true; err.value = "";
   try {
@@ -146,7 +151,8 @@ async function add(body) {
     data.value.sources = [...list.value, r.source];
     return r;
   } catch (e) {
-    err.value = (ERR[e.data?.error] ?? "Couldn't add it. Try again.") + (e.data?.detail ? ` ${netReason(e.data.detail)}` : "");
+    if (noAnswer(e)) load(); // (it may be in the list all the same)
+    err.value = (ERR[e.data?.error] ?? `Couldn't add it. ${whyNot(e)}`) + (e.data?.detail ? ` ${netReason(e.data.detail)}` : "");
     return null;
   }
   finally { busy.value = false; }
@@ -177,7 +183,8 @@ async function addFeed() { const r = await add({ kind: "feed", name: feed.name.t
 async function newKey(s) {
   if (!(await ask(`New key for ${s.name}?`, "The key the app has now stops working. You'll need to give the app the new one.", "Make new key"))) return;
   tab.value = "apps";
-  try { Object.assign(feed, { key: (await call(`calendar/sources/key?id=${encodeURIComponent(s.id)}`, { method: "POST" })).key, copied: false }); } catch {} }
+  await save(call(`calendar/sources/key?id=${encodeURIComponent(s.id)}`, { method: "POST" }).then((r) => Object.assign(feed, { key: r.key, copied: false })), { title: "Couldn't make a new key" });
+}
 const feedUrl = computed(() => new URL(api("calendar/feed"), location.href).href);
 async function copy(text) { try { await navigator.clipboard.writeText(text); feed.copied = true; } catch {} }
 const tab = ref("server");
@@ -289,7 +296,7 @@ onMounted(() => { load(); loadServers(); loadKeys(); });
           <p class="cs-hint">Turn on the holidays you want to see.</p>
           <input v-if="allCountries" v-model="holFind" class="cs-holfind" type="search" placeholder="Find a country" aria-label="Find a country" />
           <div class="cs-hol">
-            <label v-for="h in shownHolidays" :key="h.id" class="tog cs-holrow"><span>{{ h.label }}<small v-if="h.id === data?.holidays.suggested">Where you are</small></span><input type="checkbox" :checked="holidayOn(h.id)" @change="toggleHoliday(h.id)" /></label>
+            <label v-for="h in shownHolidays" :key="h.id" class="tog cs-holrow"><span>{{ h.label }}<small v-if="h.id === data?.holidays.suggested">Where you are</small></span><input type="checkbox" :checked="holidayOn(h.id)" @change="toggleHoliday(h.id, $event.target)" /></label>
           </div>
           <p v-if="allCountries && !shownHolidays.length" class="cs-hint">No country by that name.</p>
           <button v-if="!allCountries" class="btn ghost sm" @click="allCountries = true"><Icon name="plus" :size="14" />Other countries</button>

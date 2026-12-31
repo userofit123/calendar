@@ -1,8 +1,9 @@
 <script setup>
 import { computed, onMounted, ref } from "vue";
-import { call, noServer } from "../../core/server.js";
+import { call, noServer, whyNot } from "../../core/server.js";
 import { loadSettings, saveSettings } from "../../core/reminders.js";
 import { saveFile, readFile, fileName } from "../../lib/saveFile.js";
+import { fileAdder } from "../../lib/addFile.js";
 import { colorOf, KIND_LABEL as KIND } from "../../lib/calendar.js";
 import SelectBox from "../fields/SelectBox.vue";
 import Icon from "../Icon.vue";
@@ -19,7 +20,9 @@ const writable = computed(() => sources.value.filter((s) => s.writable));
 // where a file's events go: a calendar of their own, named after the file (R: on its own switch, removable), unless
 // one of the calendars on a calendar server is picked
 const target = ref("own");
-const intoId = computed(() => (writable.value.some((s) => s.id === target.value) ? target.value : "own"));
+const backTo = ref("own"); // the same, for a backup's calendars
+const known = (id) => (writable.value.some((s) => s.id === id) ? id : "own");
+const intoId = computed(() => known(target.value)), backId = computed(() => known(backTo.value));
 const intoChoices = computed(() => [["own", "A calendar of its own"], ...writable.value.map((s) => [s.id, s.name])]);
 const say = (k, text, bad = false) => { msg.value = { ...msg.value, [k]: { text, bad } }; };
 const ERR = { "too-many": "You have as many calendars as Calendar holds (30). Remove one first.", login: "The calendar server refused the password.", "not-calendar": "That file isn't a calendar (.ics) file.", empty: "There are no events in that file.",
@@ -34,24 +37,19 @@ async function exportOne(s) {
   finally { busy.value = ""; }
 }
 
-async function importInto(file, into) {
-  const text = await readFile(file);
-  const r = await call("calendar/import", { method: "POST", body: { src: into, ics: text } });
-  return [`${r.added} added`, r.existed ? `${r.existed} already there` : "", r.failed ? `${r.failed} couldn't be added` : "", r.skipped ? `${r.skipped} left out (2000 at most at a time)` : ""].filter(Boolean).join(", ") + ".";
+const adder = fileAdder();
+async function addEvents(name, file, into) {
+  const text = await adder(name, await readFile(file), into, sources.value.map((s) => s.id));
+  if (into === "own") load();
+  return text;
 }
 async function pickImport(ev) {
   const file = ev.target.files?.[0];
   ev.target.value = "";
   if (!file) return;
   busy.value = "import"; say("import", "");
-  try {
-    if (intoId.value === "own") {
-      const r = await call("calendar/upload", { method: "POST", body: { name: file.name, ics: await readFile(file) } });
-      say("import", `${r.count} ${r.count === 1 ? "event" : "events"} added as the calendar "${r.source.name}". It's under Uploaded files, with its own switch.`);
-      load();
-    } else say("import", await importInto(file, intoId.value));
-  }
-  catch (e) { say("import", e.big ? "That file is too big (5 MB at most)." : ERR[e.data?.error] ?? "Couldn't add the events. Try again.", true); }
+  try { say("import", await addEvents(file.name, file, intoId.value)); }
+  catch (e) { say("import", e.big ? "That file is too big (5 MB at most)." : ERR[e.data?.error] ?? `Couldn't add the events. ${whyNot(e)}`, true); }
   finally { busy.value = ""; }
 }
 
@@ -103,17 +101,17 @@ async function restoreSettings() {
       await load();
     }
     say("restore", "The usual reminders and holiday lists are back.");
-  } catch { say("restore", "Couldn't put them back. Try again.", true); }
+  } catch (e) { say("restore", `Couldn't put them back. ${whyNot(e)}`, true); }
   finally { busy.value = ""; }
 }
 async function restoreEvents(c, i) {
-  if (!intoId.value) return;
+  const into = backId.value, b = restored.value, say = (x) => { b.done = { ...b.done, [i]: x }; };
   busy.value = "r" + i;
-  try { restored.value.done = { ...restored.value.done, [i]: { text: await importInto(new Blob([c.ics]), intoId.value) } }; }
-  catch (e) { restored.value.done = { ...restored.value.done, [i]: { text: ERR[e.data?.error] ?? "Couldn't add them. Try again.", bad: true } }; }
+  try { say({ text: await addEvents(c.name, new Blob([c.ics]), into), into }); }
+  catch (e) { say({ text: e.big ? "It's too big to add (5 MB at most)." : ERR[e.data?.error] ?? `Couldn't add them. ${whyNot(e)}`, bad: true }); }
   finally { busy.value = ""; }
 }
-const intoName = computed(() => writable.value.find((s) => s.id === intoId.value)?.name ?? "");
+const intoName = computed(() => writable.value.find((s) => s.id === backId.value)?.name ?? "");
 </script>
 
 <template>
@@ -135,14 +133,14 @@ const intoName = computed(() => writable.value.find((s) => s.id === intoId.value
             <button class="btn tonal sm" :disabled="!!busy" @click="restoreSettings">Put back</button>
           </p>
           <template v-if="withEvents.length">
-            <p v-if="!writable.length" class="muted set-note">To put events back, first add a calendar from a calendar server under Calendars.</p>
-            <template v-else>
-              <p class="muted set-note">Each calendar's events go into {{ writable.length > 1 ? "the calendar picked below" : intoName }}. Events already there are left as they are.</p>
+              <label v-if="writable.length" class="set-row">Where the events go
+                <SelectBox v-model="backTo" :options="intoChoices" label="Where the events go" />
+              </label>
+              <p class="muted set-note">{{ backId === "own" ? "Each one comes back as a calendar of its own, under Uploaded files." : `The events go into ${intoName}. Events already there are left as they are.` }}</p>
               <div v-for="(c, i) in withEvents" :key="i" class="set-row bk-line">
                 <span><i class="bk-dot" :style="{ background: colorOf(c.color) }"></i>{{ c.name }}<small v-if="restored.done[i]" :class="{ err: restored.done[i].bad }">{{ restored.done[i].text }}</small></span>
-                <button class="btn ghost sm" :disabled="!!busy" @click="restoreEvents(c, i)">{{ busy === "r" + i ? "Adding…" : "Add its events" }}</button>
+                <button class="btn ghost sm" :disabled="!!busy || restored.done[i]?.into === backId" @click="restoreEvents(c, i)">{{ busy === "r" + i ? "Adding…" : restored.done[i]?.into === backId ? "Added" : "Add its events" }}</button>
               </div>
-            </template>
           </template>
           <p v-if="restored.calendars.some((c) => c.kind === 'dav' || c.kind === 'ics' || c.kind === 'focus' || c.kind === 'feed')" class="muted set-note">
             Calendars from servers, links and Priore need their address or password again: add them under Calendars.</p>

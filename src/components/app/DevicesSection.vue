@@ -1,12 +1,13 @@
 <script setup>
-import { computed, onMounted, ref } from "vue";
-import { call, noServer, deviceId } from "../../core/server.js";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { call, noServer, deviceId, whyNot } from "../../core/server.js";
 import { desktopApp, desk, setAutostart } from "../../core/desktopApp.js";
 import { deviceInfo, platformOf, SYSTEM, reportDevice } from "../../core/thisDevice.js";
 import { update, checkUpdate } from "../../core/update.js";
 import { reminderText } from "../../lib/calendar.js";
 import { ask } from "../../core/ask.js";
 import { toast } from "../../stores/notes.js";
+import { save } from "../../core/save.js";
 import Icon from "../Icon.vue";
 
 // Settings > Devices: this device (its name, and starting with the computer in the desktop app), every device signed
@@ -48,13 +49,15 @@ const naming = ref(false), name = ref("");
 function rename() { name.value = me.value?.name ?? deviceInfo().name; naming.value = true; }
 async function saveName() {
   try { await call(`devices?id=${encodeURIComponent(deviceId)}`, { method: "PATCH", body: { name: name.value } }); naming.value = false; load(); }
-  catch { toast("Couldn't rename it", { message: "The calendar server isn't answering.", level: "warn" }); }
+  catch (e) { toast("Couldn't rename it", { message: whyNot(e), level: "warn" }); }
 }
 async function signOut(d) {
   if (!(await ask(`Sign out ${nameOf(d)}?`, "It will need the password to open Calendar again, and its reminders stop.", "Sign out"))) return;
   try { await call(`devices?id=${encodeURIComponent(d.id)}`, { method: "DELETE" }); load(); toast("Signed out", { message: `${nameOf(d)} is signed out.` }); }
-  catch { toast("Couldn't sign it out", { message: "The calendar server isn't answering.", level: "warn" }); }
+  catch (e) { toast("Couldn't sign it out", { message: whyNot(e), level: "warn" }); }
 }
+
+const autostart = (box) => save(setAutostart(box.checked), { put: () => (box.checked = desk.autostart) });
 
 // ---- the apps (in a browser): this device's first, then the others, from the newest release
 const inApp = !!(desktopApp || window.calendarApp?.android);
@@ -71,7 +74,9 @@ const here = platformOf();
 const otherApps = computed(() => Object.entries(APPS).filter(([k]) => k !== here));
 // a browser that offers to install Calendar as an app of its own (Chrome, Edge): its own prompt
 const canInstall = ref(!!window.__calendarInstall);
-addEventListener("beforeinstallprompt", () => (canInstall.value = true));
+const offered = () => (canInstall.value = true);
+onMounted(() => addEventListener("beforeinstallprompt", offered));
+onBeforeUnmount(() => removeEventListener("beforeinstallprompt", offered));
 async function installHere() { const e = window.__calendarInstall; if (!e) return; e.prompt(); await e.userChoice.catch(() => {}); window.__calendarInstall = null; canInstall.value = false; }
 </script>
 
@@ -89,7 +94,7 @@ async function installHere() { const e = window.__calendarInstall; if (!e) retur
           <span v-else class="set-btns"><button class="btn ghost sm" @click="naming = false">Cancel</button><button class="btn filled sm" @click="saveName">Save</button></span>
         </div>
         <label v-if="desktopApp" class="set-row">Start Calendar when the computer starts
-          <input type="checkbox" class="switch" :checked="desk.autostart" @change="setAutostart($event.target.checked)" />
+          <input type="checkbox" class="switch" :checked="desk.autostart" @change="autostart($event.target)" />
         </label>
       </section>
 

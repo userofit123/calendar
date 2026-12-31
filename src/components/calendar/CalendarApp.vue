@@ -6,7 +6,9 @@ import { zone2, zoneShort, timeIn } from "../../core/zone2.js";
 import { hebrewDays, dimmed, showTasks, showDone, withDone, doneBy, doneParam } from "../../core/viewPrefs.js";
 import { hebrewDate } from "../../lib/hebrewDate.js";
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
-import { call } from "../../core/server.js";
+import { call, whyNot } from "../../core/server.js";
+import { save } from "../../core/save.js";
+import { eventMaker } from "../../lib/createEvent.js";
 import Icon from "../Icon.vue";
 import { desktopApp } from "../../core/desktopApp.js";
 import MonthGrid from "./MonthGrid.vue";
@@ -319,12 +321,12 @@ async function loadNow(fresh) {
       put(sources, r.sources); if (r.off && !offBusy) put(off, r.off); put(pending, [...new Set(rs.flatMap((x) => x.pending ?? []))]); state.value = "ok";
       offline.value = false; misses = 0; clearTimeout(retryT);
       if (!pending.value.length) { keep(from, to, events.value); prefetch(from, to); (window.requestIdleCallback ? requestIdleCallback(() => saveCopy(), { timeout: 3000 }) : setTimeout(saveCopy, 500)); break; }
-    } catch {
+    } catch (e) {
       if (n !== asked) return false;
       useSaved(from, to);
       // a hiccup isn't "can't reach" (R): the note shows only when the device has no internet, or once the server has
-      // missed 3 tries in a row, about 10 seconds; until then it is asked again quietly, the saved copy on screen
-      if (!navigator.onLine || ++misses >= 3) state.value = "off";
+      // missed 3 tries in a row, about 10 seconds, or one for longer than that; until then it is asked again quietly, the saved copy on screen
+      if (!navigator.onLine || e.data?.error === "timeout" || ++misses >= 3) state.value = "off";
       else { clearTimeout(retryT); retryT = setTimeout(() => load(), misses === 1 ? 2000 : 6000); }
       return true;
     }
@@ -340,7 +342,9 @@ async function retryNow() {
   retrying.value = true; misses = 2;
   try { let done = await load(true); while (!done) done = await loading; } finally { retrying.value = false; }
 }
-addEventListener("online", () => { if (state.value === "off") { misses = 0; load(); } });
+const backOnline = () => { if (state.value === "off") { misses = 0; load(); } };
+onMounted(() => addEventListener("online", backOnline));
+onBeforeUnmount(() => { removeEventListener("online", backOnline); clearTimeout(retryT); });
 // Refresh: every calendar is read again now (the server reads each one again, at most every 10 seconds), and the
 // button turns until they are all in. A load started meanwhile (another month, the 2-minute look) takes its place;
 // the server makes that one wait for the new copies too, so the button turns until it is done. A calendar that
@@ -396,7 +400,7 @@ const srcDrag = useListDrag({
     if (next.every((x, i) => x === was[i])) return;
     sources.value = next;
     try { await call("calendar/sources/order", { method: "PUT", body: { ids: next.map((x) => x.id) } }); reload(); forgetPool(); }
-    catch { sources.value = was; toast("Couldn't change the order", { message: "The calendar server isn't answering.", level: "warn" }); }
+    catch (e) { sources.value = was; toast("Couldn't change the order", { message: whyNot(e), level: "warn" }); }
   },
 });
 // the rows as shown while dragging: the dragged one hidden in its place, a slot where it would go
@@ -420,14 +424,15 @@ async function setOff(next) {
   const was = off.value;
   off.value = next; offBusy = true;
   try { put(off, (await call("calendar/sources/off", { method: "PUT", body: next })).off); load(); forgetPool(); }
-  catch { off.value = was; toast("Couldn't change that", { message: "The calendar server isn't answering.", level: "warn" }); }
+  catch (e) { off.value = was; toast("Couldn't change that", { message: whyNot(e), level: "warn" }); }
   finally { offBusy = false; }
 }
 const toggleAll = () => setOff({ ...off.value, all: !off.value.all });
 const toggleKind = (k) => setOff({ ...off.value, kinds: off.value.kinds.includes(k) ? off.value.kinds.filter((x) => x !== k) : [...off.value.kinds, k] });
 async function toggleSource(s) {
   s.hidden = !s.hidden;
-  try { await call(`calendar/sources?id=${encodeURIComponent(s.id)}`, { method: "PATCH", body: { hidden: s.hidden } }); load(); forgetPool(); } catch { s.hidden = !s.hidden; }
+  if (await save(call(`calendar/sources?id=${encodeURIComponent(s.id)}`, { method: "PATCH", body: { hidden: s.hidden } }), { title: "Couldn't change that" })) { load(); forgetPool(); }
+  else s.hidden = !s.hidden;
 }
 
 // ---- Moving around ----
@@ -705,9 +710,10 @@ async function takeIncoming(w) {
   const into = pickCal(writable.value);
   if (!into) return newEvent(); // (says to add a calendar that can be written to)
   if (w.kind === "many") {
-    if (!(await ask(`Add ${w.count} events?`, `They go into ${into.name}. Events already there are left as they are.`, "Add them"))) return;
+    if (!(await (w.count === 1 ? ask("Add this event?", `It goes into ${into.name}. If it's already there, it's left as it is.`, "Add it")
+      : ask(`Add ${w.count} events?`, `They go into ${into.name}. Events already there are left as they are.`, "Add them")))) return;
     try { const r = await call("calendar/import", { method: "POST", body: { src: into.id, ics: w.ics } }); toast(`${r.added} ${r.added === 1 ? "event" : "events"} added`, { message: `To ${into.name}.` }); reload(); forgetPool(); }
-    catch { toast("Couldn't add them", { message: "The calendar server isn't answering.", level: "warn" }); }
+    catch (e) { toast("Couldn't add them", { message: whyNot(e), level: "warn" }); }
     return;
   }
   const e = w.ev;
@@ -723,7 +729,8 @@ async function takeIncoming(w) {
 function copyEvent(ev) {
   if (!writable.value.length) return newEvent();
   const src = writable.value.some((s) => s.id === ev.src) ? ev.src : writable.value[0].id;
-  panel.value = { mode: "new", ev: { src, title: ev.title ?? "", where: ev.where ?? "", notes: ev.notes ?? "", allDay: !!ev.allDay, at: ev.at, end: ev.end, day: ev.day, endDay: ev.endDay } };
+  panel.value = { mode: "new", ev: { src, title: ev.title ?? "", where: ev.where ?? "", notes: ev.notes ?? "", allDay: !!ev.allDay, at: ev.at, end: ev.end, day: ev.day, endDay: ev.endDay,
+    ...(ev.cut ? { cut: ev.cut, copy: { src: ev.src, ref: ev.ref, uid: ev.uid, rid: ev.rid } } : {}) } }; // (texts too long to be here whole: the server copies them)
 }
 // made: a new event's { uid, at }: the calendar goes to its day and opens it, so you see where it landed. A changed
 // event's ({ kept: true, ev, src }) stays open, as it is now (R: Save closed it): shown at once from the form, then as
@@ -917,8 +924,9 @@ async function upEv() {
     movedNote(`${x.end ? "Changed" : "Moved"} “${ev.title || "(No title)"}”`, when, () => undoTimes(ev, was));
   } catch (err) {
     Object.assign(ev, was);
+    load(); // (with no answer it may have moved all the same: the calendar shows what is there)
     const why = { changed: "It was changed somewhere else. Open it and try again.", login: "The calendar server refused the password.", repeats: "It repeats. Move it in your calendar app for now." }[err.data?.error];
-    toast("Couldn't move it", { message: why ?? "The calendar server isn't answering.", level: "warn" });
+    toast("Couldn't move it", { message: why ?? whyNot(err), level: "warn" });
   }
 }
 // the event as the server has it now (a change gives it a new mark, which the next change must name), read for Undo
@@ -939,7 +947,7 @@ function movedNote(title, message, undo) {
 async function undoTimes(ev, was) {
   const now = await fresh(ev);
   try { await putTimes(now, was.at, was.end); Object.assign(now, was); reload(); forgetPool(); }
-  catch (err) { toast("Couldn't put it back", { message: err.data?.error === "changed" ? "It was changed somewhere else." : "The calendar server isn't answering.", level: "warn" }); }
+  catch (err) { toast("Couldn't put it back", { message: err.data?.error === "changed" ? "It was changed somewhere else." : whyNot(err), level: "warn" }); }
 }
 function clickEv(ev) { if (Date.now() >= quietUntil) openEvent(ev); }
 
@@ -951,7 +959,7 @@ async function shift(ev, days, undoing = false) {
     if (!undoing) movedNote(`Moved “${ev.title || "(No title)"}”`, `To ${new Date(span(ev).s).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}${ev.task ? " (its due date)" : ""}.`,
       async () => shift(ev.task ? ev : await fresh(ev), -days, true));
   }
-  catch (err) { toast("Couldn't move it", { message: err.message, level: "warn" }); }
+  catch (err) { load(); toast("Couldn't move it", { message: err.message, level: "warn" }); }
 }
 const colAt = (x) => { const i = [...(grid.value?.querySelectorAll(".wk-col") ?? [])].findIndex((c) => { const r = c.getBoundingClientRect(); return x >= r.left && x < r.right; }); return i < 0 ? null : cols.value[i]; };
 const adDrag = useDayDrag({
@@ -980,12 +988,19 @@ async function planTask(ev, day, minute) {
   const into = pickCal(writable.value);
   if (!into) return;
   const b = new Date(day), t = (m) => new Date(b.getFullYear(), b.getMonth(), b.getDate(), 0, m).getTime();
-  try {
-    await call("calendar/event", { method: "POST", body: { src: into.id, tz: Intl.DateTimeFormat().resolvedOptions().timeZone, title: ev.title ?? "Task",
-      where: "", notes: ev.link ? `Priore task: ${ev.link}` : "Priore task", allDay: false, repeat: "none", at: t(minute), end: t(minute + 60) } });
-    reload(); forgetPool();
-    toast(`Planned “${ev.title ?? "Task"}”`, { message: `${timeOf(new Date(t(minute)))} on ${new Date(day).toLocaleDateString(undefined, { weekday: "long" })}, in ${into.name}.` });
-  } catch { toast("Couldn't plan it", { message: "The calendar server isn't answering.", level: "warn" }); }
+  const add = eventMaker(), body = { src: into.id, tz: Intl.DateTimeFormat().resolvedOptions().timeZone, title: ev.title ?? "Task",
+    where: "", notes: ev.link ? `Priore task: ${ev.link}` : "Priore task", allDay: false, repeat: "none", at: t(minute), end: t(minute + 60) };
+  const plan = async () => {
+    try {
+      await add(body);
+      reload(); forgetPool();
+      toast(`Planned “${ev.title ?? "Task"}”`, { message: `${timeOf(new Date(t(minute)))} on ${new Date(day).toLocaleDateString(undefined, { weekday: "long" })}, in ${into.name}.` });
+    } catch (e) {
+      load();
+      toast("Couldn't plan it", { message: whyNot(e), level: "warn", life: 8000, action: { label: "Try again", run: plan } });
+    }
+  };
+  await plan();
 }
 // while a task is over the hours: where its hour would go
 const planSlot = computed(() => { const x = adDrag.drag.value; return x?.at != null ? { d: x.to, a: x.at, b: x.at + 60 } : null; });

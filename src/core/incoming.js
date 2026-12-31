@@ -51,5 +51,6 @@ function fromIcs(text) {
   if (evs.length > 1) return { kind: "many", ics: text, count: evs.length };
   const e = evs[0], first = upcoming([e], -8.64e15, 8.64e15, { left: 50, until: Date.now() + 500 })[0];
   if (!first) return null;
+  if (first.cut) return { kind: "many", ics: text, count: 1 }; // (a text too long for the form: added as it is, whole)
   return { kind: "new", ev: { title: first.title, where: first.where ?? "", notes: e.notes ?? "", allDay: first.allDay, at: first.at, end: first.end, day: first.day, endDay: first.endDay } };
 }

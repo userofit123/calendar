@@ -1,6 +1,6 @@
 <script setup>
 import { ref, nextTick } from "vue";
-import { session, call, plainHttp } from "../../core/server.js";
+import { session, call, plainHttp, whyNot } from "../../core/server.js";
 import { signOut } from "../../core/session.js";
 import { accounts, inApp, isLocalApp, canAddLocal, thisDevice, addLocal, addServer, switchTo, removeAccount } from "../../core/accounts.js";
 import { ask } from "../../core/ask.js";
@@ -30,7 +30,7 @@ async function savePw() {
   if (pw.value.next !== pw.value.again) return (pwErr.value = "The two new passwords are not the same.");
   pwBusy.value = true;
   try { await call("auth/password", { method: "POST", body: { old: pw.value.old, password: pw.value.next } }); pw.value = null; toast("Password changed", { message: "Your other devices are signed out." }); }
-  catch (e) { pwErr.value = e.status === 401 ? "The current password isn't right." : e.status === 429 ? "Too many tries. Wait a few minutes." : "Couldn't change it. Try again."; }
+  catch (e) { pwErr.value = e.status === 401 ? "The current password isn't right." : e.status === 429 ? "Too many tries. Wait a few minutes." : `Couldn't change it. ${whyNot(e)}`; }
   finally { pwBusy.value = false; }
 }
 async function out(everywhere) {

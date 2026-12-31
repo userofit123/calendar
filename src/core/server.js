@@ -34,14 +34,42 @@ export const session = reactive({ status: "unknown", user: null, mode: null, via
 // needed: the server asks for one. wrong: the server said it doesn't match.
 export const setup = reactive({ code: "", needed: false, wrong: false });
 
+// How long a request may take before it counts as not answered. The server itself gives another calendar server 12
+// seconds per question, and some things ask several; a file takes as long as the connection needs; an import writes
+// its events one by one.
+const LIMITS = [
+  [/^calendar\/import/, 5 * 60_000],
+  [/^(calendar\/(upload|export)|wallpaper)/, 2 * 60_000],
+  [/^calendar\/(event|sources|browse|holidays)(\?|$)/, 60_000],
+  [/^calendar\/events/, 20_000],
+];
+export const limitOf = (p) => LIMITS.find(([re]) => re.test(p))?.[1] ?? 30_000;
+// Nobody knows whether it was done: the request got no answer, or the calendar server behind it gave none in time.
+export const noAnswer = (e) => !e.status || e.data?.error === "timeout";
+// Why something wasn't done, in words, for every message about it (the server's own reasons: server/index.js).
+const WHY = {
+  "not-saved": "The server's disk may be full. Nothing was changed.",
+  "accounts-damaged": "The server's account file is damaged. Open the server's address in a browser to see how to repair it.",
+  unreachable: "The calendar server isn't answering.",
+  login: "The calendar server refused the password.",
+  locked: "Calendar can't open the password it saved. Remove the calendar, then add it again.",
+};
+export const whyNot = (e) => WHY[e?.data?.error] ?? (e?.status && e.data?.error !== "timeout" ? "Try again in a moment." : WHY.unreachable);
+
 export async function call(p, opts = {}) {
   if (noServer()) throw Object.assign(new Error("no server"), { status: 0 });
   if (p === "auth/setup" && opts.body) { opts = { ...opts, body: { ...opts.body, code: setup.code } }; setup.wrong = false; }
   // (the device's own id: Settings > Devices, and this device's own reminder settings)
   const headers = { ...(opts.body !== undefined && !(opts.body instanceof Blob) ? { "content-type": "application/json" } : {}), ...(token() ? { authorization: "Bearer " + token() } : {}), "x-calendar-device": deviceId };
+  // (until the whole answer is in, not only its first line)
+  const stop = new AbortController(), timer = setTimeout(() => stop.abort(), limitOf(p));
+  try { return await ask(p, { ...opts, headers, signal: stop.signal }); }
+  catch (e) { throw stop.signal.aborted && !e.status ? Object.assign(new Error("no answer in time"), { data: { error: "timeout" } }) : e; }
+  finally { clearTimeout(timer); }
+}
+async function ask(p, opts) {
   const res = await fetch(api(p), {
     ...opts,
-    headers,
     body: opts.body === undefined ? undefined : opts.body instanceof Blob ? opts.body : JSON.stringify(opts.body),
   });
   if (res.status === 401 && !p.startsWith("auth/")) { session.status = "out"; session.user = null; }

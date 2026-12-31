@@ -98,6 +98,9 @@ export function problemText(f, s = {}) {
     freebusy: ["Free/busy link", "This is a free/busy link: it shows when you're busy, not your events. Use the calendar's own link."],
     "not-calendar": ["Not a calendar", "That address opens a web page, not a calendar file. Use the calendar's .ics or webcal link."],
     key: ["Priore didn't accept the key", "The API key is wrong or was turned off. Make a new key in Priore and paste it under Priore."],
+    locked: s.kind === "focus"
+      ? ["Paste the key again", "Calendar can't open the key it saved. Remove this calendar here, then add it again with its key. Your tasks stay in Priore."]
+      : ["Type the password again", "Calendar can't open the password it saved. Remove this calendar here, then add it again with its password. Your events stay on their server."],
     "not-focus": ["Not Priore", "That address didn't answer like Priore does. Check the Priore address."],
     timeout: ["Too slow", `${where} didn't answer within 8 seconds. Calendar tries again in a minute. If this keeps happening, check that the server is up.`],
     unreachable: ["Can't reach it", `Calendar couldn't connect to ${where}. Check that it's running and that the calendar server can reach it.`],

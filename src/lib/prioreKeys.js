@@ -13,4 +13,4 @@ export function keyLabel(k) {
   const name = [k.account, k.keyName].filter(Boolean).join(" · ") || "Priore key";
   return k.host ? `${name} (${k.host})` : name;
 }
-export const keyProblem = (k) => (k.error === "key" ? "Priore no longer accepts this key" : k.error ? "Priore didn't answer" : "");
+export const keyProblem = (k) => (k.error === "key" ? "Priore no longer accepts this key" : k.error === "locked" ? "Calendar can't open this key. Paste it again below" : k.error ? "Priore didn't answer" : "");

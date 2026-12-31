@@ -46,14 +46,19 @@ const tz = () => Intl.DateTimeFormat().resolvedOptions().timeZone ?? "";
 export async function loadSettings() {
   if (noServer()) return null;
   try {
-    remind.settings = await call("reminders/settings");
+    remind.settings = kept = await call("reminders/settings");
     // the server works out whole-day reminders on the person's clock
-    if (remind.settings.tz !== tz() && remind.on) saveSettings({ tz: tz() });
+    if (remind.settings.tz !== tz() && remind.on) saveSettings({ tz: tz() }).catch(() => {}); // (asked again next time)
   } catch { /* the calendar says when the server is away */ }
   return remind.settings;
 }
+// Shown at once; once every save is answered, what the server really has. Throws when this one wasn't saved.
+let kept = null, saving = 0;
 export async function saveSettings(patch) {
-  remind.settings = { ...remind.settings, ...(await call("reminders/settings", { method: "PUT", body: patch })) };
+  remind.settings = { ...remind.settings, ...patch };
+  saving++;
+  try { kept = { ...kept, ...(await call("reminders/settings", { method: "PUT", body: patch })) }; }
+  finally { if (!--saving) remind.settings = kept; }
   sync();
 }
 
@@ -94,9 +99,9 @@ export async function turnOn() {
     else remind.perm = "granted";
     if (remind.perm !== "granted") { remind.error = "denied"; return; }
     if (remind.how === "push") await subscribe();
+    if (remind.settings && remind.settings.tz !== tz()) await saveSettings({ tz: tz() });
     remind.on = true;
     localStorage.setItem(ON, "on");
-    if (remind.settings && remind.settings.tz !== tz()) await saveSettings({ tz: tz() });
     await sync();
   } catch { remind.error = "failed"; }
   finally { remind.busy = false; }
