@@ -17,6 +17,7 @@ const changed = () => Object.assign(new Error("it changed"), { status: 412, chan
 
 export const parseMultistatus = () => [];
 export const calendarsIn = () => [];
+export const sameProvider = () => false;
 export async function probe() { return "ok"; }
 export async function listCalendars() { return CALENDARS.map((c) => ({ ...c })); }
 export async function calendarObjects(request, url) {

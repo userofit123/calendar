@@ -17,7 +17,7 @@ import { parseIcs, upcoming, faulty, cutText, MAX_TEXT } from "./ics.js";
 import { esc, fold, newEvent, changeEvent, removeEvent, repeatOf, sameText, REPEATS } from "./icsEdit.js";
 import { guard, body, bodyJson } from "./net.js";
 import { findServices, KINDS } from "./services.js";
-import { probe, listCalendars, calendarObjects, repeatingObjects, wholeCalendar, getObject, putObject, deleteObject } from "./caldav.js";
+import { probe, listCalendars, sameProvider, calendarObjects, repeatingObjects, wholeCalendar, getObject, putObject, deleteObject } from "./caldav.js";
 import { COUNTRIES, OTHER, suggestCountry } from "./holidays.js";
 import { joinCalendar, splitForImport } from "./icsFile.js";
 import { secretBox } from "./secrets.js";
@@ -536,7 +536,7 @@ export function createCalendar(dir, opts = {}) {
         if (src.kind === "focus") return focusTasks(src, f, t, tz, byDone);
         const list = [], budget = work();
         list.skipped = 0;
-        for (const o of await davObjects(u, src, f, t, fresh)) {
+        for (const o of await davObjects(u, src, f, t, fresh).catch((e) => { const why = certTrouble(src, e); throw why ? Object.assign(e, { reason: why }) : e; })) {
           // each time knows its file (ref), and a series how it repeats and which time was its first (to change from there on)
           const { groups, skipped } = (o.read ??= grouped(o.data));
           list.skipped += skipped;
@@ -623,6 +623,22 @@ export function createCalendar(dir, opts = {}) {
   // (base: where it would go now. A password given to a server with a certificate isn't sent to one without)
   const savedLogin = (u, server, base) => read(u).sources.find((x) => (x.dav?.server === server || (x.dav?.address && `addr:${x.dav.address}` === server)) && x.dav.user && !box.locked?.(x.dav.pass)
     && (/^https:/i.test(base) || !/^https:/i.test(x.url ?? "")))?.dav;
+  // A try at a calendar server's sign-in: { wait: seconds } when there were too many wrong ones, else { take }, which takes
+  // this try back when it was a good one. It counts as a miss before it is sent, so many sent at once can't all get by.
+  function tryLogin(u, server, user) {
+    const k = `${u}:${server}:${String(user).slice(0, 200)}`, at = Date.now();
+    const misses = (failedLogins.get(k) ?? []).filter((t) => at - t < 60_000);
+    if (misses.length >= 5) return { wait: Math.ceil((misses[0] + 60_000 - at) / 1000) };
+    failedLogins.set(k, [...misses, at]);
+    return { take() { const now = failedLogins.get(k); if (now?.includes(at)) now.splice(now.indexOf(at), 1); } };
+  }
+  // Why a server's calendars couldn't be listed. 422, not 401: a 401 would read as this person being signed out of Calendar.
+  // It answered, but not as a calendar server does (a 405 or 502 from a proxy in front of it): its answer, not
+  // "isn't answering"; it didn't answer: why not (refused, timed out, name not found, certificate)
+  function notListed(res, send, e) {
+    const error = e.login ? "login" : e.blocked ? "blocked" : e.status === 404 || e.elsewhere ? "not-caldav" : e.status ? "answered" : "unreachable";
+    send(res, e.login ? 422 : 502, { error, ...(error === "answered" ? { status: e.status } : error === "unreachable" ? { detail: netWhy(e) } : {}) });
+  }
   // A CalDAV server by its address (Radicale, Baïkal, Nextcloud somewhere else): the address the person typed, http(s),
   // and one the guard allows. "addr:<address>" names it like a server found here.
   const davAddress = (v) => {
@@ -641,7 +657,7 @@ export function createCalendar(dir, opts = {}) {
   const netWhy = (e) => String(e?.cause?.code ?? e?.code ?? e?.message ?? "").slice(0, 200);
   async function certOf(address, how = LOCAL) {
     if (!address.startsWith("https:")) return null;
-    const r = await request(address, { method: "PROPFIND", headers: { depth: "0" }, ...how, peer: true, noBody: true, time: sourceMs });
+    const r = await request(address, { method: "PROPFIND", headers: { depth: "0" }, ...how, peer: true, noBody: true, hops: 0, time: sourceMs }); // (this server's own: not that of one it leads to)
     if (!r.cert) throw new Error("no certificate");
     return r.cert;
   }
@@ -650,19 +666,35 @@ export function createCalendar(dir, opts = {}) {
   // was used (and kept), is the only one accepted from then on. With one that is valid as it is, only a valid one. Either
   // way it must be for the same name as then (certName), whatever address Docker gives the server. No password is ever
   // sent without that check.
-  const tls = ({ dav, url }) => (!dav?.server ? (dav?.ca ? { ca: dav.ca } : {}) : dav.ca ? { ca: dav.ca, anyName: dav.certName || true }
+  // A calendar on another host of the provider than the address typed (caldav.js, sameProvider) is never one at home.
+  const tls = ({ dav, url }) => (!dav?.server ? { ...(dav?.ca ? { ca: dav.ca } : {}), ...(dav?.address && new URL(url).origin !== new URL(dav.address).origin ? { publicOnly: true } : {}) } : dav.ca ? { ca: dav.ca, anyName: dav.certName || true }
     : dav.certName && /^https:/i.test(url ?? "") ? { anyName: dav.certName } : {});
   // The certificate a server found in Docker had, kept the first time it is used. (certName "": it names nothing usable)
   // Asked with no password. Calendars added before this was kept get it on their next read.
   const certKept = (cert, address) => (cert.trusted ? { certName: new URL(address).hostname.replace(/^\[|\]$/g, "") } : { ca: cert.pem, fingerprint: cert.fingerprint, certName: cert.host ?? "" });
+  // A kept name that no check may ever accept (one with a space, a number address) is looked at once more: it was
+  // kept by an earlier version, from a certificate that names nothing usable.
+  const looked = new Set();
+  const doubtful = (d) => !!d.ca && /^[\d.]+$|:|[^\x21-\x7f]/.test(d.certName ?? "");
   async function pin(u, src) {
-    if (!src.dav?.server || src.dav.certName !== undefined || !/^https:/i.test(src.url ?? "")) return;
-    const cert = await certOf(new URL(src.url).origin + "/", src.dav.ca ? tls(src) : LOCAL);
+    if (!src.dav?.server || !/^https:/i.test(src.url ?? "")) return;
+    const again = doubtful(src.dav) && !looked.has(`${u}:${src.id}`);
+    if (src.dav.certName !== undefined && !again) return;
+    const cert = await certOf(new URL(src.url).origin + "/", src.dav.ca ? { ca: src.dav.ca, anyName: true } : LOCAL);
+    if (again) looked.add(`${u}:${src.id}`);
     const got = src.dav.ca ? { certName: cert.host ?? "" } : certKept(cert, src.url);
     src.dav = { ...src.dav, ...got };
     const all = read(u), saved = all.sources.find((x) => x.id === src.id);
     if (saved?.dav) { Object.assign(saved.dav, got); write(u, all); }
   }
+  // A CalDAV calendar that couldn't be read because of its server's certificate: not the one trusted for it (or no
+  // longer a valid one), or one past its date. (Node's codes, and the phone's words)
+  const certTrouble = (src, e) => {
+    if (src.kind !== "dav" || e?.status || e?.reason) return null;
+    const said = `${e?.code ?? ""} ${e?.message ?? ""}`;
+    return /CERT_HAS_EXPIRED|certificate (has )?expired|CertificateExpired/i.test(said) ? "cert-expired"
+      : /SELF_SIGNED|UNABLE_TO_(VERIFY|GET_ISSUER)|CERT_(SIGNATURE|UNTRUSTED|REJECTED)|INVALID_(CA|PURPOSE)|ALTNAME|trust anchor|CertPath|not verified/i.test(said) ? "cert-changed" : null;
+  };
   const findSrc = (u, id) => { const all = read(u); return { all, src: all.sources.find((s) => s.id === id) }; };
   const newKey = (u, id) => { const secret = crypto.randomBytes(24).toString("base64url"); return { key: `calfeed.${u}.${id}.${secret}`, hash: hash(secret).toString("hex") }; };
 
@@ -691,7 +723,18 @@ export function createCalendar(dir, opts = {}) {
   const unclear = (e) => !e.blocked && (!e.status || e.status === 502 || e.status === 504);
   const unsent = (e) => !!e.blocked || e.reason === "locked"; // (refused here, before anything was sent)
   const missing = (e) => !!e.notFound || e.status === 404 || e.status === 410;
-  const getFile = (src, href) => getObject(request, href, credsOf(src), tls(src));
+  // A server, or something in front of it (a sign-in page, a proxy), can also answer "200" with a page and have done
+  // nothing. So what a file holds is only believed from a calendar, and `odd` is told apart from "not there".
+  const odd = () => new Error("it answered with something that isn't a calendar");
+  async function getFile(src, href, time) {
+    const now = await getObject(request, href, credsOf(src), { ...tls(src), ...time });
+    if (!/^\uFEFF?\s*BEGIN:VCALENDAR/i.test(now.data)) throw odd();
+    return now;
+  }
+  const holds = (data, uid) => parseIcs(data).events.some((x) => x.uid?.trim() === uid?.trim());
+  // The answer to a change that says by itself that it was done: "created", "no content", or the new version and no page.
+  // Any other 2xx is looked after.
+  const proves = (r) => r.status === 201 || r.status === 204 || (!!r.etag && !r.body?.length);
   // A copy of an event whose texts were shown only in part: the parts give way to the whole texts, read where it is
   // (c: { src, ref?, uid, rid }). false when it isn't there any more as it was shown.
   async function wholeTexts(u, c, e) {
@@ -713,35 +756,41 @@ export function createCalendar(dir, opts = {}) {
   }
   // What a file holds now: { etag, data }, { gone: true }, or { error } when that can't be told.
   const look = async (src, href) => {
-    try { return await getObject(request, href, credsOf(src), { ...tls(src), time: 10_000 }); }
+    try { return await getFile(src, href, { time: 10_000 }); }
     catch (e) { return missing(e) ? { gone: true } : { error: e }; }
   };
   // Writes a file (etag: the version it must still be, old: what that holds; null: a new one). With no clear answer it is
-  // asked once more. A server can also do it and still answer with an error, so after any failure the file is read back:
-  // if it holds what was sent, it was done (was: before this). On the error: `there`, what the file holds instead, and `untouched`: this
-  // clearly didn't change it, and can't any more.
+  // asked once more. A server can also do it and still answer with an error, or not do it and answer with a page, so after
+  // any answer that doesn't prove it the file is read back: if it holds what was sent, it was done (was: before this).
+  // On the error: `there`, what the file holds instead, and `untouched`: this clearly didn't change it, and can't any more.
   async function putFile(src, href, text, etag, old = null) {
     const creds = credsOf(src), ask = () => putObject(request, href, text, etag, creds, tls(src));
-    let lost = false;
-    try { return await ask().catch((e) => { if (!unclear(e)) throw e; lost = true; return ask(); }); }
-    catch (e) {
-      const now = unsent(e) ? {} : await look(src, href), has = now.data != null;
-      if (has && sameText(now.data, text)) return { was: !lost };
-      const asItWas = etag === null ? now.gone : has && (etag && now.etag ? sameVersion(now.etag, etag) : old !== null && sameText(now.data, old));
-      throw Object.assign(e, { there: has ? now : null, untouched: unsent(e) || (!lost && !!(asItWas || (e.changed && has))) });
-    }
+    let lost = false, empty = false, e;
+    try {
+      const r = await ask().catch((x) => { if (!unclear(x)) throw x; lost = true; return ask(); });
+      if (proves(r)) return { was: false };
+      empty = !r.body?.length;
+      e = odd();
+    } catch (x) { e = x; }
+    const now = unsent(e) ? {} : await look(src, href), has = now.data != null;
+    if (has && sameText(now.data, text)) return { was: !lost && !!e.status };
+    const asItWas = etag === null ? now.gone : has && old !== null && sameText(now.data, old);
+    // (a bare "OK", and the event is there in words of the server's own)
+    if (empty && has && !asItWas && holds(now.data, parseIcs(text).events[0]?.uid)) return { was: false };
+    throw Object.assign(e, { there: has ? now : null, untouched: unsent(e) || (!lost && !!(asItWas || (e.changed && has))) });
   }
   // Takes a file away, asked and looked after in the same way. On the error: `gone`, it wasn't there to begin with;
-  // `still`: the server clearly refused, and has it.
-  async function dropFile(src, href, etag) {
+  // `still`: the server clearly didn't do it, and has the event (uid).
+  async function dropFile(src, href, etag, uid) {
     const creds = credsOf(src), ask = () => deleteObject(request, href, etag, creds, tls(src));
-    let lost = false;
-    try { await ask().catch((e) => { if (!unclear(e)) throw e; lost = true; return ask(); }); }
-    catch (e) {
-      const now = unsent(e) ? {} : await look(src, href);
-      if (now.gone && (lost || !missing(e))) return;
-      throw Object.assign(e, { gone: !!now.gone, still: !lost && now.data != null });
-    }
+    let lost = false, e;
+    try {
+      if (proves(await ask().catch((x) => { if (!unclear(x)) throw x; lost = true; return ask(); }))) return;
+      e = odd();
+    } catch (x) { e = x; }
+    const now = unsent(e) ? {} : await look(src, href);
+    if (now.gone && (lost || !missing(e))) return;
+    throw Object.assign(e, { gone: !!now.gone, still: !lost && now.data != null && holds(now.data, uid) });
   }
   // A change that failed on the way may have left something: the calendars are read again, on every screen.
   const unsure = (u, ...srcs) => { for (const s of srcs) stale(u, s.id); opts.changed?.(u, "calendar"); };
@@ -771,10 +820,10 @@ export function createCalendar(dir, opts = {}) {
       catch (e2) { fail(e2, "maybe"); }
     }
     const copy = await look(to, there);
-    if (copy.data == null || !parseIcs(copy.data).events.some((x) => x.uid === out.uid)) fail(copy.error ?? new Error("the new calendar doesn't show it"), "maybe");
-    try { await dropFile(from, href, etag); }
+    if (copy.data == null || !holds(copy.data, out.uid)) fail(copy.error ?? new Error("the new calendar doesn't show it"), "maybe");
+    try { await dropFile(from, href, etag, out.uid); }
     catch (e) {
-      if (!e.gone) fail(e, e.still && await dropFile(to, there, null).then(() => true, (x) => x.gone) ? "old" : "both");
+      if (!e.gone) fail(e, e.still && await dropFile(to, there, null, out.uid).then(() => true, (x) => x.gone) ? "old" : "both");
     }
     halfMoved.delete(k);
   }
@@ -800,7 +849,7 @@ export function createCalendar(dir, opts = {}) {
         if (!e.changed || e.uid || name === names[1]) throw e;
         // (it can't be read, though the server answers: taken for the event itself, as nothing says otherwise)
         const there = e.there ?? await getFile(src, href).catch((x) => { if (unclear(x)) throw x; return null; });
-        if (!there || parseIcs(there.data).events.some((x) => x.uid === uid)) throw e;
+        if (!there || holds(there.data, uid)) throw e;
       }
     }
   }
@@ -846,12 +895,8 @@ export function createCalendar(dir, opts = {}) {
       if (!base) return send(res, 404, { error: "unreachable" });
       // Guessing passwords through here is slowed down: 5 wrong ones a minute, per person, server and calendar user name.
       // A good sign-in only takes back its own try, so it never frees guesses made at another account.
-      const k = `${req.user.id}:${server}:${String(b.user ?? "").slice(0, 200)}`;
-      const misses = (failedLogins.get(k) ?? []).filter((at) => Date.now() - at < 60_000);
-      if (b.user && misses.length >= 5) return send(res, 429, { error: "too-many", wait: Math.ceil((misses[0] + 60_000 - Date.now()) / 1000) });
-      // Each try counts as a miss before it is sent, so many sent at once can't all get past the check above.
-      const at = Date.now();
-      if (b.user) failedLogins.set(k, [...misses, at]);
+      const guess = b.user ? tryLogin(req.user.id, server, b.user) : { take() {} };
+      if (guess.wait) return send(res, 429, { error: "too-many", wait: guess.wait });
       const creds = b.user ? { user: String(b.user).slice(0, 200), pass: String(b.pass ?? "").slice(0, 500) } : savedLogin(req.user.id, server, base);
       // a server by address with a certificate that isn't trusted as it is: nothing is sent until the person trusts it
       let how = {};
@@ -862,16 +907,8 @@ export function createCalendar(dir, opts = {}) {
         if (cert && !cert.trusted && !kept && b.trust !== cert.fingerprint) return send(res, 409, { error: "cert", fingerprint: cert.fingerprint, name: cert.name, why: cert.why });
         how = cert && !cert.trusted ? { ca: cert.pem, ...(address ? {} : { anyName: cert.host || true }) } : {};
       }
-      const take = () => { const now = failedLogins.get(k); if (b.user && now?.includes(at)) now.splice(now.indexOf(at), 1); };
-      try { send(res, 200, { calendars: (await listCalendars(request, base, creds, how)).slice(0, 50) }); take(); }
-      // 422, not 401: a 401 would read as this person being signed out of Calendar.
-      catch (e) {
-        if (!e.login && !e.status) take();
-        // it answered, but not as a calendar server does (a 405 or 502 from a proxy in front of it): its answer, not
-        // "isn't answering"; it didn't answer: why not (refused, timed out, name not found, certificate)
-        const error = e.login ? "login" : e.blocked ? "blocked" : e.status === 404 || e.elsewhere ? "not-caldav" : e.status ? "answered" : "unreachable";
-        send(res, e.login ? 422 : 502, { error, ...(error === "answered" ? { status: e.status } : error === "unreachable" ? { detail: netWhy(e) } : {}) });
-      }
+      try { send(res, 200, { calendars: (await listCalendars(request, base, creds, how)).slice(0, 50) }); guess.take(); }
+      catch (e) { if (!e.login && !e.status) guess.take(); notListed(res, send, e); }
     },
     // Add a calendar. { kind, name, color, url } (+ dav: { server, url, user, pass } | key for Priore).
     // A feed's key is shown this once; only its hash is kept.
@@ -887,7 +924,8 @@ export function createCalendar(dir, opts = {}) {
         const base = address ?? where.get(String(b.dav?.server ?? ""));
         let cal;
         try { cal = new URL(String(b.dav?.url ?? "")); } catch { return send(res, 400, { error: "address" }); }
-        if (!base || cal.origin !== new URL(base).origin) return send(res, 400, { error: "address" });
+        const moved = !!base && cal.origin !== new URL(base).origin; // on another host of the same provider (iCloud)
+        if (!base || (moved && !(address && sameProvider(base, cal.href)))) return send(res, 400, { error: "address" });
         if (all.sources.some((x) => x.kind === "dav" && x.url === cal.href)) return send(res, 409, { error: "exists" });
         const login = b.dav.user ? { user: str(b.dav.user, 200), pass: str(b.dav.pass, 500) } : savedLogin(u, address ? `addr:${address}` : b.dav.server, base) ?? {};
         // its certificate, when the person trusted one: checked again now, and kept to check it against from now on
@@ -900,6 +938,16 @@ export function createCalendar(dir, opts = {}) {
             trust = { ca: cert.pem, fingerprint: cert.fingerprint };
           }
           if (cert && !address) trust = certKept(cert, base);
+        }
+        // the sign-in goes to that host only when the server it was given for, signed in to, names the calendar itself
+        if (moved) {
+          const server = `addr:${address}`, guess = b.dav.user ? tryLogin(u, server, b.dav.user) : { take() {} };
+          if (guess.wait) return send(res, 429, { error: "slow", wait: guess.wait });
+          try {
+            const there = (await listCalendars(request, base, login, trust.ca ? { ca: trust.ca } : {})).some((x) => x.url === cal.href);
+            guess.take();
+            if (!there) return send(res, 400, { error: "address" });
+          } catch (e) { if (!e.login && !e.status) guess.take(); return notListed(res, send, e); }
         }
         Object.assign(s, { url: cal.href, dav: { ...(address ? { address } : { server: String(b.dav.server) }), user: login.user ?? null, pass: login.pass ?? null, ...trust } });
       } else if (s.kind === "ics") {
@@ -958,6 +1006,42 @@ export function createCalendar(dir, opts = {}) {
       write(req.user.id, all);
       forget(req.user.id, src.id);
       send(res, 200, { source: shown(src, req.user.id) });
+    },
+    // A calendar whose server's certificate changed: the new one, trusted in its place. ?id=, { trust: its fingerprint }.
+    // Without trust, or with another one's, the answer is the question (409 cert), as when adding. No password is sent.
+    // It holds for the person's other calendars there that had the same one: { ids: those that can be read again }.
+    "POST /api/calendar/sources/cert": async (req, res, url, send) => {
+      const b = await bodyJson(req, 10_000), u = req.user.id;
+      const { src } = findSrc(u, url.searchParams.get("id"));
+      if (src?.kind !== "dav" || !/^https:/i.test(src.url)) return send(res, 404, { error: "not-found" });
+      const at = new URL(src.url);
+      if (src.dav.server) { // (Docker may have given it another address since)
+        await servers(src.dav.server);
+        const now = where.get(src.dav.server);
+        if (now?.startsWith("https:")) at.host = new URL(now).host;
+      }
+      const base = at.origin + "/", old = src.dav;
+      const answers = (dav) => request(base, { method: "PROPFIND", headers: { depth: "0" }, ...tls({ dav, url: at.href }), noBody: true, hops: 0, time: sourceMs });
+      let got = null;
+      try {
+        // (it may be right again: then there is nothing to ask)
+        if (!(await answers(old).then(() => true, (e) => { if (!certTrouble(src, e)) throw e; return false; }))) {
+          const cert = await certOf(base);
+          if (!cert.trusted && b.trust !== cert.fingerprint) return send(res, 409, { error: "cert", fingerprint: cert.fingerprint, name: cert.name, why: cert.why });
+          got = old.server ? certKept(cert, base) : cert.trusted ? {} : { ca: cert.pem, fingerprint: cert.fingerprint };
+          await answers({ ...old, ca: undefined, fingerprint: undefined, certName: undefined, ...got });
+        }
+      } catch (e) { return send(res, 502, { error: e.blocked ? "blocked" : "unreachable", detail: netWhy(e) }); }
+      const all = read(u), ids = [];
+      for (const s of all.sources) {
+        if (s.kind !== "dav" || s.dav.server !== old.server || s.dav.address !== old.address || s.dav.ca !== old.ca || s.dav.certName !== old.certName || new URL(s.url).origin !== new URL(src.url).origin) continue;
+        if (got) { const { ca, fingerprint, certName, ...rest } = s.dav; s.dav = { ...rest, ...got }; }
+        ids.push(s.id);
+      }
+      if (got) write(u, all);
+      for (const id of ids) { forget(u, id); problems.delete(`${u}:${id}`); }
+      opts.changed?.(u, "calendar");
+      send(res, 200, { ids });
     },
     // An .ics file's events as a calendar of their own (R), named after the file: { name, ics } → { source, count }.
     "POST /api/calendar/upload": async (req, res, url, send) => {
@@ -1152,7 +1236,7 @@ export function createCalendar(dir, opts = {}) {
           catch (e) { if (e.changed) existed++; else if (e.login) stop = e; else failed++; }
         }));
       }
-      if (stop && !added) return send(res, 422, { error: "login" });
+      if (stop && !added) return send(res, 422, { error: stop.reason === "locked" ? "locked" : "login" });
       done(u, src, res, send, { added, existed, failed, total, skipped: total - list.length });
     },
     // Change an event: { src, ref: { href, etag }, uid?, rid?, scope?, repeat?, tz?, ...what it says } (icsEdit.js changeEvent).
@@ -1191,7 +1275,7 @@ export function createCalendar(dir, opts = {}) {
             .catch((err) => { throw err.untouched ? err : Object.assign(err, { at: "twice" }); });
           try { await putFile(src, href, out.text, etag, now.data); }
           catch (err) {
-            const undone = !next || (err.untouched && await dropFile(src, next, null).then(() => true, (x) => x.gone));
+            const undone = !next || (err.untouched && await dropFile(src, next, null, out.next.uid).then(() => true, (x) => x.gone));
             throw undone ? err : Object.assign(err, { at: "twice" });
           }
         } catch (err) { unsure(u, src); throw err; }

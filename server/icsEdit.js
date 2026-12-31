@@ -496,6 +496,8 @@ export function changeEvent(text, o) {
     const until = r?.UNTIL ? parseUntil(r.UNTIL, first) : null;
     const ended = !r || (count !== null && count <= 0) || (until && until.at + (until.allDay ? DAY - 1 : 0) < ridAt(o.rid));
     if (!ended && !keysOf({ ...master.ev, rdates: [] }, ridAt(o.rid) - 1, ridAt(o.rid) + 1).some((k) => sameKey(k, o.rid))) throw bad("not one of the rule's times", "repeats");
+    // (over by then, and not an extra date either: it was changed since it was shown, e.g. by a first try at this)
+    if (ended && !opened && !master.ev.rdates.some((d) => sameKey(keyOf(d), o.rid))) throw Object.assign(new Error("that time isn't there any more"), { status: 412, changed: true });
     // (named after the file it comes from, so trying again after a failure doesn't make another one)
     const newUid = `${crypto.createHash("sha256").update(`${uid}\n${o.rid}\n${text}`).digest("hex").slice(0, 32)}@calendar-app`;
     const go = mine.filter((b) => b !== master && later(b, o.rid));

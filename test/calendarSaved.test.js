@@ -38,6 +38,8 @@ test("without the secret key a calendar says so, its password is never sent, and
       const r = await cal.events("me", at, at + 86400e3);
       assert.deepEqual(r.failed.map((x) => [x.id, x.error]).sort(), [["a", "locked"], ["b", "locked"]]);
       assert.equal((await ask(cal, "PATCH /api/calendar/sources", { color: 5 }, "?id=a")).code, 200);
+      const ics = ["BEGIN:VCALENDAR", "BEGIN:VEVENT", "UID:n", "DTSTART:20270105T090000Z", "SUMMARY:N", "END:VEVENT", "END:VCALENDAR"].join("\r\n");
+      assert.deepEqual(await ask(cal, "POST /api/calendar/import", { src: "a", ics }), { code: 422, data: { error: "locked" } });
     });
     assert.deepEqual(asked, []);
     const kept = JSON.parse(fs.readFileSync(f, "utf8")).sources;

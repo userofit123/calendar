@@ -4,8 +4,18 @@ Everything here is in Settings → Calendars.
 
 ## CalDAV: read and edit
 
-Radicale, Baïkal, Nextcloud and other CalDAV servers. Type the server's address, then your name and password for it, and
+Radicale, Baïkal, Nextcloud, iCloud and other CalDAV servers. Type the server's address, then your name and password for it, and
 pick the calendars to add. Servers running in Docker beside Calendar can [show up by themselves](server.md#find-caldav-servers-in-docker).
+
+The address to type, where it isn't just the server's name:
+
+- **iCloud:** `https://caldav.icloud.com`, with your Apple Account's email and an **app-specific password**, which you make at
+  account.apple.com under Sign-In and Security. Your usual password doesn't work.
+- **Nextcloud:** `https://cloud.example/remote.php/dav`
+- **Baïkal:** `https://baikal.example/dav.php`
+
+If your server uses its own certificate, Calendar shows its fingerprint and asks before trusting it, and asks again when the
+certificate changes.
 
 New events go to your default calendar, which you choose under the list.
 

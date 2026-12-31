@@ -127,18 +127,22 @@ export function guard({ dockerHost = process.env.DOCKER_HOST, lookup = dns.looku
     });
   };
 
+  // Whether a certificate is for this name: nothing when it is, else what is wrong with it. What a server sends can't
+  // make it throw: it runs inside the connection, where nothing would catch it.
+  const identity = (name, cert) => { try { return tls.checkServerIdentity(name, cert); } catch (e) { return e instanceof Error ? e : new Error("its certificate can't be read"); } };
   // The certificate an https server showed: whether it is trusted as it is, and the top of the chain it sent (what
   // a person can choose to trust: a home server's own root or intermediate lasts, its leaf is renewed often).
   function peerCert(sock) {
     if (!sock?.getPeerCertificate) return null;
     let c = sock.getPeerCertificate(true);
     if (!c?.raw) return null;
-    // the name it is for: its first one, or the old kind (CN) when it lists none
-    const host = (/(?:DNS|IP Address):([^,\s"]+)/.exec(c.subjectaltname ?? "")?.[1] ?? c.subject?.CN ?? "").replace(/^\*\./, "any.") || null;
+    // the name it is for: the first of its names (or the old kind, CN) that a check accepts; "" when it has none
+    const leaf = c, listed = [...String(c.subjectaltname ?? "").matchAll(/(?:DNS|IP Address):([^,\s"]+)/g)].map((m) => m[1]);
+    const host = [...listed, ...[].concat(c.subject?.CN ?? [])].map((n) => n.replace(/^\*\./, "any.")).find((n) => n && !identity(n, leaf)) ?? "";
     for (let i = 0; i < 8 && c.issuerCertificate && c.issuerCertificate !== c && c.issuerCertificate.raw; i++) c = c.issuerCertificate;
     const pem = `-----BEGIN CERTIFICATE-----\n${c.raw.toString("base64").match(/.{1,64}/g).join("\n")}\n-----END CERTIFICATE-----\n`;
     return { trusted: !!sock.authorized, why: sock.authorizationError ? String(sock.authorizationError) : null, pem,
-      fingerprint: c.fingerprint256, host, name: c.subject?.CN ?? c.subject?.O ?? "" };
+      fingerprint: c.fingerprint256, host, name: String([].concat(c.subject?.CN ?? c.subject?.O ?? "")[0]) };
   }
   // One request: { status, url, headers, body (a Buffer) }; a redirect comes back as it is (with headers.location).
   function once(u, o, deadline, pub) {
@@ -156,11 +160,13 @@ export function guard({ dockerHost = process.env.DOCKER_HOST, lookup = dns.looku
         // anyName: a server found in Docker is reached by an address Docker gave (an IP, a container name) that its
         // certificate doesn't name; the certificate itself is still checked, and that it is for the name given here
         // (true, only with ca: whatever name)
-        ...(o.anyName && !o.insecure ? { checkServerIdentity: (h, cert) => (typeof o.anyName === "string" ? tls.checkServerIdentity(o.anyName, cert) : o.ca ? undefined : tls.checkServerIdentity(h, cert)) } : {}),
+        checkServerIdentity: (h, cert) => (o.anyName && !o.insecure && typeof o.anyName !== "string" && o.ca ? undefined : identity(typeof o.anyName === "string" && !o.insecure ? o.anyName : h, cert)),
         // reading the certificate needs a connection of its own (a reused or resumed one may not show it)
         ...(o.peer ? { agent: false } : {}) }, (res) => {
         const status = res.statusCode;
-        const out = { status, url: u.href, headers: res.headers, ...(o.peer ? { cert: peerCert(res.socket) } : {}) };
+        let cert = null;
+        if (o.peer) { try { cert = peerCert(res.socket); } catch { return fail(new Error("its certificate can't be read")); } }
+        const out = { status, url: u.href, headers: res.headers, ...(o.peer ? { cert } : {}) };
         if ((status >= 300 && status < 400 && res.headers.location) || o.noBody || o.method === "HEAD") {
           res.resume(); req.destroy();
           return finish({ ...out, body: Buffer.alloc(0) });

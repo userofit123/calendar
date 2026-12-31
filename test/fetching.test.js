@@ -10,10 +10,11 @@ import tls from "node:tls";
 import { spawnSync } from "node:child_process";
 import { Readable } from "node:stream";
 import { createCalendar, feedToIcs } from "../server/calendar.js";
+import { sameProvider } from "../server/caldav.js";
 import { guard } from "../server/net.js";
 import { createGeo } from "../server/geo.js";
 import { makePrivate } from "../server/private.js";
-import { problemText } from "../src/lib/calendar.js";
+import { problemText, failedText } from "../src/lib/calendar.js";
 
 const DAY = 86400_000;
 const lookup = (h, o, cb) => cb(Object.assign(new Error("no"), { code: "ENOTFOUND" }));
@@ -23,12 +24,12 @@ const event = (uid, at, more = "") => `BEGIN:VEVENT\r\nUID:${uid}\r\nDTSTART:${s
 const ics = (...events) => `BEGIN:VCALENDAR\r\nVERSION:2.0\r\n${events.join("")}END:VCALENDAR\r\n`;
 const xmlOf = (files) => `<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">${files.map(([p, d]) => `<d:response><d:href>${p}</d:href><d:propstat><d:prop><d:getetag>"1"</d:getetag><c:calendar-data>${d}</c:calendar-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>`).join("")}</d:multistatus>`;
 
-async function serve(handler, secure = null) {
+async function serve(handler, secure = null, port = 0) {
   const seen = [];
   const on = (q, res) => { let b = ""; q.on("data", (d) => (b += d)); q.on("end", () => { seen.push({ method: q.method, url: q.url, auth: q.headers.authorization ?? null }); handler(q, res, b); }); };
   const srv = secure ? https.createServer(secure, on) : http.createServer(on);
   const listen = (port = 0) => new Promise((r) => srv.listen(port, "127.0.0.1", r));
-  await listen();
+  await listen(port);
   return { seen, port: srv.address().port, base: `http${secure ? "s" : ""}://127.0.0.1:${srv.address().port}`, close: () => new Promise((r) => { srv.close(r); srv.closeAllConnections(); }) };
 }
 // A person's calendar with these sources, in a folder of its own.
@@ -324,3 +325,159 @@ test("months looked at are kept up to a limit, the last used longest, and given 
     });
   } finally { await s.close(); }
 });
+
+// ---- Certificates of home servers, and providers that keep calendars on another host ----
+const hasSsl = spawnSync("openssl", ["version"]).status === 0;
+let made = 0;
+function certificate(dir, subject, names = null) {
+  const n = `s${made++}`;
+  const r = spawnSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", `${n}.key`, "-out", `${n}.pem`, "-days", "2", "-subj", subject, ...(names ? ["-addext", `subjectAltName=${names}`] : [])], { cwd: dir, stdio: "ignore" });
+  if (r.status !== 0) throw new Error("openssl");
+  return { key: fs.readFileSync(path.join(dir, `${n}.key`)), cert: fs.readFileSync(path.join(dir, `${n}.pem`)) };
+}
+const withKeys = async (work) => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cal-keys-")); try { await work(dir); } finally { fs.rmSync(dir, { recursive: true, force: true }); } };
+const oneEvent = (q, res) => { res.writeHead(207); res.end(xmlOf([["/cal/1.ics", ics(event("Mine", Date.now() + DAY))]])); };
+const inDocker = (base) => dav(base, { address: undefined, server: "radicale" });
+
+test("a certificate with two names of the old kind is read, and stops nothing", { skip: !hasSsl }, () => withKeys(async (keys) => {
+  const s = await serve(oneEvent, certificate(keys, "/CN=a.internal/CN=b.internal"));
+  try {
+    const { request } = guard({ dockerHost: "", lookup });
+    const { cert } = await request(s.base, { insecure: true, peer: true, noBody: true });
+    assert.deepEqual([cert.host, typeof cert.name, cert.trusted], ["a.internal", "string", false]);
+  } finally { await s.close(); }
+}));
+
+test("a home server's certificate that names nothing usable: its calendar is read, also one kept by an earlier version", { skip: !hasSsl }, () => withKeys(async (keys) => {
+  for (const subject of ["/CN=My Radicale", "/CN=172.18.0.5", "/O=Home"]) {
+    const c = certificate(keys, subject), s = await serve(oneEvent, c);
+    try {
+      await withCalendar([inDocker(s.base)], {}, async ({ look, saved }) => {
+        assert.deepEqual([names(await look()), (await look(Date.now() + 200 * DAY, Date.now() + 210 * DAY)).failed], [["Mine"], []], subject);
+        assert.equal(saved()[0].dav.certName, "");
+      });
+      if (subject.includes("CN")) await withCalendar([dav(s.base, { address: undefined, server: "radicale", ca: c.cert.toString(), fingerprint: "x", certName: subject.slice(4) })], {}, async ({ look, saved }) => {
+        assert.deepEqual(names(await look()), ["Mine"], subject);
+        assert.equal(saved()[0].dav.certName, "");
+      });
+    } finally { await s.close(); }
+  }
+}));
+
+test("the certificate kept is the server's own, not that of an address it leads to", { skip: !hasSsl }, () => withKeys(async (keys) => {
+  const other = await serve(oneEvent, certificate(keys, "/CN=other.internal", "DNS:other.internal")), plain = await serve(oneEvent);
+  try {
+    for (const to of [other.base, plain.base]) {
+      const s = await serve((q, res) => { if (q.url !== "/") return oneEvent(q, res); res.writeHead(302, { location: `${to}/` }); res.end(); }, certificate(keys, "/CN=cal.internal", "DNS:cal.internal"));
+      try {
+        await withCalendar([inDocker(s.base)], {}, async ({ look, saved }) => {
+          assert.deepEqual(names(await look()), ["Mine"]);
+          assert.equal(saved()[0].dav.certName, "cal.internal");
+        });
+      } finally { await s.close(); }
+    }
+    assert.equal(other.seen.length + plain.seen.length, 0);
+  } finally { await other.close(); await plain.close(); }
+}));
+
+for (const how of ["found in Docker", "added by its address"]) {
+  test(`a changed certificate is said, and trusted in place after the question: a server ${how}`, { skip: !hasSsl }, () => withKeys(async (keys) => {
+    const first = certificate(keys, "/CN=cal.internal", "DNS:cal.internal,IP:127.0.0.1"), next = certificate(keys, "/CN=cal.internal", "DNS:cal.internal,IP:127.0.0.1");
+    let s = await serve(oneEvent, first);
+    const later = [Date.now() + 200 * DAY, Date.now() + 210 * DAY]; // (days not read yet)
+    const port = s.port, kept = how === "found in Docker" ? { address: undefined, server: "radicale" } : { ca: first.cert.toString(), fingerprint: "old" };
+    const both = [dav(s.base, kept), { ...dav(s.base, kept), id: "e", url: s.base + "/cal/two/" }];
+    try {
+      await withCalendar(both, {}, async ({ call, look, saved }) => {
+        assert.deepEqual((await look()).failed, []);
+        await s.close();
+        s = await serve(oneEvent, next, port);
+        const r = await look(...later, { fresh: true });
+        assert.deepEqual(r.failed.map((f) => f.error), ["cert-changed", "cert-changed"]);
+        assert.match(problemText(r.failed[0], {}).title, /certificate changed/);
+        const route = "POST /api/calendar/sources/cert", before = saved();
+        const asked = await call(route, {}, "?id=d");
+        assert.deepEqual([asked.status, asked.body.error], [409, "cert"]);
+        assert.equal((await call(route, { trust: "another" }, "?id=d")).status, 409);
+        assert.deepEqual(saved(), before, "nothing is kept without a yes");
+        assert.ok(!s.seen.some((x) => x.auth), "no password before that");
+        const yes = await call(route, { trust: asked.body.fingerprint }, "?id=d");
+        assert.deepEqual([yes.status, yes.body.ids], [200, ["d", "e"]]);
+        const again = await look(...later, { fresh: true });
+        assert.deepEqual([again.failed, again.sources.map((x) => x.problem)], [[], [undefined, undefined]]);
+        assert.ok(s.seen.some((x) => x.auth));
+      });
+    } finally { await s.close(); }
+  }));
+}
+
+test("import: an event whose id has a space before it is there already the second time", async () => {
+  const files = new Map();
+  const s = await serve((q, res, body) => {
+    if (q.method === "PUT") { if (files.has(q.url)) { res.writeHead(412); return res.end(); } files.set(q.url, body); res.writeHead(201); return res.end(); }
+    if (q.method === "GET") { res.writeHead(files.has(q.url) ? 200 : 404); return res.end(files.get(q.url) ?? ""); }
+    res.writeHead(207); res.end(xmlOf([...files]));
+  });
+  try {
+    await withCalendar([dav(s.base)], {}, async ({ call }) => {
+      const text = ics(event(" lead", Date.now() + DAY)), put = async () => { const { added, existed } = (await call("POST /api/calendar/import", { src: "d", ics: text })).body; return [added, existed, files.size]; };
+      assert.deepEqual(await put(), [1, 0, 1]);
+      for (const [k, v] of files) files.set(k, v.replace("SUMMARY:", "SUMMARY:changed ")); // (changed on the server since)
+      assert.deepEqual(await put(), [0, 1, 1]);
+    });
+  } finally { await s.close(); }
+});
+
+test("calendars that couldn't be read and ones shown in part are said apart", () => {
+  const a = { name: "A", error: "timeout" }, b = { name: "B", error: "too-big", part: true };
+  assert.equal(failedText([a]), "Couldn't read A.");
+  assert.equal(failedText([b]), "Only part of B is shown.");
+  assert.equal(failedText([a, b, { ...b, name: "C" }]), "Couldn't read A. Only parts of B, C are shown.");
+});
+
+test("a sign-in goes on only to a host of the same provider", () => {
+  const icloud = "https://caldav.icloud.com/";
+  for (const [base, url, ok] of [[icloud, "https://p42-caldav.icloud.com:443/1/", true], ["https://example.org/", "https://dav.example.org/", true],
+    [icloud, "http://p42-caldav.icloud.com/", false], [icloud, "https://p42-caldav.icloud.com:8443/", false], [icloud, "https://icloud.com.example/", false], [icloud, "https://xicloud.com/", false],
+    ["https://a.example.org/", "https://b.example.org/", false], ["https://xexample.org/", "https://example.org/", false], ["http://caldav.icloud.com/", "https://p42-caldav.icloud.com/", false]]) assert.equal(sameProvider(base, url), ok, `${base} ${url}`);
+});
+
+test("iCloud's way: the calendars are on another host than the sign-in, listed, added, read, and nothing else gets the password", { skip: !hasSsl || !tls.setDefaultCACertificates }, () => withKeys(async (keys) => {
+  const trusted = tls.getCACertificates("default"), sign = certificate(keys, "/CN=caldav.icloud.com", "DNS:caldav.icloud.com"), hold = certificate(keys, "/CN=p42-caldav.icloud.com", "DNS:p42-caldav.icloud.com");
+  const xml = (href, prop) => `<multistatus xmlns="DAV:"><response><href>${href}</href><propstat><prop>${prop}</prop><status>HTTP/1.1 200 OK</status></propstat></response></multistatus>`;
+  const asks = (q, res) => { if (q.headers.authorization) return true; res.writeHead(401); res.end(); };
+  let home = "https://p42-caldav.icloud.com:443/1/calendars/";
+  const one = await serve((q, res, b) => { if (!asks(q, res)) return; res.writeHead(207);
+    res.end(/current-user-principal/.test(b) ? xml("/", "<current-user-principal><href>/1/principal/</href></current-user-principal>") : xml("/1/principal/", `<calendar-home-set xmlns="urn:ietf:params:xml:ns:caldav"><href xmlns="DAV:">${home}</href></calendar-home-set>`)); }, sign);
+  const two = await serve((q, res, b) => { if (!asks(q, res)) return; res.writeHead(207);
+    res.end(q.method === "REPORT" ? xmlOf([["/1/calendars/home/1.ics", ics(event("Mine", Date.now() + DAY))]]) : xml("/1/calendars/home/", '<resourcetype><collection/><calendar xmlns="urn:ietf:params:xml:ns:caldav"/></resourcetype><displayname>Home</displayname>')); }, hold);
+  const ports = { "caldav.icloud.com": one.port, "p42-caldav.icloud.com": two.port }, ips = { "caldav.icloud.com": "93.184.216.34", "p42-caldav.icloud.com": "93.184.216.35" };
+  const find = (h, o, cb) => (ips[h] ? cb(null, [{ address: ips[h], family: 4 }]) : lookup(h, o, cb));
+  // (the two names are sent to the servers here, after the guard has looked at their addresses)
+  const real = https.request;
+  https.request = (u, o, cb) => real(u, { ...o, agent: false, port: ports[u.hostname], lookup: (h, oo, done) => o.lookup(h, oo, (e) => (e ? done(e) : oo.all ? done(null, [{ address: "127.0.0.1", family: 4 }]) : done(null, "127.0.0.1", 4))) }, cb);
+  tls.setDefaultCACertificates([...trusted, sign.cert.toString(), hold.cert.toString()]);
+  const login = { address: "https://caldav.icloud.com/", user: "demo", pass: "pw" }, browse = (call) => call("POST /api/calendar/browse", login);
+  const add = (call, url) => call("POST /api/calendar/sources", { kind: "dav", name: "Home", dav: { ...login, url } });
+  try {
+    await withCalendar([], { lookup: find }, async ({ call, look, saved }) => {
+      const r = await browse(call);
+      assert.deepEqual(r.body.calendars?.map((c) => c.url), ["https://p42-caldav.icloud.com/1/calendars/home/"]);
+      assert.equal((await add(call, "https://p42-caldav.icloud.com/1/calendars/other/")).status, 400, "one that server didn't name");
+      assert.equal((await add(call, r.body.calendars[0].url)).status, 200);
+      assert.deepEqual(names(await look()), ["Mine"]);
+      assert.equal(saved().length, 1);
+      // the same name, now at home: not asked
+      ips["p42-caldav.icloud.com"] = "192.168.1.5"; two.seen.length = 0;
+      assert.equal((await browse(call)).body.error, "blocked");
+      assert.deepEqual((await look(Date.now() + 200 * DAY, Date.now() + 210 * DAY, { fresh: true })).failed.map((f) => f.error), ["blocked"]);
+      ips["p42-caldav.icloud.com"] = "93.184.216.35";
+      for (home of ["http://p42-caldav.icloud.com/1/calendars/", "https://p42-caldav.example.org/1/calendars/"]) assert.equal((await browse(call)).body.error, "not-caldav", home);
+      // without a valid certificate there
+      home = "https://p42-caldav.icloud.com/1/calendars/";
+      tls.setDefaultCACertificates([...trusted, sign.cert.toString()]);
+      assert.equal((await browse(call)).body.error, "unreachable");
+      assert.equal(two.seen.length, 0);
+    });
+  } finally { https.request = real; tls.setDefaultCACertificates(trusted); await one.close(); await two.close(); }
+}));

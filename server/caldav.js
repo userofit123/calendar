@@ -142,15 +142,38 @@ export async function probe(request, url, opts = {}) {
   catch (e) { if (e.login) return "login"; throw e; }
 }
 
+// Providers that keep each account's calendars on another host than the one people sign in to.
+const PROVIDERS = ["icloud.com"];
+// Whether `url` is the same provider's as `base`, so a sign-in given for one may go to the other when that server says
+// so: both https on the usual port, and a host under the one typed, or both hosts of one of the providers above.
+export function sameProvider(base, url) {
+  try {
+    const a = new URL(base), b = new URL(url), of = (h, d) => h.endsWith(`.${d}`);
+    if ([a, b].some((u) => u.protocol !== "https:" || u.port || u.username || u.password)) return false;
+    return of(b.hostname, a.hostname) || PROVIDERS.some((d) => of(a.hostname, d) && of(b.hostname, d));
+  } catch { return false; }
+}
+
 // The person's calendars on the server at `base`: principal → calendar home → its calendars.
+// Signed in over https with a certificate valid as it is, that server may name another host of the same provider for
+// the principal or the home; that one is then only asked at a public address, and also needs a valid certificate.
 export async function listCalendars(request, base, creds, opts = {}) {
-  const origin = new URL(base).origin;
+  let origin = new URL(base).origin;
+  const named = (href, from) => {
+    const url = new URL(href, from).href, next = new URL(url).origin;
+    if (next !== origin) {
+      if (!creds?.user || opts.ca || opts.anyName || opts.insecure || !sameProvider(base, url)) throw elsewhere();
+      origin = next;
+      opts = { ...opts, publicOnly: true };
+    }
+    return url;
+  };
   const first = await dav(request, base, "PROPFIND", PRINCIPAL, 0, creds, opts, origin);
   const principal = first.responses.find((r) => r.principal)?.principal;
-  const pUrl = principal ? new URL(principal, first.url).href : first.url;
+  const pUrl = principal ? named(principal, first.url) : first.url;
   const second = await dav(request, pUrl, "PROPFIND", HOME, 0, creds, opts, origin);
   const home = second.responses.find((r) => r.home)?.home;
-  const hUrl = home ? new URL(home, second.url).href : pUrl;
+  const hUrl = home ? named(home, second.url) : pUrl;
   const list = await dav(request, hUrl, "PROPFIND", LIST, 1, creds, opts, origin);
   // Nor are calendars listed somewhere else.
   return calendarsIn(list.responses, list.url).filter((c) => new URL(c.url).origin === origin);
@@ -223,7 +246,7 @@ async function one(request, url, method, body, headers, creds, opts) {
   if (r.status === 412) throw Object.assign(new Error("it changed"), { status: 412, changed: true });
   if (r.status === 404 || r.status === 410) throw Object.assign(new Error("not there"), { status: r.status, notFound: true });
   if (r.status < 200 || r.status >= 300) throw Object.assign(new Error(`answered ${r.status}`), { status: r.status });
-  return { etag: r.headers?.etag ?? null, body: r.body };
+  return { status: r.status, etag: r.headers?.etag ?? null, body: r.body };
 }
 export async function getObject(request, url, creds, opts = {}) {
   // (not compressed: a proxy that does changes the version mark along with it)
