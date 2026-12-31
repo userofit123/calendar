@@ -40,6 +40,7 @@
       "local-server.js",
       "server-process.js",
       "write-whole.js",
+      "hand-over.js",
       "linux-install.js",
       "where.js",
       "icon.png",

@@ -9,6 +9,7 @@ const { spawn } = require("child_process");
 const { localServer } = require("./local-server.js");
 const linuxInstall = require("./linux-install.js");
 const writeWhole = require("./write-whole.js");
+const handOver = require("./hand-over.js");
 const { where } = require("./where.js");
 
 const NAME = "Calendar";
@@ -340,9 +341,13 @@ ipcMain.handle("update-download", async (e) => {
 // could hold it (the one-window lock, so the new one isn't turned away as a second copy; the icon by the clock) and,
 // once the installer has run, leaves for sure. If the install can't run (the system's password prompt was closed, the
 // file is gone), it says why and stays as it was.
-ipcMain.handle("update-install", async (e) => {
+let installing = null; // (pressed twice, in the page and the icon's menu: one install)
+ipcMain.handle("update-install", (e) => {
   const u = fromApp(e) ? getUpdater() : null;
   if (!u) return { ok: false, error: "This copy of Calendar can't update itself." };
+  return (installing ??= installUpdate(u).finally(() => { installing = null; }));
+});
+async function installUpdate(u) {
   // Linux .rpm or .deb: installed here, like the person's other apps (R): the system's password prompt, the package
   // manager, then the new version starts. A closed prompt changes nothing (the update stays ready); only a real failure
   // hands the file to the system's software installer, saying why.
@@ -352,12 +357,10 @@ ipcMain.handle("update-install", async (e) => {
     const r = await linuxInstall.install(pkg, { log: updateLog });
     if (!r.ok) local.hold(false);
     if (r.ok) {
-      await local.stop();
       updateLog("installed, starting the new version");
       quitting = true;
-      app.releaseSingleInstanceLock();
       setTray(false);
-      startAnew(process.argv.slice(1));
+      await handOver({ app, local, install: () => startAnew(process.argv.slice(1)) });
       setTimeout(() => { for (const w of BrowserWindow.getAllWindows()) w.destroy(); app.exit(0); }, 100);
       return { ok: true };
     }
@@ -368,29 +371,28 @@ ipcMain.handle("update-install", async (e) => {
     if (!opened) { updateLog(`handed to the software installer: ${pkg}`); return { ok: false, handed: true, error: r.error }; }
     return { ok: false, error: r.error };
   }
-  let failed = null;
-  const onError = (err) => { failed = err; };
-  u.on("error", onError);
   quitting = true;
-  app.releaseSingleInstanceLock();
   const hadTray = !!tray;
   setTray(false);
-  await local.stop(); // (the new version may start before this one has gone: never two servers on the same calendars)
-  try { u.quitAndInstall(false, true); } catch (err) { failed = err; }
-  u.removeListener("error", onError);
-  if (failed || !u.quitAndInstallCalled) {
-    quitting = false;
-    app.requestSingleInstanceLock();
-    if (hadTray) setTray(true);
-    local.start();
-    updateLog(`install failed: ${String(failed?.message ?? failed ?? "not started")}`);
-    return { ok: false, error: String(failed?.message ?? "The installer didn't start.").replace(/^Error: /, "").slice(0, 200) };
+  const r = await handOver({ app, local, install: () => {
+    let failed = null;
+    const onError = (err) => { failed = err; };
+    u.on("error", onError);
+    try { u.quitAndInstall(false, true); } finally { u.removeListener("error", onError); }
+    if (failed || !u.quitAndInstallCalled) throw failed ?? new Error("The installer didn't start.");
+  } });
+  if (!r.ok) {
+    const error = String(r.error?.message ?? r.error).replace(/^Error: /, "").slice(0, 200);
+    updateLog(`install failed: ${error}${r.taken ? " (Calendar was opened again meanwhile: this copy quits)" : ""}`);
+    if (r.taken) app.quit();
+    else { quitting = false; if (hadTray) setTray(true); }
+    return { ok: false, error };
   }
   updateLog("installing, restarting");
   // the updater quits the app itself; whatever might still hold it, it goes now
   setTimeout(() => { for (const w of BrowserWindow.getAllWindows()) w.destroy(); app.exit(0); }, 1500);
   return { ok: true };
-});
+}
 
 // opened again while it runs (Linux, Windows): its arguments are what it was opened with
 app.on("second-instance", (_e, argv) => { if (leaving) { again = argv.slice(1); return; } const items = incomingOf(argv.slice(1)); if (items.length) deliver(items); else showWindow(); });
