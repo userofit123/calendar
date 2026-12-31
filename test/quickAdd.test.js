@@ -366,3 +366,16 @@ test("a time with a dot after \"at\" is a time in every date order; a date with 
   assert.equal(q("party at 7.10.2027").day, day(2027, 10, 7));
   assert.deepEqual([q("dinner on 24.12 at 7.10").day, q("dinner on 24.12 at 7.10").from], [day(2026, 12, 24), "07:10"]);
 });
+
+test("a date only the other order can read is that date; what can be a time stays one", () => {
+  for (const order of ["dmy", "mdy"]) for (const t of ["party 24.12", "party at 24.12", "party 24/12", "party 24.12.2026"]) {
+    const r = q(t, { order });
+    assert.deepEqual([r.day, r.from, r.title], [day(2026, 12, 24), null, "party"], `${order}: ${t}`);
+  }
+  assert.equal(q("party 12/24").day, day(2026, 12, 24));
+  assert.deepEqual([q("trip 24.12-26.12", { order: "mdy" }).day, q("trip 24.12-26.12", { order: "mdy" }).endDay], [day(2026, 12, 24), day(2026, 12, 26)]);
+  assert.equal(q("run 12.24").from, "12:24");
+  assert.equal(q("run 13.25", { order: "mdy" }).from, "13:25");
+  assert.equal(q("run 24.5 km", { order: "mdy" }).day, null);
+  assert.equal(q("run 7.10", { order: "mdy" }).day, day(2027, 7, 10));
+});

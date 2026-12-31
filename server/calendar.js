@@ -764,17 +764,22 @@ export function createCalendar(dir, opts = {}) {
     try { return await getFile(src, href, { time: 10_000 }); }
     catch (e) { return missing(e) ? { gone: true } : { error: e }; }
   };
+  // The moment a change is made, as it is written into the event: no two changes made here have the same second, so a
+  // file that carries it holds that change (savedAs).
+  let lastMoment = 0;
+  const moment = () => (lastMoment = Math.max(Date.now(), lastMoment + 1000));
   // Writes a file (etag: the version it must still be, old: what that holds; null: a new one). With no clear answer it is
   // asked once more. A server can also do it and still answer with an error, or not do it and answer with a page, so after
   // any answer that doesn't prove it the file is read back: if it holds what was sent, it was done (was: before this).
   // On the error: `there`, what the file holds instead, and `untouched`: this clearly didn't change it, and can't any more.
-  async function putFile(src, href, text, etag, old = null) {
+  // base: the text this change was made from, when `old` isn't it ("": a wholly new event; null: nothing in it is new).
+  async function putFile(src, href, text, etag, old = null, base = old) {
     const creds = credsOf(src), ask = () => putObject(request, href, text, etag, creds, tls(src));
-    let lost = false, empty = false, ok = false, e;
+    let lost = false, empty = false, e;
     try {
       const r = await ask().catch((x) => { if (!unclear(x)) throw x; lost = true; return ask(); });
       if (proves(r)) return { was: false };
-      ok = true; empty = !r.body?.length;
+      empty = !r.body?.length;
       e = odd();
     } catch (x) { e = x; }
     const now = unsent(e) ? {} : await look(src, href), has = now.data != null;
@@ -782,8 +787,8 @@ export function createCalendar(dir, opts = {}) {
     const asItWas = etag === null ? now.gone : has && old !== null && sameText(now.data, old);
     // (a bare "OK", and the event is there in words of the server's own)
     if (empty && has && !asItWas && holds(now.data, parseIcs(text).events[0]?.uid)) return { was: false };
-    // (or it wrote the event down with other words: its times are those sent, and it is this change that shows)
-    if (has && !asItWas && (lost || !e.changed) && savedAs(now.data, text, ok ? old : null)) return { was: false };
+    // (or it wrote the event down with other words: its times are those sent, and it carries this change's own moment)
+    if (has && base !== null && (lost || !e.changed) && savedAs(now.data, text, base)) return { was: false };
     throw Object.assign(e, { there: has ? now : null, untouched: unsent(e) || (!lost && !!(asItWas || (e.changed && has))) });
   }
   // Takes a file away, asked and looked after in the same way. On the error: `gone`, it wasn't there to begin with;
@@ -807,7 +812,8 @@ export function createCalendar(dir, opts = {}) {
   // `at` on the error says where it is: "old", "maybe" (the old one, and perhaps the new one too) or "both" (the new
   // one, and perhaps the old one too).
   const halfMoved = new Map(); // `[user, calendar, UID]` → what tries that didn't finish wrote there
-  async function moveFile(u, from, href, etag, to, out) {
+  // wrote(place): told where the new copy is, before the old one goes.
+  async function moveFile(u, from, href, etag, to, out, base, wrote = () => {}) {
     const uid = String(out.uid ?? crypto.randomUUID()), k = JSON.stringify([u, to.id, uid]);
     const fail = (e, at) => {
       if (at === "old") halfMoved.delete(k);
@@ -818,21 +824,37 @@ export function createCalendar(dir, opts = {}) {
       throw Object.assign(e, { at });
     };
     let there;
-    try { there = (await putNew(to, uid, out.text)).href; }
+    try { there = (await putNew(to, uid, out.text, base)).href; }
     catch (e) {
       // (a copy an earlier try left there, when the change has been given another name or time since: this one takes its place)
       const ours = e.changed && e.there && halfMoved.get(k)?.some((t) => sameText(e.there.data, t));
       if (!ours) fail(Object.assign(e, { exists: !!e.changed }), e.untouched ? "old" : "maybe");
-      try { await putFile(to, e.href, out.text, e.there.etag, e.there.data); there = e.href; }
+      try { await putFile(to, e.href, out.text, e.there.etag, e.there.data, base); there = e.href; }
       catch (e2) { fail(e2, "maybe"); }
     }
     const copy = await look(to, there);
     if (copy.data == null || !holds(copy.data, out.uid)) fail(copy.error ?? new Error("the new calendar doesn't show it"), "maybe");
+    wrote(there);
     try { await dropFile(from, href, etag, out.uid); }
     catch (e) {
       if (!e.gone) fail(e, e.still && await dropFile(to, there, null, out.uid).then(() => true, (x) => x.gone) ? "old" : "both");
     }
     halfMoved.delete(k);
+  }
+  // A change whose answer got lost on its way to the form (`form`, the form's own name for itself) is tried again with the
+  // event as it was before. So what a form's tries wrote is kept for a while: the text it started from, and each try's.
+  const formTries = new Map(); // `[user, form]` → { base, tries: [{ src, href, text, next }] }
+  // The try of a form that is what's there now: { src, href, now, text, next }, or null when none is (it was changed
+  // elsewhere since). Throws when that can't be told.
+  async function tryThere(u, form) {
+    for (const t of [...form?.tries ?? []].reverse()) {
+      const { src } = findSrc(u, t.src);
+      if (src?.kind !== "dav" || !inside(src, t.href)) continue;
+      const now = await look(src, t.href);
+      if (now.error) throw now.error;
+      if (now.data != null && (sameText(now.data, t.text) || savedAs(now.data, t.text, form.base))) return { ...t, src, now };
+    }
+    return null;
   }
   // Versions (ETags). A proxy that compresses an answer marks its version as weak (W/"5") or adds how it was packed
   // ("5-gzip"): still the same version. The one from the calendar's list is the server's own, so that one is sent back.
@@ -846,11 +868,11 @@ export function createCalendar(dir, opts = {}) {
   // A new file for an event that has its own UID: named after it, as far as a file's name can hold it. Two UIDs can come
   // out the same ("a/1" and "a:1"), so when that file is there and holds another event, this one's is named by the
   // UID's hash. Gives its place (was: the same event was there already); `changed` when it is there and says something else.
-  async function putNew(src, uid, text) {
+  async function putNew(src, uid, text, base = null) {
     const names = [uid.replace(/[^\w.@-]/g, "_"), hash(uid).toString("hex").slice(0, 40)];
     for (const name of names) {
       const href = newHref(src, name);
-      try { const r = await putFile(src, href, text, null); return { href, was: !!r?.was }; }
+      try { const r = await putFile(src, href, text, null, null, base); return { href, was: !!r?.was }; }
       catch (e) {
         e.href = href;
         if (!e.changed || e.uid || name === names[1]) throw e;
@@ -1128,7 +1150,7 @@ export function createCalendar(dir, opts = {}) {
       if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) return send(res, 400, { error: "bad-request" });
       const w = Number(url.searchParams.get("wait"));
       const wait = url.searchParams.has("wait") && Number.isFinite(w) ? Math.min(Math.max(w, 0), sourceMs + 1000) : undefined;
-      send(res, 200, { ...(await events(req.user.id, from, to, { fresh: url.searchParams.has("now"), tz: str(url.searchParams.get("tz"), 64), wait, byDone: url.searchParams.get("done") === "at", max: opts.answerMax ?? ANSWER_MAX })), at: Date.now() });
+      send(res, 200, { ...(await events(req.user.id, from, to, { fresh: url.searchParams.has("now"), tz: str(url.searchParams.get("tz"), 64), wait, byDone: url.searchParams.get("done") === "at", only: url.searchParams.has("only") ? [url.searchParams.get("only")] : null, max: opts.answerMax ?? ANSWER_MAX })), at: Date.now() });
     },
     // One task of a Priore calendar in full, for the popup a press on it opens (prioreTask.js): ?src=<calendar>&id=<task>.
     "GET /api/calendar/priore-task": async (req, res, url, send) => {
@@ -1198,7 +1220,7 @@ export function createCalendar(dir, opts = {}) {
       try {
         if (b.copy && !(await wholeTexts(req.user.id, b.copy, e))) return send(res, 409, { error: "changed" });
         await pin(req.user.id, src);
-        await putFile(src, newHref(src, uid), newEvent(uid, e, { repeat: repeat === "keep" ? "none" : repeat, tz: str(b.tz, 64) }), null);
+        await putFile(src, newHref(src, uid), newEvent(uid, e, { repeat: repeat === "keep" ? "none" : repeat, tz: str(b.tz, 64) }), null, null, "");
         done(req.user.id, src, res, send, { uid });
       } catch (err) {
         // (it may be there all the same: told as "timeout", so the form looks for it before it adds it again)
@@ -1251,6 +1273,9 @@ export function createCalendar(dir, opts = {}) {
     // Refused (409 changed) when it changed elsewhere since. "This and following" starts a new series in a file of its own.
     // to: another of the person's calendars it moves to (any CalDAV one, on this server or another), with its changes:
     // the whole event, every time of a series.
+    // form: the form's own name for itself, the same each time it is sent. When an earlier try of it is what's there, its
+    // answer was lost: nothing more is done if this one asks for the same, else it takes that try's place, made from the
+    // event as it was before both.
     "PUT /api/calendar/event": async (req, res, url, send) => {
       const b = await bodyJson(req, 100_000), u = req.user.id;
       const { src } = findSrc(u, String(b?.src ?? ""));
@@ -1263,31 +1288,52 @@ export function createCalendar(dir, opts = {}) {
       const repeat = repeatIn(b);
       if (!repeat) return send(res, 400, { error: "bad-request" });
       try {
-        const now = await getFile(src, href);
-        if (b.ref.etag && now.etag && !sameVersion(now.etag, b.ref.etag)) return send(res, 409, { error: "changed" });
-        const etag = b.ref.etag || now.etag || null;
-        const out = changeEvent(now.data, { uid: b.uid ? str(b.uid, 1000) : undefined, rid: ridOf(b), scope: to ? "all" : scopeOf(b), e, repeat, tz: str(b.tz, 64) });
-        if (to) {
-          try { await pin(u, to).catch(() => {}); await moveFile(u, src, href, etag, to, out); }
-          catch (err) { unsure(u, src, to); throw err; }
-          stale(u, src.id);
-          return done(u, to, res, send, { moved: to.id });
+        const key = typeof b.form === "string" && b.form ? JSON.stringify([u, b.form.slice(0, 64)]) : null, form = key && formTries.get(key);
+        let from = src, place = href, was = null;
+        let now = await getFile(src, href).catch((err) => { if (form && missing(err)) return null; throw err; });
+        if (!now || (b.ref.etag && now.etag && !sameVersion(now.etag, b.ref.etag))) {
+          was = await tryThere(u, form);
+          if (!was) return now ? send(res, 409, { error: "changed" }) : send(res, 404, { error: "not-found" });
+          ({ src: from, href: place, now } = was);
+        }
+        const etag = (!was && b.ref.etag) || now.etag || null, base = was ? form.base : now.data, into = to ?? src;
+        const out = changeEvent(base, { uid: b.uid ? str(b.uid, 1000) : undefined, rid: ridOf(b), scope: to ? "all" : scopeOf(b), e, repeat, tz: str(b.tz, 64), now: moment() });
+        const answer = () => { stale(u, src.id); stale(u, from.id); return done(u, into, res, send, to ? { moved: to.id } : out.next ? { uid: out.next.uid } : {}); }; // (uid: the new series, which has the time that was changed)
+        if (was && into.id === from.id && sameText(out.text, was.text) && sameText(out.next?.text ?? "", was.next?.text ?? "")) return answer();
+        // (a series an earlier try started, which this one doesn't: gone once this one is written; till then it is told of)
+        const left = was?.next && !out.next ? was.next : null;
+        const wrote = (at) => {
+          if (!key || base.length > 500_000) return;
+          const tries = [...(formTries.get(key)?.tries ?? []), { src: into.id, href: at, text: out.text, next: out.next ?? left }].slice(-5);
+          formTries.delete(key); formTries.set(key, { base, tries });
+          if (formTries.size > 50) formTries.delete(formTries.keys().next().value);
+        };
+        const dropLeft = async () => { if (left) await dropFile(from, newHref(from, left.uid), null, left.uid).catch((err) => { if (!err.gone) throw Object.assign(err, { at: "twice" }); }); };
+        if (into.id !== from.id) {
+          try { await pin(u, into).catch(() => {}); await moveFile(u, from, place, etag, into, out, now.data, wrote); await dropLeft(); }
+          catch (err) { unsure(u, from, into); throw err; }
+          return answer();
         }
         // The new series first: if that fails, the old one is still whole. It goes again only when the old one clearly
         // wasn't shortened: else the times from here on would be in neither. When both may be there, that is said.
         // The new one's name comes from the old one's text: a file there already is from an earlier try at this change.
-        const next = out.next ? newHref(src, out.next.uid) : null;
+        const next = out.next ? newHref(from, out.next.uid) : null;
+        // (the series an earlier try of this form started, changed elsewhere since)
+        if (next && was?.next) { const there = await look(from, next); if (there.data != null && !sameText(there.data, was.next.text) && !savedAs(there.data, was.next.text, base)) return send(res, 409, { error: "changed" }); }
+        wrote(place);
         try {
-          if (next) await putFile(src, next, out.next.text, null)
-            .catch((err) => { if (!err.changed || !err.there) throw err; return putFile(src, next, out.next.text, err.there.etag, err.there.data).catch((e2) => { throw Object.assign(e2, { untouched: false }); }); })
+          if (next) await putFile(from, next, out.next.text, null, null, base)
+            .catch((err) => { if (!err.changed || !err.there) throw err; return putFile(from, next, out.next.text, err.there.etag, err.there.data, base).catch((e2) => { throw Object.assign(e2, { untouched: false }); }); })
             .catch((err) => { throw err.untouched ? err : Object.assign(err, { at: "twice" }); });
-          try { await putFile(src, href, out.text, etag, now.data); }
+          try { await putFile(from, place, out.text, etag, now.data); }
           catch (err) {
-            const undone = !next || (err.untouched && await dropFile(src, next, null, out.next.uid).then(() => true, (x) => x.gone));
+            // (one that was there before this try stays: it has the times the old one no longer has)
+            const undone = !next || !!was?.next || (err.untouched && await dropFile(from, next, null, out.next.uid).then(() => true, (x) => x.gone));
             throw undone ? err : Object.assign(err, { at: "twice" });
           }
-        } catch (err) { unsure(u, src); throw err; }
-        done(u, src, res, send, out.next ? { uid: out.next.uid } : {}); // (uid: the new series, which has the time that was changed)
+          await dropLeft();
+        } catch (err) { unsure(u, from); throw err; }
+        answer();
       } catch (err) { writeErr(res, send, err); }
     },
     // Delete an event: { src, ref, uid?, rid?, scope? } (icsEdit.js removeEvent).
@@ -1301,7 +1347,7 @@ export function createCalendar(dir, opts = {}) {
         // A whole event's file goes; one time of a series (or the times from one on) is taken out of the file.
         const now = await getFile(src, href);
         if (now.etag && !sameVersion(now.etag, etag)) return send(res, 409, { error: "changed" });
-        const out = removeEvent(now.data, { uid: b.uid ? str(b.uid, 1000) : undefined, rid: ridOf(b), scope: scopeOf(b) });
+        const out = removeEvent(now.data, { uid: b.uid ? str(b.uid, 1000) : undefined, rid: ridOf(b), scope: scopeOf(b), now: moment() });
         if (out.gone) await dropFile(src, href, etag);
         else await putFile(src, href, out.text, etag, now.data);
         done(req.user.id, src, res, send);

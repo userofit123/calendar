@@ -8,7 +8,7 @@
 //     goes to the notes as it is, its time too.
 //  3. From every other part, wherever they are: #calendar, all day, the day, the time, how long.
 //       day:  today, tomorrow, (the) day after tomorrow, in 3 days, in 2 weeks, a weekday (fri, next fri), a date
-//             (24 dec, dec 24, january 1st, the 1st, 24/12 in your own date order, 24/12/2027, 2027-12-24); several days ("24-26 dec",
+//             (24 dec, dec 24, january 1st, the 1st, 24/12 in your own date order when it can be, 24/12/2027, 2027-12-24); several days ("24-26 dec",
 //             "24 dec to 26 dec"), all day when no time is said
 //       time: any way it's written, with or without "at": 11am, 12am, 2:30pm, 12:00, 14:20, at 7, noon, midnight;
 //             after "at", 7.10 is a time and not a date ("at 24.12" can only be a date);
@@ -171,6 +171,8 @@ export function quickAdd(text, { now = Date.now(), calendars = [], order = "dmy"
           const [a, b] = [Number(m[1]), Number(m[2])];
           if (order === "ymd" || m[1].length === 4) { if (!m[3]) return null; return makeDay(Number(m[3]), b, a, true); }
           const [d, mo] = order === "mdy" ? [b, a] : [a, b];
+          // (no such month: only a day of the other order is left, "24.12" in a month-first one; what can be a time, 12.24, is one)
+          if (mo > 12 && !dotted(m[0].trim()) && (m[3] || !/\.\d\s*$/.test(m[0]))) return makeDay(mo, d, m[3], !!m[3]);
           return makeDay(d, mo, m[3], !!m[3]);
         }],
         // "the 1st": that day of this month, or of the next once it's gone by

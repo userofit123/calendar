@@ -229,17 +229,18 @@ function saidIn(text) {
   const ls = unfold(text), when = (d) => (d ? d.day ?? d.at : null), list = (l) => [...new Set((l ?? []).map(when))].sort().join(), word = (s) => (s ?? "").replace(/\s+/g, " ").trim();
   const rule = (r) => (r ? Object.entries(r).filter(([k, v]) => !(k === "INTERVAL" && +v === 1) && !(k === "WKST" && /^MO$/i.test(v))).map(([k, v]) => `${k}=${v.toUpperCase().split(",").sort()}`).sort().join(";") : null);
   return blocks(ls, parseIcs(text, Infinity).events).map((b) => {
-    const e = b.ev, rest = new Set();
+    const e = b.ev, rest = new Set(), moments = []; // (moments: when it was last changed, as it says)
     let depth = 0;
     for (const l of ls.slice(b.from + 1, b.to)) {
       const p = prop(l);
       if (!p) continue;
       if (p.name === "BEGIN") depth++;
+      if (!depth && /^(DTSTAMP|LAST-MODIFIED)$/.test(p.name)) moments.push(`${p.name}:${p.value.trim()}`);
       if (depth || !READ.has(p.name) || (p.name === "RDATE" && p.params.VALUE === "PERIOD")) rest.add(`${p.name}:${p.value.trim().toLowerCase()}`);
       if (p.name === "END") depth--;
     }
-    const times = [e.uid, when(e.recurrenceId), when(e.start), e.start ? lengthOf(e) : null, e.rrule || e.rdates.length ? e.start?.tz : null, rule(e.rrule), list(e.exdates), list(e.rdates)];
-    return { rest, times: JSON.stringify(times), key: JSON.stringify([...times, word(e.title), word(e.where), word(e.notes)]) };
+    const times = [e.uid, when(e.recurrenceId), when(e.start), e.start ? lengthOf(e) : null, e.rrule || e.rdates.length ? e.start?.tz : null, rule(e.rrule), list(e.exdates), list(e.rdates)], words = [word(e.title), word(e.where), word(e.notes)];
+    return { rest, moments, words, times: JSON.stringify(times), key: JSON.stringify([...times, ...words]) };
   }).sort((a, b) => (a.key < b.key ? -1 : 1));
 }
 export function sameText(there, sent) {
@@ -248,16 +249,17 @@ export function sameText(there, sent) {
   return a.length === b.length && b.every((x, i) => a[i].key === x.key && [...x.rest].every((l) => a[i].rest.has(l)));
 }
 // Whether a file that says something else than what was sent is still that change, written down in other words: the same
-// events at the same times with the same rules, and either the moment of this change stands in it, or (old: what it held
-// before, when that is known) all that the change took out is gone. Anything less proves nothing.
-export function savedAs(there, sent, old = null) {
-  const times = (t) => saidIn(t).map((x) => x.times).sort().join();
-  if (times(there) !== times(sent)) return false;
-  const lined = (t) => new Set(unfold(t ?? "").map((l) => l.trim()).filter(Boolean)), now = lined(there), was = lined(old), said = lined(sent);
-  const stamp = (l) => STAMPS.has(prop(l)?.name);
-  if ([...said].some((l) => /^(DTSTAMP|LAST-MODIFIED)[;:]/i.test(l) && !was.has(l) && now.has(l))) return true;
-  const out = [...was].filter((l) => !said.has(l) && !stamp(l));
-  return out.length > 0 && !out.some((l) => now.has(l));
+// events at the same times with the same rules, and the moment of this change stands in the event it changed. (base: the
+// text the change was made from; a moment that was in it already isn't this change's.) Another app can have saved in the
+// same second, so each text must also still be the one sent, at most with something added or cut off. Anything less
+// proves nothing.
+export function savedAs(there, sent, base) {
+  const now = saidIn(there), said = saidIn(sent), times = (l) => l.map((x) => x.times).sort().join();
+  if (times(now) !== times(said)) return false;
+  const like = (a, b) => a === b || (!!a && !!b && (a.includes(b) || b.includes(a)));
+  if (!said.every((x) => now.some((y) => y.times === x.times && x.words.every((t, i) => like(y.words[i], t))))) return false;
+  const was = new Set(saidIn(base).flatMap((x) => x.moments));
+  return said.some((x) => x.moments.some((m) => !was.has(m) && now.some((y) => y.times === x.times && y.moments.includes(m))));
 }
 const BUDGET = () => ({ left: 200_000, until: Date.now() + 1000 });
 // How many times a series' rule came before a time (for a COUNT carried over to the series that goes on from there).

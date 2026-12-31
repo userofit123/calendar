@@ -31,7 +31,7 @@ const server = http.createServer(async (req, res) => {
   if (key === "GET /api/reminders/settings") return send(out, 200, { ...settings, clock });
   if (key === "POST /api/calendar/event") { const b = await body(); events.push({ ...b, uid: b.uid ?? `u${events.length}`, ref: { href: "/x" } }); return send(out, 200, { uid: events.at(-1).uid }); }
   if (key === "PUT /api/calendar/event") { const b = await body(); Object.assign(events.find((e) => e.uid === b.uid), b, { src: b.to ?? b.src }); return send(out, 200, { uid: b.uid }); }
-  if (key === "GET /api/calendar/events") return send(out, 200, { events, pending: [], failed: [] });
+  if (key === "GET /api/calendar/events") return send(out, 200, { events: events.filter((e) => url.searchParams.has("only") ? e.src === url.searchParams.get("only") : e.src !== "off"), pending: [], failed: [] });
   req.user = { id: "me", admin: true };
   if (calendar[key]) return calendar[key](req, out, url, send);
   send(res, 404, {});
@@ -149,6 +149,17 @@ test("a new event saved again after no answer is there once, as the form says by
   act = () => null;
   await twin({ ...body, title: "Dentist, second" });
   assert.deepEqual(events.map((e) => e.title), ["Dentist", "Dentist, second"]);
+  // in a calendar that is switched off; then a change of it, to another day, whose answer is lost too
+  const off = eventMaker(), moved = { ...body, src: "off", at: body.at + 9 * 86400_000, end: body.end + 9 * 86400_000 };
+  events = [];
+  act = (k) => (k.startsWith("POST") ? "lost" : null);
+  await timesOut("calendar/event", () => off({ ...body, src: "off" }));
+  act = () => null;
+  const real = globalThis.fetch;
+  globalThis.fetch = async (u, o) => { const r = await real(u, o); if (o?.method === "PUT") throw new TypeError("fetch failed"); return r; };
+  try { await assert.rejects(off({ ...moved, src: "b" }), noAnswer); } finally { globalThis.fetch = real; }
+  await off({ ...moved, src: "b", title: "Dentist, later" });
+  assert.deepEqual(events.map((e) => [e.src, e.title, e.at]), [["b", "Dentist, later", moved.at]]);
   // never arrived: added now
   const third = eventMaker();
   events = [];
@@ -188,6 +199,8 @@ test("a form closed before it was saved: a pop-up says so, and opens it again wi
   assert.deepEqual([notes.toasts[1].title, notes.toasts[1].message], ["The changes weren't saved", undefined]);
   notSaved(draft, { data: { error: "timeout" } }, "No answer.");
   assert.deepEqual([notes.toasts[2].title, notes.toasts[2].message], ["The event may not be saved", "“Dentist”: No answer."]);
+  notSaved({ ...draft, mode: "edit" }, new TypeError("fetch failed"));
+  assert.equal(notes.toasts[3].title, "The changes may not be saved");
   notes.toasts = []; unfinished.value = null;
 });
 
@@ -355,4 +368,17 @@ test("the server's own reasons have their own words", async () => {
   assert.match(keyProblem({ error: "locked" }), /Paste it again/);
   assert.match(problemText("locked", { kind: "focus" }).fix, /Remove this calendar here, then add it again with its key/);
   assert.match(problemText("locked", { kind: "dav" }).fix, /Remove this calendar here, then add it again with its password/);
+});
+
+test("a form closed because the sign-in ended is offered until the person can have signed in again", async () => {
+  const { session } = await import("../src/core/server.js");
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    for (const [status, there] of [["in", 0], ["out", 1]]) {
+      notes.toasts = []; session.status = status;
+      notSaved({ mode: "new", ev: {}, f: { title: "Walk" } });
+      mock.timers.tick(5 * 60_000);
+      assert.equal(notes.toasts.length, there);
+    }
+  } finally { mock.timers.reset(); session.status = "unknown"; notes.toasts = []; }
 });
