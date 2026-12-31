@@ -293,7 +293,7 @@ async function viewDuringDrag(b) {
     await p.mouse.up(); await p.keyboard.press(key); await rest(p);
     res(held && sent.length === n + 1 && !(await left()), `desktop, ${v}: a whole-day event let go on another day moves, also when another view is chosen at once (${held ? "" : "not dragged, "}${sent.length - n} sent)`);
   }
-  for (const [sel, title, key] of [[".wk-ev", "Walk", "m"], [".wk-ev", "Walk", "d"], [".wk-ev", "Walk", "ArrowRight"], [".wk-adbars .mg-ev", "Fair", "m"]]) {
+  for (const [sel, title, key] of [[".wk-ev", "Walk", "m"], [".wk-ev", "Walk", "d"], [".wk-ev", "Walk", "ArrowRight"], [".wk-adbars .mg-ev", "Fair", "m"], [".wk-adbars .mg-ev", "Fair", "d"], [".wk-adbars .mg-ev", "Fair", "ArrowRight"]]) {
     await p.reload(); await p.locator(".cal-views").waitFor({ timeout: 15000 });
     await tabOf(p, "Week").click(); await rest(p);
     const n = sent.length, held = await pick(sel, title, 0, sel === ".wk-ev" ? 60 : 12);
@@ -700,16 +700,18 @@ async function sameLineEachWeek(b) {
 // A server of its own for a part that saves: Calendar with throw-away data, and one calendar with one event on the 14th that
 // can be changed, on a small CalDAV server here. → { url, file: () → what is saved, slow(ms): how long it takes to read,
 // fail(on): whether reading it fails, elsewhere(title): the event gets another title on another device,
-// again(): the event is there as at the start, stop }
+// again(): the event is there as at the start, slowSave(ms), other: () → what is saved in a second calendar, Other, stop }
 async function ownServer() {
   const { start } = await import("../test/server.js"), ends = [], d = new Date(new Date().getFullYear(), new Date().getMonth(), 14, 9);
   const stamp = (t) => new Date(t).toISOString().replace(/[-:]|\.\d+/g, "");
-  let n = 1, late = 0, broken = false, text = ["BEGIN:VCALENDAR", "VERSION:2.0", "BEGIN:VEVENT", "UID:one", `DTSTART:${stamp(d)}`, `DTEND:${stamp(+d + H)}`, "SUMMARY:Dentist", "END:VEVENT", "END:VCALENDAR", ""].join("\r\n");
+  let n = 1, late = 0, lateSave = 0, other = null, broken = false, text = ["BEGIN:VCALENDAR", "VERSION:2.0", "BEGIN:VEVENT", "UID:one", `DTSTART:${stamp(d)}`, `DTEND:${stamp(+d + H)}`, "SUMMARY:Dentist", "END:VEVENT", "END:VCALENDAR", ""].join("\r\n");
   const first = text;
   const dav = http.createServer((q, r) => { let body = ""; q.on("data", (x) => (body += x)); q.on("end", () => {
     const say = (code, out = "") => { r.writeHead(code, { etag: `"${n}"` }); r.end(out); };
     if (q.method === "REPORT" && broken) return say(500);
-    if (q.method === "REPORT") { const xml = `<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">${text ? `<d:response><d:href>/w/one.ics</d:href><d:propstat><d:prop><d:getetag>"${n}"</d:getetag><c:calendar-data>${text}</c:calendar-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>` : ""}</d:multistatus>`; return setTimeout(() => say(207, xml), late); } // (as it was when asked)
+    if (q.method === "REPORT") { const b = q.url.startsWith("/b/"), text1 = b ? other : text, xml = `<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">${text1 ? `<d:response><d:href>${b ? "/b" : "/w"}/one.ics</d:href><d:propstat><d:prop><d:getetag>"${n}"</d:getetag><c:calendar-data>${text1}</c:calendar-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>` : ""}</d:multistatus>`; return setTimeout(() => say(207, xml), late); } // (as it was when asked)
+    if (q.url === "/b/one.ics" && q.method === "PUT") return setTimeout(() => { other = body; say(201); }, lateSave);
+    if (q.url === "/b/one.ics" && q.method === "GET" && other) return say(200, other);
     if (q.url !== "/w/one.ics" || !text) return say(404);
     if (q.method === "GET") return say(200, text);
     if (!["PUT", "DELETE"].includes(q.method)) return say(405);
@@ -718,9 +720,10 @@ async function ownServer() {
   }); });
   await new Promise((ok) => dav.listen(0, "127.0.0.1", ok));
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cal-smoke-"));
-  fs.writeFileSync(path.join(dir, "calendar.json"), JSON.stringify({ holidaysChosen: true, sources: [{ id: "own", kind: "dav", name: "Own", color: 9, hidden: false, writable: true, url: `http://127.0.0.1:${dav.address().port}/w/`, dav: { server: null, user: "u", pass: "p" } }] }));
+  fs.writeFileSync(path.join(dir, "calendar.json"), JSON.stringify({ holidaysChosen: true, sources: [{ id: "own", kind: "dav", name: "Own", color: 9, hidden: false, writable: true, url: `http://127.0.0.1:${dav.address().port}/w/`, dav: { server: null, user: "u", pass: "p" } },
+    { id: "other", kind: "dav", name: "Other", color: 3, hidden: false, writable: true, url: `http://127.0.0.1:${dav.address().port}/b/`, dav: { server: null, user: "u", pass: "p" } }] }));
   const s = await start({ after: (end) => ends.push(end) }, { AUTH: "off" }, dir);
-  return { url: `http://127.0.0.1:${s.port}/`, file: () => text, slow: (ms) => (late = ms), fail: (on) => (broken = on), again: () => { text = first; n++; },
+  return { url: `http://127.0.0.1:${s.port}/`, file: () => text, slow: (ms) => (late = ms), fail: (on) => (broken = on), again: () => { text = first; n++; }, slowSave: (ms) => (lateSave = ms), other: () => other,
     elsewhere: (title) => { text = text.replace(/SUMMARY:.*/, `SUMMARY:${title}`); n++; }, stop: async () => { await s.stop(); ends.forEach((end) => end()); dav.close(); dav.closeAllConnections(); fs.rmSync(dir, { recursive: true, force: true }); } };
 }
 
@@ -778,6 +781,21 @@ async function quickChanges(p, name, phone, own) {
   const said = await p.locator("body").innerText();
   res(!/Couldn't|somewhere else/.test(said), `${name}: and none is refused`);
   own.slow(0);
+}
+// An event put in another calendar is on the month all the while: as it is saved, also when a look is answered meanwhile, and
+// until the slow calendars are read
+async function otherCalendar(p, name, own) {
+  const { watch, seen } = monthDrags(p), panel = p.locator(".cal-panel");
+  await p.locator(".cal-view .mg-ev", { hasText: "Dentist" }).first().click(); await panel.locator(".cp-main", { hasText: "Change" }).click();
+  await panel.locator("button[aria-label^='Calendar,']").click(); await p.locator(".fp-opt", { hasText: "Other" }).click();
+  own.slow(3000); own.slowSave(1500); await watch();
+  await panel.locator("button", { hasText: /^Save$/ }).first().click(); await p.waitForTimeout(200);
+  await p.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  for (let i = 0; i < 100 && own.file(); i++) await p.waitForTimeout(100);
+  await p.waitForTimeout(5000);
+  const said = (await seen()).map((x) => x || "gone");
+  res(!own.file() && !!own.other() && said.join() === "14 Dentist", `${name}: an event put in another calendar stays on the month while it is saved and read (${said.join(", then ")})`);
+  own.slow(0); own.slowSave(0);
 }
 // (the event back as at the start, for the checks after it: a calendar is read again after 10 seconds at the soonest)
 async function eventAgain(p, own) {
@@ -1419,7 +1437,7 @@ const PARTS = {
   "phone-day": { page: PHONE, events: someEvents, steps: [hideDaySmooth, dotsOwnPlaces, dotsEveryTime, slowDragEven, letGoSmooth, (p) => roomAfterShort(p, "phone")] },
   "phone-month": { page: PHONE, events: someEvents, steps: [phoneWeeks, (p) => monthStates(p, "phone", true), pullTurn, (p) => sideFoot(p, "phone", true), headLine, settingsFit, phoneMonth] },
   // (these two save for real, on a server of their own)
-  save: { page: DESK, own: true, steps: [(p, own) => quickChanges(p, "desktop", false, own), eventAgain, (p, own) => editKeepsOpen(p, "desktop", false, own), (p, own) => changeHolds(p, "desktop", own)] },
+  save: { page: DESK, own: true, steps: [(p, own) => quickChanges(p, "desktop", false, own), eventAgain, (p, own) => editKeepsOpen(p, "desktop", false, own), (p, own) => changeHolds(p, "desktop", own), eventAgain, (p, own) => otherCalendar(p, "desktop", own)] },
   "phone-save": { page: PHONE, own: true, steps: [(p, own) => editKeepsOpen(p, "phone", true, own), (p, own) => quickChanges(p, "phone", true, own)] },
   lines: { page: PHONE, steps: [(p) => oneLineUnderNames(p, "phone (412 wide at 2.625)")], also: [sameLineEachWeek, midnightRolls] }, // (last: scaled pages and clocks of their own)
 };

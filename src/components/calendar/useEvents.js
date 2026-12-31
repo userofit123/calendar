@@ -7,7 +7,7 @@ import { refreshUpdate } from "../../core/update.js";
 import { doneBy, doneParam, showDone, showTasks, withDone } from "../../core/viewPrefs.js";
 import { dayMap, failedText, hourOpts, joinPieces, rangePieces, span, startOfDay } from "../../lib/calendar.js";
 import { eventCache } from "../../lib/eventCache.js";
-import { toShow, withSaved } from "../../lib/reading.js";
+import { changedNow, toShow, withSaved } from "../../lib/reading.js";
 import { keptJson } from "../../lib/storage.js";
 import { toast } from "../../stores/notes.js";
 
@@ -40,7 +40,8 @@ export function useEvents({ wanted, range, today, forget }) {
   // What is on screen gets the change at once: a next one, or Undo, can come before the answer does.
   function reload() {
     changedAt = Date.now(); cache.clear();
-    put(events, withSaved({ events: events.value, asOf }).sort((a, b) => a.at - b.at));
+    const [from, to] = wanted.value;
+    put(events, changedNow(events.value, asOf, { from, to, sources: sources.value }));
     return load();
   }
   const cache = eventCache(() => wanted.value);

@@ -8,7 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
-import "vue"; // (before the stand-ins below: it looks at the page as it loads)
+import { ref } from "vue"; // (before the stand-ins below: it looks at the page as it loads)
 import { createCalendar } from "../server/calendar.js";
 import { parseIcs, upcoming } from "../server/ics.js";
 
@@ -17,7 +17,8 @@ globalThis.addEventListener ??= () => {}; globalThis.dispatchEvent ??= () => {};
 globalThis.document = { hidden: false, addEventListener() {}, removeEventListener() {}, documentElement: { classList: { toggle() {} } } };
 globalThis.window ??= globalThis;
 globalThis.location ??= { origin: "http://x", hash: "", pathname: "/" };
-const { sendChange, sendDelete, newest } = await import("../src/lib/changeEvent.js"), { shiftEvent } = await import("../src/lib/calendarMove.js"), { toShow } = await import("../src/lib/reading.js");
+const { sendChange, sendDelete, newest } = await import("../src/lib/changeEvent.js"), { shiftEvent } = await import("../src/lib/calendarMove.js"), { changedNow, toShow } = await import("../src/lib/reading.js");
+const { useEventMoves } = await import("../src/components/calendar/useEventMoves.js"), { dismissToast, notes } = await import("../src/stores/notes.js");
 
 const DAY = 86400_000, HOUR = 3600_000, today = Math.floor(Date.now() / DAY) * DAY, at = today + DAY + 9 * HOUR;
 const st = (ms) => new Date(ms).toISOString().replace(/[-:]/g, "").replace(/\.\d+/, "");
@@ -25,27 +26,28 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const SRC = [{ id: "w", kind: "dav", writable: true }, { id: "p", kind: "focus" }];
 let n = 0;
 
+// Two calendars: w, with one event, and v, empty.
 // names: whether the calendar server says the new version when it is written to. slow(ms): how long it takes to read.
 async function world(t, { names = true, more = [] } = {}) {
-  const uid = `e${++n}`, w = { late: 0, put: 0, tasks: [], file: null, seen: [] };
+  const uid = `e${++n}`, files = new Map(), w = { late: 0, put: 0, tasks: [], get file() { return files.get("/w/x.ics")?.text ?? null; } };
   let v = 1;
-  w.file = ["BEGIN:VCALENDAR", "VERSION:2.0", "BEGIN:VEVENT", `UID:${uid}`, `DTSTART:${st(at)}`, `DTEND:${st(at + HOUR)}`, "SUMMARY:Ev", ...more, "END:VEVENT", "END:VCALENDAR", ""].join("\r\n");
-  w.elsewhere = (from, to) => { w.file = w.file.replace(from, to); v++; };
+  files.set("/w/x.ics", { v, text: ["BEGIN:VCALENDAR", "VERSION:2.0", "BEGIN:VEVENT", `UID:${uid}`, `DTSTART:${st(at)}`, `DTEND:${st(at + HOUR)}`, "SUMMARY:Ev", ...more, "END:VEVENT", "END:VCALENDAR", ""].join("\r\n") });
+  w.elsewhere = (from, to) => files.set("/w/x.ics", { v: ++v, text: w.file.replace(from, to) });
   const srv = http.createServer((q, res) => { let b = ""; q.on("data", (d) => (b += d)); q.on("end", async () => {
-    const say = (code, out = "", head = {}) => { res.writeHead(code, head); res.end(out); }, tag = { etag: `"${v}"` };
+    const say = (code, out = "", head = {}) => { res.writeHead(code, head); res.end(out); };
     if (q.url.startsWith("/api/v1/tasks/")) { const x = w.tasks.find((k) => q.url.endsWith(`/${k.id}`)); Object.assign(x, { due_date: JSON.parse(b).due_date }); return say(200, "{}", { "content-type": "application/json" }); }
     if (q.url.startsWith("/api/v1/")) { const done = q.url.includes("completed=true"), out = JSON.stringify({ data: done ? [] : w.tasks }); await wait(w.late); return say(200, out, { "content-type": "application/json" }); }
-    if (q.method === "REPORT") { const out = w.file ? `<d:response><d:href>/w/x.ics</d:href><d:propstat><d:prop><d:getetag>"${v}"</d:getetag><c:calendar-data>${w.file}</c:calendar-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>` : "";
+    if (q.method === "REPORT") { const out = [...files].filter(([f]) => f.startsWith(q.url)).map(([f, x]) => `<d:response><d:href>${f}</d:href><d:propstat><d:prop><d:getetag>"${x.v}"</d:getetag><c:calendar-data>${x.text}</c:calendar-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>`).join("");
       await wait(w.late); return say(207, `<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">${out}</d:multistatus>`); }
-    if (!w.file) return say(404);
-    if (q.method === "GET") return say(200, w.file, tag);
-    if (q.headers["if-match"] !== tag.etag) return say(412);
-    if (q.method === "DELETE") { w.file = null; return say(204); }
-    await wait(w.put); w.file = b; v++; say(204, "", names ? { etag: `"${v}"` } : {});
+    const held = files.get(q.url), tag = held && { etag: `"${held.v}"` };
+    if (q.method === "GET") return held ? say(200, held.text, tag) : say(404);
+    if (q.headers["if-none-match"] ? held : q.headers["if-match"] !== tag?.etag) return say(412);
+    if (q.method === "DELETE") { files.delete(q.url); return say(204); }
+    await wait(w.put); files.set(q.url, { v: ++v, text: b }); say(204, "", names ? { etag: `"${v}"` } : {});
   }); });
   await new Promise((r) => srv.listen(0, "127.0.0.1", r));
   const base = `http://127.0.0.1:${srv.address().port}`, dir = fs.mkdtempSync(path.join(os.tmpdir(), "calendar-again-"));
-  fs.writeFileSync(path.join(dir, "calendar.json"), JSON.stringify({ holidaysChosen: true, sources: [{ id: "w", kind: "dav", name: "w", color: 0, url: `${base}/w/`, dav: { server: null, user: "u", pass: "p" } }] }));
+  fs.writeFileSync(path.join(dir, "calendar.json"), JSON.stringify({ holidaysChosen: true, sources: ["w", "v"].map((id, i) => ({ id, kind: "dav", name: id, color: i, url: `${base}/${id}/`, dav: { server: null, user: "u", pass: "p" } })) }));
   const routes = createCalendar(dir, { hostName: "", containers: async () => [], changed() {} }), real = globalThis.fetch;
   const ask = async (method, url, body) => { let out;
     const u = new URL(url, "http://x/"), req = Object.assign(Readable.from([JSON.stringify(body ?? {})]), { headers: {}, user: { id: "me", admin: true } });
@@ -58,6 +60,8 @@ async function world(t, { names = true, more = [] } = {}) {
     const { body } = await ask("GET", `/api/calendar/events?from=${from}&to=${to}&tz=UTC&wait=${ms}`), r = toShow([body], [shown], asOf, { from, to });
     shown = r.events; asOf = r.asOf; w.pending = body.pending; return shown;
   };
+  // (as the page does right after a save, before the next answer)
+  w.now = (from = at - 2 * DAY, to = at + 20 * DAY) => (shown = changedNow(shown, asOf, { from, to, sources: [{ id: "w", color: 0 }, { id: "v", color: 1 }] }));
   w.when = () => shown.map((e) => [Math.round((e.at - at) / HOUR), e.title]);
   w.held = () => (w.file ? upcoming(parseIcs(w.file).events, at - 2 * DAY, at + 20 * DAY).map((e) => [(e.at - at) / HOUR, e.title]) : []);
   const warn = console.warn; console.warn = () => {};
@@ -74,7 +78,7 @@ for (const names of [true, false]) {
     await w.look(); w.late = names ? 3000 : 250;
     const t0 = Date.now();
     await shiftEvent((await w.look(0))[0], 1, SRC); await w.look(0);
-    assert.deepEqual([w.pending, w.when()], [["w"], [[24, "Ev"]]]);
+    assert.deepEqual([w.pending.includes("w"), w.when()], [true, [[24, "Ev"]]]);
     const [e] = await w.look(0);
     await shiftEvent(e, 1, SRC);
     assert.deepEqual((await w.look(0)) && w.when(), [[48, "Ev"]]);
@@ -143,4 +147,42 @@ test("a Priore task moved on a day two stretches share: on its new day in both, 
   w.late = 400;
   assert.deepEqual([await days(0, far), w.pending], [[now], [id]], "its older copy still being read");
   assert.deepEqual([await days(9000, far), w.pending], [[now], []]);
+});
+
+test("moved to another calendar: never out of both, while it is saved and until they are read", async (t) => {
+  const w = await world(t), [e] = await w.look();
+  w.put = 150; w.late = 250;
+  const seen = [], at1 = async (look) => seen.push((await look).map((x) => [x.src, x.title, x.color])), going = rename(e, "Ev", { to: "v" });
+  await wait(50); await at1(w.look(0));
+  await going; await at1(w.now()); await at1(w.look(0)); await at1(w.look());
+  assert.deepEqual(seen, [[["w", "Ev", 0]], ...Array(3).fill([["v", "Ev", 1]])]);
+  assert.deepEqual([w.file, w.pending], [null, []]);
+});
+
+test("every time of a series renamed: the others say so at once, and one of them can be dragged before it is read", async (t) => {
+  for (const [scope, left] of [["all", ["New", "New", "New", "New"]], ["following", ["Ev", "New", "New", "New"]]]) {
+    const w = await world(t, { more: ["RRULE:FREQ=DAILY;COUNT=4"] });
+    const l = await w.look(); w.late = 250;
+    await rename(l[1], "New", { scope });
+    assert.deepEqual((await w.look(0)) && w.when().map(([, x]) => x), left, scope);
+    await shiftEvent((await w.look(0))[3], 3, SRC);
+    assert.deepEqual((await w.look(0)) && w.when().at(-1), [144, "New"], scope);
+    assert.deepEqual((await w.look()).map((e) => [(e.at - at) / DAY, e.title]), [0, 1, 2, 6].map((d, i) => [d, left[i]]), scope);
+  }
+});
+
+test("Undo puts an event back only from where the move left it, not when it was moved again on another device", async (t) => {
+  t.after(() => notes.toasts.forEach((x) => dismissToast(x.id)));
+  for (const hours of [false, true]) for (const elsewhere of [false, true]) {
+    const w = await world(t), events = ref(await w.look()), src = ref(SRC);
+    const look = async () => (events.value = await w.look()), moves = useEventMoves({ events, sources: src, shownSources: src, writable: src, load() {}, changed() {} });
+    const e = events.value[0];
+    await (hours ? moves.retime(e, e.at + 2 * DAY, e.end + 2 * DAY) : moves.shift(e, 2));
+    const undo = notes.toasts.at(-1).action.run;
+    notes.toasts.forEach((x) => dismissToast(x.id));
+    if (elsewhere) { w.elsewhere(`DTSTART:${st(at + 2 * DAY)}`, `DTSTART:${st(at + 4 * DAY)}`); w.elsewhere(`DTEND:${st(at + 2 * DAY + HOUR)}`, `DTEND:${st(at + 4 * DAY + HOUR)}`); }
+    await look(); undo(); await wait(150);
+    assert.deepEqual(w.held(), [[elsewhere ? 96 : 0, "Ev"]], `${hours} ${elsewhere}`);
+    if (elsewhere) assert.equal(notes.toasts.at(-1).message, "It was moved again since.");
+  }
 });

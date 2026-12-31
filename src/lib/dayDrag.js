@@ -13,7 +13,7 @@ import { touchHold, dragging, onRelease } from "./touchHold.js";
 // (a Priore task over the hours), else null; place(ev, day, minute): letting go there.
 export function useDayDrag({ can, dayAt, drop, slotAt, timeAt, place }) {
   const drag = ref(null); // { ev, from, to } while dragging
-  let start = null, ghost = null, gliding = null, finish = null, gone = false, quietUntil = 0;
+  let start = null, ghost = null, gliding = null, finish = null, turn = 0, quietUntil = 0;
   const esc = (e) => { if (e.key === "Escape" && drag.value) { e.stopPropagation(); land(false); quietUntil = Infinity; onRelease(() => (quietUntil = Date.now() + 400)); } };
 
   // el: the event's own element, when the press came to something around it (a phone's month day)
@@ -22,7 +22,8 @@ export function useDayDrag({ can, dayAt, drop, slotAt, timeAt, place }) {
     const s = { ev, day, x: e.clientX, y: e.clientY, el, id: e.pointerId };
     if (e.pointerType !== "touch") { start = s; try { s.el.setPointerCapture(s.id); } catch {} return; } // (its moves come here even off it)
     // a finger: only once it has held still (else the page scrolls as usual)
-    touchHold(e, (at) => { if (gone) return; start = s; lift(s, at); follow(at); });
+    const mine = turn;
+    touchHold(e, (at) => { if (mine !== turn) return; start = s; lift(s, at); follow(at); });
   }
   function lift(s, e) {
     const r = s.el.getBoundingClientRect(), cs = getComputedStyle(s.el);
@@ -84,7 +85,14 @@ export function useDayDrag({ can, dayAt, drop, slotAt, timeAt, place }) {
   function reset() { if (ghost) dragging(false); ghost?.remove(); ghost = null; drag.value = null; start = null; window.removeEventListener("keydown", esc, true); }
   function up() { land(true); }
   function cancel() { land(false); }
-  // The view goes (another one is chosen): a drop still gliding is made at once, a drag still held is let go of.
-  onBeforeUnmount(() => { gone = true; clearTimeout(gliding); if (gliding) finish(); else reset(); });
-  return { drag, down, move, up, cancel, quiet: () => Date.now() < quietUntil };
+  // The view goes, or shows other days (a key): a drop still gliding is made at once, a drag still held is let go of, and
+  // letting go of the button then opens nothing.
+  function letGo() {
+    turn++;
+    if (gliding) { clearTimeout(gliding); finish(); return; }
+    if (drag.value) { quietUntil = Infinity; onRelease(() => (quietUntil = Date.now() + 400)); }
+    reset();
+  }
+  onBeforeUnmount(letGo);
+  return { drag, down, move, up, cancel, letGo, quiet: () => Date.now() < quietUntil };
 }

@@ -56,3 +56,13 @@ test("let go in the all-day row it moves to that day; where it was, or with Esca
   assert.deepEqual(b.got, []);
   console.warn = warn;
 });
+
+test("other days shown while it is held: it is let go of, nothing moves, and the release opens nothing", async () => {
+  const { d, got } = page();
+  d.down({ id: "t" }, 0, at(10, 10)); d.move(at(220, 20)); d.letGo();
+  assert.deepEqual([d.drag.value, d.quiet()], [null, true]);
+  d.move(at(320, 20)); d.up(); await settle();
+  // a finger still waiting for its hold picks nothing up
+  d.down({ id: "t" }, 0, at(10, 10, "touch")); d.letGo(); await new Promise((r) => setTimeout(r, 500));
+  assert.deepEqual([d.drag.value, got], [null, []]);
+});

@@ -21,6 +21,8 @@ export function shiftedDays(ev, days) {
   for (let d = addDays(startOfDay(s), days), end = Math.max(e, s + 1); d < addDays(startOfDay(end - 1), days + 1); d = addDays(d, 1)) out.push(d);
   return out;
 }
+// Where an event stands, and whether it still does. (a whole day is the same day wherever it was read)
+export const placeOf = (ev) => (ev.allDay ? `${ev.day} ${ev.endDay}` : `${ev.at} ${ev.end}`);
 const WHY = { changed: "It was changed somewhere else. Open it and try again.", login: "The calendar server refused the password.", "not-found": "It isn't there any more." };
 // (the version its file has now, and what its time is called: a next change must name them)
 export const calledNow = (ev, now) => Object.assign(ev, { uid: now.uid, rid: now.rid, ref: now.ref });

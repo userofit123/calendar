@@ -173,7 +173,7 @@ function upEv() {
 }
 // Other days or another view while an event is held (a key): it is let go of, and stays where it was.
 function letGo() { if (moveFrom) { moving.value = null; upEv(); quietTillUp(); } }
-watch(() => props.days.join(), letGo);
+watch(() => props.days.join(), () => { letGo(); adDrag.letGo(); });
 onBeforeUnmount(letGo);
 function clickEv(ev) { if (Date.now() >= quietUntil) emit("open", ev); }
 

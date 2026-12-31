@@ -12,7 +12,9 @@ export const unread = (answers) => new Set(answers.flatMap((a) => [...(a.pending
 
 // { src, names: what the event was and is called ([{ uid, rid }]), rep: whether it is one time of a series, at, and
 //   now: what it says since, whole: all of it, for days it wasn't on before; or gone: "one", "following" or "all" (deleted),
-//   href, ref: the file it is in, and that file's version now (null: not known), next: a series that goes on under this name }
+//   href, ref: the file it is in, and that file's version now (null: not known), next: a series that goes on under this name,
+//   words, from: what a change of a series says of its other times too ({ title: [before, now], ... }), all or only the ones after }
+// at is 0 until it is saved: then nothing is known of it yet. (one dragged is on screen already, and counts from the start)
 let changes = [];
 const byName = (rep, a, b) => a.uid === b.uid && (!rep || (a.rid ?? "") === (b.rid ?? ""));
 export const sameEvent = (a, b) => a.src === b.src && byName(a.rep, a, b);
@@ -24,10 +26,16 @@ const inFile = (c, e) => {
   if (!c.href || e.ref?.href !== c.href || e.ref.old) return e;
   return { ...e, ...(c.next && fromItOn(c, e) ? { uid: c.next } : {}), ref: c.ref && !(c.next && fromItOn(c, e)) ? c.ref : { ...e.ref, old: true } };
 };
+// The other times of a series that was changed say so too, unless they had words of their own.
+const alsoSays = (c, e) => {
+  if (!c.words || !(c.from ? fromItOn(c, e) : c.names.some((n) => n.uid === e.uid))) return e;
+  return { ...e, ...Object.fromEntries(Object.entries(c.words).filter(([k, [was]]) => (e[k] || "") === (was || "")).map(([k, [, now]]) => [k, now])) };
+};
 // events: read as asOf says. add: a changed event that isn't among them is put in, until its calendar was read for any days
 // (from then on it may have been changed or deleted elsewhere, and only what was read says so).
 function laid(events, asOf, add = false) {
   for (const c of changes) {
+    if (!c.at) continue;
     if (asOf?.[c.src] >= c.at) c.read = true;
     if (!(asOf?.[c.src] < c.at)) continue;
     let there = false;
@@ -35,7 +43,7 @@ function laid(events, asOf, add = false) {
     for (const e of events) {
       if (e.src !== c.src) out.push(e);
       else if (c.gone ? goes(c, e) : isIt(c, e)) { there = true; if (!c.gone) out.push({ ...e, ...c.now }); }
-      else out.push(inFile(c, e));
+      else out.push(inFile(c, alsoSays(c, e)));
     }
     if (add && !there && c.whole && !c.read) out.push(c.whole);
     events = out;
@@ -43,6 +51,18 @@ function laid(events, asOf, add = false) {
   return events;
 }
 export const withSaved = (answer) => [...laid(answer.events ?? [], answer.asOf)];
+
+// Changed events that weren't on these days, or in that calendar, before: put in, in their calendar's color.
+function added(events, asOf, { from, to, sources }) {
+  const colors = new Map((sources ?? []).map((s) => [s.id, s.color]));
+  return laid([], asOf, true).filter((w) => inside(w, from, to) && !events.some((e) => sameEvent(w, e))).map((e) => ({ ...e, color: e.ownColor ?? colors.get(e.src) ?? e.color }));
+}
+const inside = (e, from, to) => (e.end ?? e.at) >= from && e.at < to;
+// What is on screen, with a change just saved. days: { from, to, sources }
+export function changedNow(events, asOf, days) {
+  const now = laid(events, asOf);
+  return [...now, ...added(now, asOf, days)].sort((a, b) => a.at - b.at);
+}
 
 // Keeps a change (as above, without `at`) once it is saved. dragged: it is on screen already, so from the moment it is sent
 // (it would go back while it is on its way). work(change): sends it, and gives the server's answer ({ at }); when that
@@ -69,12 +89,9 @@ export function toShow(answers, shown, shownAsOf, { from, to }) {
     const have = new Set(all.map(nameOf));
     all = [...all, ...laid(list.filter((e) => behind.has(e.src)), shownAsOf).filter((e) => !have.has(nameOf(e)))];
   }
-  // changed events that weren't on these days before
-  const added = laid([], oldest, true).filter((w) => !all.some((e) => sameEvent(w, e)));
-  if (all === got && !added.length && !Object.keys(oldest).some((id) => changes.some((c) => c.src === id && oldest[id] < c.at))) return { events: got, asOf };
-  const colors = new Map((answers[0].sources ?? []).map((s) => [s.id, s.color]));
-  const plain = new Set(answers.flatMap((a) => a.events ?? [])), inside = (e) => (e.end ?? e.at) >= from && e.at < to;
+  const more = added(all, oldest, { from, to, sources: answers[0].sources });
+  if (all === got && !more.length && !Object.keys(oldest).some((id) => changes.some((c) => c.src === id && oldest[id] < c.at))) return { events: got, asOf };
+  const plain = new Set(answers.flatMap((a) => a.events ?? []));
   // (one moved to other days than these goes)
-  return { asOf, events: [...all, ...added.map((e) => ({ ...e, color: e.ownColor ?? colors.get(e.src) ?? e.color }))]
-    .filter((e) => plain.has(e) || inside(e)).sort((a, b) => a.at - b.at) };
+  return { asOf, events: [...all, ...more].filter((e) => plain.has(e) || inside(e, from, to)).sort((a, b) => a.at - b.at) };
 }

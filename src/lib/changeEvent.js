@@ -40,7 +40,7 @@ async function send(method, body, shown, dragged) {
   if (gone) run = whileSaving({ ...change, gone: rep ? body.scope : "all" }, work);
   // (to another calendar: gone from one, there in the other. Of a series only the time on screen is known, so that waits)
   else if (moves) run = rep ? work(change) : whileSaving({ ...change, gone: "all" }, (c) => whileSaving({ ...change, src: body.to, href: null, now, whole: { ...shown, ...now } }, (d) => work(c).then((r) => { Object.assign(d.whole, now); return r; })));
-  else run = whileSaving({ ...change, now, whole: shown.uid ? { ...shown, ...now } : null }, work, dragged);
+  else run = whileSaving({ ...change, now, ...(rep && body.scope !== "one" ? { words: newWords(now, shown), from: body.scope === "following" } : {}), whole: shown.uid ? { ...shown, ...now } : null }, work, dragged);
   const after = run.then(() => left);
   after.catch(() => {});
   if (href) onItsWay.set(key, after);
@@ -57,6 +57,10 @@ function saysNow(b, shown) {
   if (b.repeat && b.repeat !== "keep" && b.repeat !== (shown.repeat?.kind ?? "none")) Object.assign(x, { repeat: { kind: b.repeat, every: 1 }, rep: b.repeat !== "none" });
   return x;
 }
+
+// What a change says anew, for the other times of the series: { title: [before, now], ... }. (not the times: how a series moves is
+// the server's to work out)
+const newWords = (now, shown) => Object.fromEntries(["title", "where", "notes", "url", "ownColor", "color"].filter((k) => k in now && (now[k] || "") !== (shown[k] || "")).map((k) => [k, [shown[k], now[k]]]));
 
 // Whether an event says what another one, or a form, does.
 const text = (v) => String(v ?? "").trim(), asked = (l) => (l ?? []).map((g) => `${text(g.email).toLowerCase()} ${g.status ?? "needs-action"}`).sort().join();
