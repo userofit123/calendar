@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import PrioreMark from "./PrioreMark.vue";
 import { hebrewDays, dimmed } from "../../core/viewPrefs.js";
 import { timeIn, zone2, zoneShort } from "../../core/zone2.js";
@@ -62,7 +62,13 @@ function scrollToNow() {
   g.scrollTop = Math.max(0, top * HOUR / 60 - (top < at ? 8 : 0));
   openedAt = blocks.length ? null : g.scrollTop;
 }
-watch(events, () => { if (openedAt != null && grid.value?.scrollTop === openedAt) scrollToNow(); });
+const stillOpening = () => openedAt != null && grid.value?.scrollTop === openedAt;
+// (once they are drawn: the whole-day ones across the top leave the hours less room)
+watch(events, () => { if (stillOpening()) nextTick(scrollToNow); });
+// The search takes this view's place: where the hours stood (null: nobody has scrolled and the events are still to come),
+// and back to there after it (null: it opens as usual).
+const hoursAt = () => (stillOpening() ? null : grid.value?.scrollTop ?? null);
+function scrollBack(top) { if (top == null) scrollToNow(); else if (grid.value) grid.value.scrollTop = top; }
 // A click on an empty time makes an event from that half hour; dragging (mouse or pen) makes one for the stretch
 // dragged over, in quarter hours. Esc while dragging lets go of it.
 const SNAP = 15;
@@ -108,7 +114,7 @@ function downEv(ev, e, mode = "move") {
     el: e.currentTarget, id: e.pointerId, ci: props.days.indexOf(startOfDay(s)), last: { x: e.clientX, y: e.clientY } };
   // the pointer's moves come here from the start, even when they leave the event at once (its edge is thin)
   if (e.pointerType !== "touch") { moveFrom = f; try { f.el.setPointerCapture(f.id); } catch {} return; }
-  touchHold(e, (at) => { moveFrom = f; pickUp(f); moveTo(at.clientX, at.clientY); });
+  touchHold(e, (at) => { if (!f.el.isConnected) return; moveFrom = f; pickUp(f); moveTo(at.clientX, at.clientY); });
 }
 // Esc while dragging: it stays where it was
 const escMove = (e) => { if (e.key === "Escape" && moving.value) { e.stopPropagation(); e.preventDefault(); moving.value = null; upEv(); quietTillUp(); } };
@@ -165,6 +171,10 @@ function upEv() {
   settled.value = ev; setTimeout(() => { if (settled.value === ev) settled.value = null; }, 450);
   moves.retime(ev, at2, end2, x.end);
 }
+// Other days or another view while an event is held (a key): it is let go of, and stays where it was.
+function letGo() { if (moveFrom) { moving.value = null; upEv(); quietTillUp(); } }
+watch(() => props.days.join(), letGo);
+onBeforeUnmount(letGo);
 function clickEv(ev) { if (Date.now() >= quietUntil) emit("open", ev); }
 
 // Dragging an event to another day: in the month, and the week's all-day row (whole-day events and Priore tasks).
@@ -205,7 +215,7 @@ function stopDrawing() {
   dragFrom = null; drag.value = null; quietTillUp();
   return true;
 }
-defineExpose({ scrollToNow, stopDrawing });
+defineExpose({ scrollToNow, hoursAt, scrollBack, stopDrawing });
 </script>
 
 <template>

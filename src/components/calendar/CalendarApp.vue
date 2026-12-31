@@ -229,6 +229,11 @@ const cols = computed(() => {
 const weekEl = ref(null);
 const scrollToNow = () => nextTick(() => weekEl.value?.scrollToNow());
 watch(() => win.cview, (v) => { if (v === "week" || v === "day") scrollToNow(); });
+// The search takes the week's place, also while an event it found is open: after it the hours stand where they were.
+// (Today, or another view picked, ends the search too, and scrolls after this.)
+let hoursWere = null;
+watch(searching, (on) => { if (on) hoursWere = weekEl.value?.hoursAt() ?? null; });
+watch(searching, (on) => { if (!on) weekEl.value?.scrollBack(hoursWere); }, { flush: "post" });
 
 // ---- Keys: ← → (or K J) move, T today, M W D A views, N new, / search, R refresh, E change, Esc closes ----
 // Keys work while focus is anywhere in this app's window (its title bar included), or nowhere in particular.

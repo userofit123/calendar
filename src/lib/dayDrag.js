@@ -13,7 +13,7 @@ import { touchHold, dragging, onRelease } from "./touchHold.js";
 // (a Priore task over the hours), else null; place(ev, day, minute): letting go there.
 export function useDayDrag({ can, dayAt, drop, slotAt, timeAt, place }) {
   const drag = ref(null); // { ev, from, to } while dragging
-  let start = null, ghost = null, gliding = null, quietUntil = 0;
+  let start = null, ghost = null, gliding = null, finish = null, gone = false, quietUntil = 0;
   const esc = (e) => { if (e.key === "Escape" && drag.value) { e.stopPropagation(); land(false); quietUntil = Infinity; onRelease(() => (quietUntil = Date.now() + 400)); } };
 
   // el: the event's own element, when the press came to something around it (a phone's month day)
@@ -22,7 +22,7 @@ export function useDayDrag({ can, dayAt, drop, slotAt, timeAt, place }) {
     const s = { ev, day, x: e.clientX, y: e.clientY, el, id: e.pointerId };
     if (e.pointerType !== "touch") { start = s; try { s.el.setPointerCapture(s.id); } catch {} return; } // (its moves come here even off it)
     // a finger: only once it has held still (else the page scrolls as usual)
-    touchHold(e, (at) => { start = s; lift(s, at); follow(at); });
+    touchHold(e, (at) => { if (gone) return; start = s; lift(s, at); follow(at); });
   }
   function lift(s, e) {
     const r = s.el.getBoundingClientRect(), cs = getComputedStyle(s.el);
@@ -75,7 +75,7 @@ export function useDayDrag({ can, dayAt, drop, slotAt, timeAt, place }) {
     const days = ok ? Math.round((x.to - x.from) / 86400_000) : 0;
     const to = (days && slotAt?.(x.to, s)) || (days ? null : { left: s.rect.left, top: s.rect.top });
     const ms = to ? motionMs(180) : 0;
-    const done = () => { gliding = null; reset(); if (days) drop(x.ev, days); };
+    const done = finish = () => { gliding = null; reset(); if (days) drop(x.ev, days); };
     if (!ms) { done(); return; }
     el.style.transition = `left ${ms}ms ${EASE.out}, top ${ms}ms ${EASE.out}, rotate ${ms}ms ${EASE.out}, box-shadow ${ms}ms ${EASE.out}`;
     Object.assign(el.style, { left: `${to.left}px`, top: `${to.top}px`, rotate: "0deg", boxShadow: "none" });
@@ -84,6 +84,7 @@ export function useDayDrag({ can, dayAt, drop, slotAt, timeAt, place }) {
   function reset() { if (ghost) dragging(false); ghost?.remove(); ghost = null; drag.value = null; start = null; window.removeEventListener("keydown", esc, true); }
   function up() { land(true); }
   function cancel() { land(false); }
-  onBeforeUnmount(() => { clearTimeout(gliding); gliding = null; reset(); });
+  // The view goes (another one is chosen): a drop still gliding is made at once, a drag still held is let go of.
+  onBeforeUnmount(() => { gone = true; clearTimeout(gliding); if (gliding) finish(); else reset(); });
   return { drag, down, move, up, cancel, quiet: () => Date.now() < quietUntil };
 }
