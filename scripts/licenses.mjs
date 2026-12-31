@@ -85,6 +85,8 @@ function write() {
   }
   const text = (f) => fs.readFileSync(path.join(import.meta.dirname, "licenses", f), "utf8").trim();
   put(text("unicode.txt"), "Unicode CLDR (the names Windows gives time zones)");
+  // (rolldown carries these helpers inside it, and puts them in the build for older browsers)
+  put(text("oxc-runtime.txt"), "@oxc-project/runtime");
   for (const name of APACHE) put(text("apache-2.0.txt"), name);
   put(SUFFIXES, "Public Suffix List, as part of OkHttp");
   const line = "=".repeat(40);
