@@ -221,11 +221,31 @@ function rebuild(ls, put, after = new Map()) {
   }
   return out;
 }
-// Whether two files say the same, whoever wrote them down last (a server may order the lines its own way).
-export const sameText = (a, b) => {
-  const of = (t) => unfold(t).filter((l) => !/^(PRODID|DTSTAMP|LAST-MODIFIED|CREATED|SEQUENCE)[:;]/i.test(l)).sort().join("\n");
-  return of(a) === of(b);
-};
+// Whether a file holds what was written to it. A server may write it down in its own way (order, folding, stamps, its
+// own lines added, a length for an end), so what is read from it is compared: each event, its times, rules and texts. Of
+// all the rest, every line that was sent has to be there, with the same value.
+const READ = new Set(["DTSTART", "DTEND", "DURATION", "RRULE", "EXDATE", "RDATE", "RECURRENCE-ID", "SUMMARY", "LOCATION", "DESCRIPTION", "UID", "CREATED", ...STAMPS]);
+function saidIn(text) {
+  const ls = unfold(text), when = (d) => (d ? d.day ?? d.at : null), list = (l) => [...new Set((l ?? []).map(when))].sort().join(), word = (s) => (s ?? "").replace(/\s+/g, " ").trim();
+  const rule = (r) => (r ? Object.entries(r).filter(([k, v]) => !(k === "INTERVAL" && +v === 1) && !(k === "WKST" && /^MO$/i.test(v))).map(([k, v]) => `${k}=${v.toUpperCase().split(",").sort()}`).sort().join(";") : null);
+  return blocks(ls, parseIcs(text, Infinity).events).map((b) => {
+    const e = b.ev, rest = new Set();
+    let depth = 0;
+    for (const l of ls.slice(b.from + 1, b.to)) {
+      const p = prop(l);
+      if (!p) continue;
+      if (p.name === "BEGIN") depth++;
+      if (depth || !READ.has(p.name) || (p.name === "RDATE" && p.params.VALUE === "PERIOD")) rest.add(`${p.name}:${p.value.trim().toLowerCase()}`);
+      if (p.name === "END") depth--;
+    }
+    return { rest, key: JSON.stringify([e.uid, when(e.recurrenceId), when(e.start), e.start ? lengthOf(e) : null, e.rrule || e.rdates.length ? e.start?.tz : null, rule(e.rrule), list(e.exdates), list(e.rdates), word(e.title), word(e.where), word(e.notes)]) };
+  }).sort((a, b) => (a.key < b.key ? -1 : 1));
+}
+export function sameText(there, sent) {
+  if (there === sent) return true;
+  const a = saidIn(there), b = saidIn(sent);
+  return a.length === b.length && b.every((x, i) => a[i].key === x.key && [...x.rest].every((l) => a[i].rest.has(l)));
+}
 const BUDGET = () => ({ left: 200_000, until: Date.now() + 1000 });
 // How many times a series' rule came before a time (for a COUNT carried over to the series that goes on from there).
 const before = (ev, at) => upcoming([{ ...ev, recurrenceId: null, exdates: [], rdates: [] }], ev.start.at - 1, at, BUDGET()).filter((o) => o.at < at).length;
@@ -245,14 +265,14 @@ function keepDates(l, form, ok) {
 }
 // The series stops just before rid: UNTIL the day before (dates) or the second before (times); COUNT gives way to it.
 // The extra dates from then on go too.
-function endBefore(ls, master, rid, form) {
-  const { lines: rest } = body(ls, master, (n) => n === "RRULE");
+function endBefore(ls, master, rid, form, now) {
+  const { lines: rest, seq } = body(ls, master, (n) => n === "RRULE" || STAMPS.has(n));
   const r = master.ev.rrule ? Object.entries(master.ev.rrule).filter(([k]) => k !== "UNTIL" && k !== "COUNT").map(([k, v]) => `${k}=${v}`) : [];
   const until = form.kind === "date" ? `UNTIL=${ymd(isoDay(dayNum(rid) - 1))}` : `UNTIL=${stamp(Number(rid) - 1000)}`;
   // (a rule that had ended before then keeps its own end)
-  const own = master.ev.rrule?.UNTIL ? parseUntil(master.ev.rrule.UNTIL, master.ev.start) : null;
-  const end = own && own.at < ridAt(rid) - DAY ? `UNTIL=${master.ev.rrule.UNTIL}` : until;
-  return vevent(rest.flatMap((l) => (prop(l)?.name === "RDATE" ? keepDates(l, form, (at) => at < ridAt(rid)) : [l])), r.length ? [`RRULE:${[...r, end].join(";")}`] : []);
+  const { UNTIL, COUNT } = master.ev.rrule ?? {}, own = UNTIL ? parseUntil(UNTIL, master.ev.start) : null;
+  const end = COUNT && before(master.ev, ridAt(rid)) >= Number(COUNT) ? `COUNT=${COUNT}` : own && own.at + (own.allDay ? DAY - 1 : 0) < ridAt(rid) ? `UNTIL=${UNTIL}` : until;
+  return vevent(rest.flatMap((l) => (prop(l)?.name === "RDATE" ? keepDates(l, form, (at) => at < ridAt(rid)) : [l])), [...stamps(now, seq), ...(r.length ? [`RRULE:${[...r, end].join(";")}`] : [])]);
 }
 const ridAt = (rid) => (typeof rid === "string" && /^\d{4}-\d{2}-\d{2}$/.test(rid) ? dayNum(rid) * DAY : Number(rid));
 const later = (b, rid) => b.ev?.recurrenceId && keyAt(b.ev.recurrenceId) >= ridAt(rid);
@@ -388,8 +408,11 @@ function remake({ ls, master, others, form, m, e, opened, kind, was, now, tail }
     const rid = b.ev.recurrenceId, key = moved(rid), again = shifted && kept(rid, key), t = !m.still && b.ev.start ? alongside(b, key) : null;
     // one that no longer falls on a day of the series gets that day added to it, so every app goes on showing it
     if (again) extra.push(keyProp("RDATE", nf, key));
-    const drop = says(set), { lines: r } = body(ls, b, (n) => drop(n) || (tail && n === "UID") || (!m.still && n === "RECURRENCE-ID") || (t && WHEN.has(n)));
-    put.set(b, vevent(r, [...(tail ? [`UID:${tail.uid}`] : []), ...(m.still ? [] : [keyProp("RECURRENCE-ID", nf, key)]), ...(t ?? []), ...textLines(set)]));
+    if (!tail && m.still && !Object.keys(set).length) continue; // (nothing of it changes)
+    // (RANGE: a change another app made for that time and the ones after it)
+    const range = b.rid.params.RANGE, name = range ? `RECURRENCE-ID;RANGE=${range}` : "RECURRENCE-ID";
+    const drop = says(set), { lines: r, seq: n0 } = body(ls, b, (n) => drop(n) || STAMPS.has(n) || (tail && n === "UID") || (!m.still && n === "RECURRENCE-ID") || (t && WHEN.has(n)));
+    put.set(b, vevent(r, [...(tail ? [`UID:${tail.uid}`] : []), ...(m.still ? [] : [keyProp(name, nf, key)]), ...stamps(now, n0), ...(t ?? []), ...textLines(set)]));
   }
   function kept(rid, key) {
     if (have.includes(keyOf(key))) return false;
@@ -477,7 +500,7 @@ export function changeEvent(text, o) {
     const newUid = `${crypto.createHash("sha256").update(`${uid}\n${o.rid}\n${text}`).digest("hex").slice(0, 32)}@calendar-app`;
     const go = mine.filter((b) => b !== master && later(b, o.rid));
     const { series, put } = remake({ ...all, others: go, tail: { uid: newUid, base: at, left: count, ended } });
-    const old = new Map([[master, endBefore(ls, master, o.rid, form)], ...go.map((b) => [b, []])]);
+    const old = new Map([[master, endBefore(ls, master, o.rid, form, now)], ...go.map((b) => [b, []])]);
     return { uid, text: wrapLines(rebuild(ls, old)), next: { uid: newUid, text: calendar([series, ...put.values()].filter((x) => x.length), clocksOf(ls)) } };
   }
   const { series, put } = remake({ ...all, others: mine.filter((b) => b !== master && b.ev?.recurrenceId) });
@@ -507,7 +530,7 @@ export function removeEvent(text, o) {
     put = new Map([[master, vevent(rest, [ex, ...stamps(o.now ?? Date.now(), seq)])]]);
     if (override) put.set(override, []);
   } else {
-    put = new Map([[master, endBefore(ls, master, o.rid, formOf(master.start, master.ev.start))]]);
+    put = new Map([[master, endBefore(ls, master, o.rid, formOf(master.start, master.ev.start), o.now ?? Date.now())]]);
     for (const b of mine) if (b !== master && later(b, o.rid)) put.set(b, []);
   }
   if (!put.size) throw notFound();

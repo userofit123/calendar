@@ -6,6 +6,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
+import http from "node:http";
+import { Readable } from "node:stream";
 import vm from "node:vm";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
@@ -90,6 +92,91 @@ for (const mode of Object.keys(BUILDS)) {
       }
     }
     assert.deepEqual(missing, []); // (webpush's priv: only its own sendPush reads it)
+  });
+  test(`${mode}: the stand-ins for the server's own parts, called as the server calls them, answer as the real ones do`, async () => {
+    const resolveId = await swapOf(mode), from = at("server/calendar.js");
+    const both = async (part) => [await import(new URL(`../server/${part}`, import.meta.url)), await load(resolveId(`./${part}`, from))];
+    const tell = async (work) => { try { return await work(); } catch (e) { return { failed: true, blocked: !!e.blocked, status: e.status ?? null }; } };
+    globalThis.window = globalThis;
+
+    // what was sent: a stream on the server, text in the page
+    const [net, net2] = await both("net.js");
+    for (const text of ['{"a":[1,"é"]}', "", "not json", "null"]) {
+      const real = () => Readable.from(text ? [Buffer.from(text)] : []), page = () => ({ bodyText: text });
+      assert.deepEqual(await tell(() => net2.bodyJson(page(), 10_000)), await tell(() => net.bodyJson(real(), 10_000)), `bodyJson of ${text}`);
+      assert.equal(await net2.body(page(), 10_000), String(await net.body(real(), 10_000)), `body of ${text}`);
+    }
+
+    // the network: the same questions to a server, one of them sent on to another origin
+    const asked = [];
+    const answer = (req, res) => { let sent = ""; req.on("data", (d) => (sent += d)); req.on("end", () => {
+      asked.push([req.method, req.url, req.headers["x-always"] ?? null, req.headers.authorization ?? null, sent]);
+      if (req.url === "/on") { res.writeHead(302, { location: `http://127.0.0.1:${other.address().port}/end` }); return res.end(); }
+      res.writeHead(req.url === "/no" ? 404 : 200, { "content-type": "text/plain" }); res.end("héllo " + req.url);
+    }); };
+    const one = http.createServer(answer), other = http.createServer(answer);
+    for (const s of [one, other]) await new Promise((ok) => s.listen(0, "127.0.0.1", ok));
+    globalThis.Capacitor = { Plugins: { CalendarHttp: { request: async (o) => {
+      const r = await fetch(o.url, { method: o.method, headers: o.headers, body: o.body ?? undefined, redirect: "manual" });
+      return { status: r.status, url: o.url, headers: Object.fromEntries(r.headers), body: await r.text() };
+    } } } };
+    try {
+      const base = `http://127.0.0.1:${one.address().port}`;
+      const talk = async (n) => {
+        asked.length = 0;
+        const say = (r) => (r.failed ? r : { status: r.status, url: r.url, type: r.headers["content-type"] ?? null, body: r.body.toString("utf8") });
+        const opts = { headers: { "x-always": "yes" }, keys: { authorization: "Bearer k" }, time: 5000 }, g = n.guard({});
+        const said = [];
+        for (const ask of [n.safeFetch, g.request]) {
+          said.push(say(await tell(() => ask(base + "/a", opts))), say(await tell(() => ask(base + "/on", opts))), say(await tell(() => ask(base + "/on", { ...opts, hops: 0 }))));
+          said.push(say(await tell(() => ask(base + "/p", { ...opts, method: "PUT", body: "sént" }))), say(await tell(() => ask("file:///etc/hosts", opts))));
+        }
+        said.push(await tell(() => g.get(base + "/a", opts.keys)), await tell(() => g.get(base + "/no", {})));
+        return { said, asked: [...asked] };
+      };
+      if (mode === "android") {
+        const real = await talk(net);
+        assert.equal(real.asked.length, 12); // (each address was really asked)
+        assert.deepEqual(await talk(net2), real);
+      } else {
+        // the demo asks nothing: it refuses as a failed request does, and its pretend server shows a trusted certificate
+        const { said, asked } = await talk(net2);
+        assert.ok(said.every((r) => r.failed && r.status === 502)); assert.deepEqual(asked, []);
+        const r = await net2.guard({}).request("https://demo.invalid/", { peer: true, noBody: true });
+        assert.deepEqual([r.status, typeof r.headers, r.cert.trusted, typeof r.cert.name], [207, "object", true, "string"]);
+      }
+    } finally { delete globalThis.Capacitor; for (const s of [one, other]) { s.closeAllConnections(); s.close(); } }
+
+    // passwords: sealed and opened again; one from elsewhere stays as it is, and is locked
+    const [secrets, secrets2] = await both("secrets.js"), sub = (n) => { const d = path.join(dir, `${mode}-${n}`); fs.mkdirSync(d); return d; };
+    const box = (b, foreign) => {
+      const s = b.seal("pa\"ss é");
+      return [b.open(s), b.seal(s) === s, b.locked(b.open(s)), b.seal(""), b.seal(null), b.open("as typed"), b.locked("as typed"), b.locked(null),
+        ...(foreign ? [b.open(foreign) === foreign, b.seal(foreign) === foreign, b.locked(b.open(foreign))] : [])];
+    };
+    const foreign = { android: "ks1:AAAA" }[mode], warn = console.warn; // (the demo keeps no passwords)
+    console.warn = () => {};
+    try { assert.deepEqual(box(secrets2.secretBox(sub("a")), foreign), box(secrets.secretBox(sub("b")), foreign && secrets.secretBox(sub("c")).seal("x"))); } finally { console.warn = warn; }
+
+    // calendar servers found: a list of the same kind of thing, empty for a kind or containers there are none of
+    const [services, services2] = await both("services.js");
+    const kindOf = (x) => (Array.isArray(x) ? x.map(kindOf) : typeof x === "object" && x ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k, kindOf(v)])) : typeof x);
+    const box1 = { Names: ["/radicale"], Image: "tomsquest/docker-radicale", State: "running", Ports: [{ PrivatePort: 5232, PublicPort: 5232 }], Labels: {}, NetworkSettings: { Networks: { n: { IPAddress: "172.18.0.2" } } } };
+    const found = services.findServices([box1], "caldav", "");
+    assert.equal(found.length, 1);
+    for (const s of services2.findServices([box1], "caldav", "")) assert.deepEqual({ ...kindOf(s), addresses: ["string"] }, { ...kindOf(found[0]), addresses: ["string"] });
+    assert.deepEqual(services2.findServices([], "nothing", ""), services.findServices([], "nothing", ""));
+    assert.equal(services2.KINDS.caldav.find((k) => k.product === "x"), undefined);
+
+    // push: none in either, said with a word the server's code knows, and no address is taken
+    const [push, push2] = await both("webpush.js"), endpoint = "https://fcm.googleapis.com/fcm/send/abc";
+    assert.equal(typeof push2.loadKeys(sub("k")).pub.toString("base64url"), "string");
+    assert.equal(typeof push2.endpointOk(endpoint), typeof push.endpointOk(endpoint));
+    const keys = push.loadKeys(sub("p")), ecdh = crypto.createECDH("prime256v1"); ecdh.generateKeys();
+    const to = { endpoint, keys: { p256dh: ecdh.getPublicKey().toString("base64url"), auth: crypto.randomBytes(16).toString("base64url") } };
+    const words = await Promise.all([201, 410, 500].map((status) => push.sendPush(async () => ({ status, headers: {}, body: Buffer.alloc(0) }), keys, to, { id: "x" }, { subject: "https://example.com" })));
+    const word = await push2.sendPush(async () => ({ status: 201 }), push2.loadKeys(), to, { id: "x" }, { subject: "https://example.com" });
+    assert.ok(words.includes(word) && word !== "ok", `${word} is one of ${words}`);
   });
   test(`${mode}: files, paths and hashes answer as Node's do`, async () => {
     const resolveId = await swapOf(mode), from = at("server/calendar.js");

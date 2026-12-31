@@ -67,6 +67,17 @@ const all = (tag, s) => [...inside(tag, s)];
 // An address in an answer, made whole; null when it isn't one (then only that entry is left out).
 const whole = (href, base) => { try { return new URL(href, base).href; } catch { return null; } };
 
+// Whether an answer came whole: its outer element is there and closed. One cut off on the way, or empty, says nothing
+// about the calendar; it must never pass for one with no events.
+function isWhole(xml) {
+  const i = xml.lastIndexOf("multistatus");
+  if (i < 0) return false;
+  if (/<\/(?:[\w.-]{1,50}:)?$/.test(xml.slice(Math.max(0, i - 60), i))) return /^\s*>/.test(xml.slice(i + 11, i + 30));
+  return /<(?:[\w.-]{1,50}:)?$/.test(xml.slice(Math.max(0, i - 60), i)) && /^(?:\s[^<>]*)?\/>\s*$/.test(xml.slice(i + 11)); // (<multistatus/>: nothing in it)
+}
+// A server that only sends a part because there is too much says so inside its answer (507).
+const TOO_MUCH = /<(?:[\w.-]{1,50}:)?status>\s*HTTP\/[\d.]+ 507\b/;
+
 // [{ href, displayname, color, calendar, components, principal, home, data }] from the props that were found (status 200).
 export function parseMultistatus(xml) {
   return all("response", local(String(xml))).map((r) => {
@@ -99,8 +110,10 @@ export function calendarsIn(responses, base) {
     .filter((c) => c.url);
 }
 const folderName = (href) => { const last = href.split("/").filter(Boolean).pop() || "Calendar"; try { return decodeURIComponent(last); } catch { return last; } };
+// A text of its own: one cut out of a big answer keeps all of that answer in memory for as long as it is kept.
+const ownText = (s) => (s == null ? s : JSON.parse(JSON.stringify(s)));
 // The events in an answer that are kept on the calendar's own server: [{ href, etag, data }].
-const objectsIn = (r, origin) => r.responses.filter((x) => x.data).map((x) => ({ href: whole(x.href, r.url), etag: x.etag, data: x.data }))
+const objectsIn = (r, origin) => r.responses.filter((x) => x.data).map((x) => ({ href: whole(x.href, r.url), etag: ownText(x.etag), data: ownText(x.data) }))
   .filter((x) => x.href && new URL(x.href).origin === origin);
 // The places (paths) of the events in a list without their text.
 const pathsIn = (r, origin) => r.responses.map((x) => whole(x.href, r.url)).filter(Boolean).map((h) => new URL(h))
@@ -117,7 +130,10 @@ async function dav(request, url, method, body, depth, creds, opts, pin = new URL
   if (new URL(r.url).origin !== pin) throw elsewhere();
   if (r.status === 401 || r.status === 403) throw login();
   if (r.status !== 207) throw Object.assign(new Error(`answered ${r.status}`), { status: r.status });
-  return { responses: parseMultistatus(r.body.toString("utf8")), url: r.url };
+  const xml = r.body.toString("utf8");
+  if (!isWhole(xml)) throw Object.assign(new Error("its answer was cut off"), { reason: "server-error", cutOff: true });
+  if (TOO_MUCH.test(xml)) throw new Error("it's too big");
+  return { responses: parseMultistatus(xml), url: r.url };
 }
 
 // Whether a CalDAV server answers at this address: "ok", "login" (it does, with a password), or throws.
@@ -151,7 +167,14 @@ export async function calendarObjects(request, url, creds, from, to, opts = {}) 
   const mine = (r) => objectsIn(r, origin);
   try { return mine(await dav(request, url, "REPORT", QUERY(from, to), 1, creds, opts)); }
   catch (e) { if (!/too big/.test(e.message)) throw e; }
-  const list = await dav(request, url, "REPORT", QUERY(from, to, false), 1, creds, opts);
+  let list;
+  try { list = await dav(request, url, "REPORT", QUERY(from, to, false), 1, creds, opts); }
+  catch (e) {
+    // even the list of places is too big: half the days at a time (an event over the middle is in both)
+    if (!/too big/.test(e.message) || to - from <= 86400_000) throw e;
+    const mid = from + Math.floor((to - from) / 2), first = await calendarObjects(request, url, creds, from, mid, opts), have = new Set(first.map((o) => o.href));
+    return [...first, ...(await calendarObjects(request, url, creds, mid, to, opts)).filter((o) => !have.has(o.href))];
+  }
   const hrefs = pathsIn(list, origin);
   const out = [];
   for (let i = 0; i < hrefs.length; i += BATCH) out.push(...mine(await dav(request, url, "REPORT", MULTIGET(hrefs.slice(i, i + BATCH)), 1, creds, opts)));
@@ -194,6 +217,8 @@ export async function calendarText(request, url, creds, from, to, opts = {}) {
 async function one(request, url, method, body, headers, creds, opts) {
   // (a change can take a server a while, e.g. one that keeps a history of every change: 30 s, not the usual 12)
   const r = await request(url, { method, body, headers, keys: auth(creds?.user, creds?.pass), hops: 0, time: 30_000, ...opts });
+  // (the same event is there already, under another file name)
+  if ((r.status === 409 || r.status === 403) && String(r.body ?? "").includes("no-uid-conflict")) throw Object.assign(new Error("it is there already"), { status: 412, changed: true, uid: true });
   if (r.status === 401 || r.status === 403) throw login();
   if (r.status === 412) throw Object.assign(new Error("it changed"), { status: 412, changed: true });
   if (r.status === 404 || r.status === 410) throw Object.assign(new Error("not there"), { status: r.status, notFound: true });

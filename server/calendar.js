@@ -30,14 +30,20 @@ export const COLORS = 22; // colours are picked from the app's palette (src/lib/
 const nextColor = (n) => 8 + (n % (COLORS - 8));
 const HEX = /^#[0-9a-f]{6}$/i;
 const colorIn = (c) => (typeof c === "string" && HEX.test(c) ? c.toLowerCase() : Number.isInteger(c) ? Math.abs(c) % COLORS : null);
-const MAX_SOURCES = 30, MAX_EVENTS = 3000, MAX_RANGE = 120 * 86400_000;
-const WORK_STEPS = 1_000_000, WORK_MS = 1500; // working out repeats, for all of one person's calendars together
+const MAX_SOURCES = 30, MAX_RANGE = 120 * 86400_000;
+const WORK_STEPS = 1_000_000, WORK_MS = 1500; // working out repeats, for one calendar and stretch of days
+// Lists of events are counted by about how many bytes they take (sizeOf). ANSWER_MAX: one look's answer (some 100,000
+// usual events). HELD_MAX, HELD_MS: what is kept only to be quick, all together, and for how long unused.
+const EVENT_SIZE = 400, ANSWER_MAX = 60_000_000, HELD_MAX = 48_000_000, HELD_MS = 10 * 60_000;
+const sizeOf = (list) => list.reduce((n, e) => n + EVENT_SIZE + (e.title?.length ?? 0) + (e.where?.length ?? 0) + (e.notes?.length ?? 0), 0);
 // One calendar may take SOURCE_MS to answer; what was read is kept LINK_MS (links) or RANGED_MS (CalDAV, Priore), a failure FAIL_MS.
 const WHOLE_MS = 2 * 60_000, REPEAT_MS = 10 * 60_000, SOURCE_MS = 8000, LINK_MS = 5 * 60_000, RANGED_MS = 2 * 60_000, FAIL_MS = 60_000;
 const newId = () => crypto.randomBytes(6).toString("base64url");
 const hash = (s) => crypto.createHash("sha256").update(String(s)).digest();
 const host = (u) => { try { return new URL(u).host; } catch { return ""; } };
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+// a day there is (30 February has the right shape, and would quietly become 2 March)
+const realDay = (d) => { const t = DAY_RE.test(d ?? "") ? Date.parse(d) : NaN; return Number.isFinite(t) && new Date(t).toISOString().slice(0, 10) === d; };
 const str = (v, n) => cutText(String(v ?? ""), n);
 
 // ---- Writing iCalendar ----
@@ -80,8 +86,8 @@ export function eventInput(b) {
   if (b?.where !== undefined) e.where = str(b.where, MAX_TEXT).trim();
   if (b?.notes !== undefined) e.notes = str(b.notes, MAX_TEXT);
   if (b?.allDay) {
-    if (!DAY_RE.test(b.day ?? "") || !DAY_RE.test(b.endDay ?? "") || b.endDay <= b.day) return null;
-    if (!(Date.parse(b.endDay) - Date.parse(b.day) <= 366 * 86400_000)) return null; // (a day no month has: not a number)
+    if (!realDay(b.day) || !realDay(b.endDay) || b.endDay <= b.day) return null;
+    if (Date.parse(b.endDay) - Date.parse(b.day) > 366 * 86400_000) return null;
     return { ...e, allDay: true, day: b.day, endDay: b.endDay };
   }
   const at = Number(b?.at), end = Number(b?.end);
@@ -116,7 +122,8 @@ export function feedToIcs(list) {
       const next = DAY_RE.test(day) && Date.parse(day) <= LAST ? new Date(Date.parse(day) + 86400_000).toISOString().slice(0, 10) : "";
       e = eventInput({ ...x, allDay: true, day, endDay: DAY_RE.test(String(x.end ?? "")) && x.end > day ? x.end : next });
     } else {
-      const at = Date.parse(x?.start), end = x?.end ? Date.parse(x.end) : at;
+      const time = (v) => (/^\d{4}-\d{2}-\d{2}/.test(v) && !realDay(String(v).slice(0, 10)) ? NaN : Date.parse(v));
+      const at = time(x?.start), end = x?.end ? time(x.end) : at;
       e = eventInput({ ...x, allDay: false, at, end });
     }
     if (!e || !e.title) continue;
@@ -127,6 +134,7 @@ export function feedToIcs(list) {
 
 
 const FOCUS_URL = "https://app.priore.app";
+const PRIORE_TASKS = 10_000, PRIORE_MS = 45_000; // read for one stretch of days, at most
 // a task's priority as a rank, so a day's tasks show the urgent ones first (4: none)
 const PRI_RANK = { urgent: 0, high: 1, medium: 2, low: 3 };
 
@@ -136,6 +144,10 @@ export function createCalendar(dir, opts = {}) {
   const file = (u) => path.join(dir, u === "me" ? "calendar.json" : `calendar-${u}.json`);
   // CalDAV passwords and Priore keys are kept encrypted in the file (secrets.js), and plain only while in use here.
   const box = secretBox(dir);
+  // The only two places a saved password or key is taken out to be sent. One that can't be opened now (secrets.js) stops here.
+  const usable = (v) => { if (box.locked?.(v)) throw Object.assign(new Error("its password can't be opened without the secret key"), { reason: "locked", login: true, untouched: true }); return v; };
+  const credsOf = (src) => ({ user: src.dav.user, pass: usable(src.dav.pass) });
+  const keysOf = (src) => ({ authorization: `Bearer ${usable(src.key)}`, accept: "application/json" });
   const sealed = (v) => ({ ...v, sources: v.sources.map((x) => (x.dav?.pass ? { ...x, dav: { ...x.dav, pass: box.seal(x.dav.pass) } } : x.key ? { ...x, key: box.seal(x.key) } : x)) });
   const opened = (v) => { for (const x of v.sources) { if (x.dav?.pass) x.dav.pass = box.open(x.dav.pass); if (x.key) x.key = box.open(x.key); } return v; };
   const files = new Map();
@@ -230,18 +242,22 @@ export function createCalendar(dir, opts = {}) {
   // worked out here (a server can miss repeats in later years: R's yearly birthdays showed their first year only).
   // The repeating ones are kept a while (REPEAT_MS) and read again after any change made through Calendar.
   const repeating = new Map(); // `${user}:${source}` → { at, list }
-  const whole = new Map(); // `${user}:${source}` → { at, list } (a whole calendar), or false: too big, read by stretches
+  const whole = new Map(); // `${user}:${source}` → { at, used, list } (a whole calendar), or false: too big, read by stretches
+  const changes = new Map(); // `${user}:${source}` → how often it changed here: what was asked before a change isn't kept after it
   async function davObjects(u, src, from, to, fresh = false) {
     // the whole calendar, read once and kept a while (WHOLE_MS) for every stretch of days: scrolling asks it nothing
     // new (one read at a time: the stretches asked for meanwhile wait for the same one)
-    const k0 = `${u}:${src.id}`;
+    const k0 = `${u}:${src.id}`, before = changes.get(k0);
+    await pin(u, src).catch(() => {}); // (not reached: the read below says so, or finds where it moved)
     let w = whole.get(k0);
     if (w !== false) {
       if (!w?.list || fresh || Date.now() - w.at > WHOLE_MS) {
         if (!w?.job || fresh) {
-          const job = wholeCalendar(request, src.url, { user: src.dav.user, pass: src.dav.pass }, tls(src));
+          const job = wholeCalendar(request, src.url, credsOf(src), tls(src));
           w = { ...(w ?? {}), job }; whole.set(k0, w);
-          job.then((list) => { if (whole.get(k0)?.job === job) whole.set(k0, { at: Date.now(), list }); },
+          // (an event that is as it was stays the one it was, with what was read from its text)
+          const had = new Map((w.list ?? []).map((o) => [o.href, o]));
+          job.then((list) => { if (whole.get(k0)?.job === job) whole.set(k0, { at: Date.now(), used: Date.now(), list: list.map((o) => { const x = had.get(o.href); return x?.data === o.data ? Object.assign(x, { etag: o.etag }) : o; }) }); },
             (e) => { if (whole.get(k0)?.job !== job) return; if (/too big/.test(e?.message ?? "")) whole.set(k0, false); else whole.delete(k0); });
           if (whole.size > 200) whole.delete(whole.keys().next().value);
         }
@@ -249,23 +265,22 @@ export function createCalendar(dir, opts = {}) {
         try { await w.job; } catch {}
         w = whole.get(k0);
       }
-      if (w?.list) return w.list;
+      if (w?.list) { w.used = Date.now(); tidyLater(); return w.list; }
     }
     const ranged = await davRanged(u, src, from, to);
     const k = `${u}:${src.id}`;
     let r = repeating.get(k);
     if (!r || fresh || Date.now() - r.at > REPEAT_MS) {
-      try { r = { at: Date.now(), list: await repeatingObjects(request, src.url, { user: src.dav.user, pass: src.dav.pass }, tls(src)) }; }
-      catch { r = { at: Date.now() - REPEAT_MS + 60_000, list: r?.list ?? [] }; } // (asked again in a minute; what it had stays)
-      repeating.set(k, r);
+      try { r = { at: Date.now(), list: await repeatingObjects(request, src.url, credsOf(src), tls(src)) }; }
+      catch (e) { if (e.cutOff && !r) throw e; r = { at: Date.now() - REPEAT_MS + 60_000, list: r?.list ?? [] }; } // (asked again in a minute; what it had stays)
+      if (changes.get(k) === before) repeating.set(k, r);
       if (repeating.size > 200) repeating.delete(repeating.keys().next().value);
     }
     const have = new Set(ranged.map((o) => o.href));
     return [...ranged, ...r.list.filter((o) => !have.has(o.href))];
   }
   async function davRanged(u, src, from, to) {
-    const creds = { user: src.dav.user, pass: src.dav.pass };
-    await pin(u, src);
+    const creds = credsOf(src);
     try { return await calendarObjects(request, src.url, creds, from, to, tls(src)); }
     catch (e) {
       if (e.login || e.elsewhere || !src.dav.server) throw e;
@@ -273,8 +288,11 @@ export function createCalendar(dir, opts = {}) {
       const base = where.get(src.dav.server);
       if (!base || new URL(base).origin === new URL(src.url).origin) throw e;
       const n = new URL(src.url), b = new URL(base);
+      if (n.protocol === "https:" && b.protocol !== "https:") throw e; // (the password never goes on with less than it was given for)
       n.protocol = b.protocol; n.host = b.host;
-      const objects = await calendarObjects(request, n.href, creds, from, to, tls(src));
+      const moved = { ...src, url: n.href };
+      await pin(u, moved);
+      const objects = await calendarObjects(request, n.href, creds, from, to, tls(moved));
       src.url = n.href;
       const all = read(u);
       const saved = all.sources.find((x) => x.id === src.id && x.dav?.server === src.dav.server);
@@ -290,34 +308,76 @@ export function createCalendar(dir, opts = {}) {
   // its reason, so a calendar that can't be read doesn't make every look wait again.
   // CalDAV and Priore calendars are read for a stretch of time: the "home window" (about 6 weeks back to 11 weeks ahead) covers
   // this month in the app and every calendar widget, so they share one copy; other months are read on their own.
-  const kept = new Map(); // `${user}:${source}:…` → { at, value, error, job, started }
+  const kept = new Map(); // `${user}:${source}:…` → { at, value, error, job, run, home }
   const KEPT_MAX = 300;
-  const forget = (u, id) => { for (const k of [...kept.keys()]) if (k.startsWith(`${u}:${id}:`)) kept.delete(k); repeating.delete(`${u}:${id}`); whole.delete(`${u}:${id}`); };
+  const outdated = (k) => { changes.set(k, (changes.get(k) ?? 0) + 1); repeating.delete(k); whole.delete(k); };
+  const forget = (u, id) => { for (const k of [...kept.keys()]) if (k.startsWith(`${u}:${id}:`)) { kept.delete(k); letGo(k); } outdated(`${u}:${id}`); };
   // Something on the calendar changed through Calendar: it is read again, but what was read before still shows until
   // the new copy is in (so a list doesn't lose half its events, and its place, for a moment). Its look waits for it.
+  // A read already under way asked before the change: its answer no longer counts.
   // (its repeating events too, read again with it: a deleted series stayed on screen for 10 minutes, R)
-  const stale = (u, id) => { for (const [k, c] of kept) if (k.startsWith(`${u}:${id}:`)) { c.at = 0; c.stale = true; } repeating.delete(`${u}:${id}`); whole.delete(`${u}:${id}`); };
-  function keep(k, freshMs, loader, force = false) {
+  const stale = (u, id) => { for (const [k, c] of kept) if (k.startsWith(`${u}:${id}:`)) { c.at = 0; c.stale = true; c.run = c.job = null; } outdated(`${u}:${id}`); };
+
+  // What is kept only to be quick (months other than the home window's, times worked out from a text) is given back:
+  // the longest unused first when it is more than HELD_MAX together, and all that wasn't used for HELD_MS.
+  const heldMax = opts.heldMax ?? HELD_MAX, heldMs = opts.heldMs ?? HELD_MS;
+  const held = new Map(); // key → { size, used, drop }, the longest unused first
+  let heldSize = 0, tidying = null;
+  function letGo(k) { const h = held.get(k); if (h) { held.delete(k); heldSize -= h.size; } return h; }
+  function hold(k, size, drop) {
+    letGo(k);
+    held.set(k, { size, used: Date.now(), drop }); heldSize += size;
+    for (const old of held.keys()) { if (heldSize <= heldMax || held.size < 2) break; letGo(old).drop(); }
+    tidyLater();
+  }
+  const used = (k) => { const h = held.get(k); if (h) { held.delete(k); h.used = Date.now(); held.set(k, h); } };
+  function tidyLater() {
+    tidying ??= setTimeout(() => {
+      tidying = null;
+      const idle = (at) => Date.now() - at >= heldMs;
+      for (const [k, h] of held) { if (!idle(h.used)) break; letGo(k).drop(); }
+      for (const [k, w] of whole) if (w.list && !w.job && idle(w.used)) whole.delete(k);
+      for (const [k, t] of texts) if (idle(t.used)) texts.delete(k);
+      if (held.size || texts.size || [...whole.values()].some((w) => w.list)) tidyLater();
+    }, Math.min(heldMs, 60_000));
+    tidying.unref?.();
+  }
+
+  // home: this is a calendar's copy of the home window, one of a kind (yesterday's gives way to today's).
+  // Every other stretch of days is only kept while it is used (hold). Neither: a link's text.
+  function keep(k, freshMs, loader, { force = false, home = null, stretch = false } = {}) {
     let c = kept.get(k);
-    if (!c) { c = { at: 0, value: null, error: null, job: null, started: 0 }; kept.set(k, c); while (kept.size > KEPT_MAX) kept.delete(kept.keys().next().value); }
+    if (!c) {
+      if (home) for (const [old, x] of kept) if (x.home === home) kept.delete(old);
+      c = { at: 0, value: null, error: null, job: null, run: null, home }; kept.set(k, c);
+      while (kept.size > KEPT_MAX) { const old = kept.keys().next().value; kept.delete(old); letGo(old); }
+    }
+    used(k);
     const age = Date.now() - c.at;
     if (!c.job && (!c.at || age >= (c.error ? FAIL_MS : freshMs) || (force && age >= 10_000))) {
-      const started = (c.started = Date.now());
       // A newer copy of one already read (it expired, or Refresh asked for it): the look waits for it and lists it as
       // pending until it is in (land() clears this), so a new event shows on this look and not on the one after.
       if (c.value != null) c.stale = true;
       // (one slow answer or one missed connection isn't "Couldn't read" (R): it is asked again at once, and only a
       // second miss in a row is told; a refusal, like a wrong password, is told at once)
       const land = (value, error) => {
-        if (c.started !== started) return;
         if (error && passing(error) && !c.missed) { c.missed = true; c.at = 0; c.error = null; c.stale = false; return; }
-        c.missed = !!error; c.at = Date.now(); c.error = error; c.stale = false; if (!error) c.value = value;
+        c.missed = !!error; c.at = Date.now(); c.error = error; c.stale = false;
+        if (error) return;
+        c.value = value;
+        if (stretch && kept.get(k) === c) hold(k, sizeOf(value), () => kept.delete(k));
       };
-      const run = loader().then((v) => land(v, null), (e) => land(null, e));
-      c.job = new Promise((resolve) => {
-        const t = setTimeout(() => { if (c.started === started && c.at < started) land(null, slow()); resolve(); }, sourceMs);
-        run.then(() => { clearTimeout(t); resolve(); });
-      }).finally(() => { if (c.started === started) c.job = null; });
+      // One read at a time: one that is slower than sourceMs goes on, and the next look waits for the same one.
+      if (!c.run) {
+        const run = (c.run = {});
+        const end = (value, error) => { if (c.run === run) { c.run = null; land(value, error); } };
+        run.done = loader().then((v) => end(v, null), (e) => end(null, e));
+      }
+      const run = c.run;
+      const job = (c.job = new Promise((resolve) => {
+        const t = setTimeout(() => { if (c.run === run) land(null, slow()); resolve(); }, sourceMs);
+        run.done.then(() => { clearTimeout(t); resolve(); });
+      }).finally(() => { if (c.job === job) c.job = null; }));
     }
     return c;
   }
@@ -351,21 +411,28 @@ export function createCalendar(dir, opts = {}) {
   // A web link's or holiday list's text is read once, not on every look: its events grouped when the text is first
   // seen, and the times worked out for each stretch of days asked for, until the text changes (audit 2026-12-19: 24ms
   // a look for a big holiday list, three looks a screen, and every minute for reminders; on the phone's own account
-  // that ran on the screen's thread). A stretch cut short by the time limit isn't kept.
-  const texts = new Map(); // text → { groups, skipped, spans: Map(`from:to` → events) }
-  function expandKept(text, from, to, budget) {
+  // that ran on the screen's thread). A stretch cut short by the time limit says so (cut).
+  // (one is cut short alone, never for another calendar's work: each has its own limit. It is tried again in a minute.)
+  const texts = new Map(); // text → { id, used, groups, skipped, spans: Map(`from:to` → events) }
+  function expandKept(text, from, to) {
     let t = texts.get(text);
     if (!t) {
-      t = { ...grouped(text), spans: new Map() };
+      t = { ...grouped(text), id: newId(), spans: new Map() };
       texts.set(text, t);
-      while (texts.size > 24) texts.delete(texts.keys().next().value);
+      const drop = (x) => { for (const k of x.spans.keys()) letGo(`${x.id}:${k}`); };
+      while (texts.size > 24) { const [old, x] = texts.entries().next().value; texts.delete(old); drop(x); }
     } else { texts.delete(text); texts.set(text, t); } // (the newest at the end: the oldest go first)
-    const k = `${from}:${to}`;
+    t.used = Date.now();
+    const k = `${from}:${to}`, name = `${t.id}:${k}`;
     let out = t.spans.get(k);
-    if (!out) {
+    if (!out || (out.cut && Date.now() - out.cut > FAIL_MS)) {
+      const budget = work();
       out = expand(t.groups, from, to, budget);
-      if (budget.left >= 0) { t.spans.set(k, out); while (t.spans.size > 12) t.spans.delete(t.spans.keys().next().value); }
-    }
+      if (budget.left < 0) out.cut = Date.now();
+      t.spans.set(k, out);
+      hold(name, sizeOf(out), () => t.spans.delete(k));
+      while (t.spans.size > 12) { const old = t.spans.keys().next().value; t.spans.delete(old); letGo(`${t.id}:${old}`); }
+    } else used(name);
     return out;
   }
 
@@ -394,13 +461,12 @@ export function createCalendar(dir, opts = {}) {
   // done in the range then, whatever its due date (R). Priore can't be asked by when a task was done, so the done ones
   // come newest changed first, page by page, until they changed before the range (a task is done before it last changed).
   async function focusTasks(src, from, to, tz, byDone = false) {
-    if (box.locked?.(src.key)) throw lockedOut();
     // the open tasks and the done ones (a done task stays on its day, faded, with when it was done: R)
-    const page = async (completed, q = { due_after: Math.floor(from / 1000) - 1, due_before: Math.ceil(to / 1000), sort: "due_date" }) => {
+    const page = async (completed, q) => {
       const u = new URL("/api/v1/tasks", focusBase(src.url));
       Object.entries({ ...q, completed, archived: "false", limit: 200 })
         .forEach(([k, v]) => u.searchParams.set(k, v));
-      const r = await request(u.href, { keys: { authorization: `Bearer ${src.key}`, accept: "application/json" }, time: sourceMs, publicOnly: !!src.pub });
+      const r = await request(u.href, { keys: keysOf(src), time: sourceMs, publicOnly: !!src.pub });
       if (r.status === 401 || r.status === 403) throw Object.assign(new Error("key"), { status: r.status, reason: "key" });
       if (r.status < 200 || r.status >= 300) throw Object.assign(new Error(`answered ${r.status}`), { status: r.status });
       let l;
@@ -408,29 +474,37 @@ export function createCalendar(dir, opts = {}) {
       if (!Array.isArray(l)) throw Object.assign(new Error("not Focus"), { reason: "not-focus" });
       return l;
     };
-    const doneByTime = async () => {
-      const out = [];
-      for (let off = 0; off < 1000; off += 200) {
-        const l = await page("true", { sort: "updated_at", dir: "desc", offset: off });
-        out.push(...l.filter((t) => Number.isFinite(t?.completed_at) && t.completed_at * 1000 >= from && t.completed_at * 1000 < to));
-        const last = l[l.length - 1];
-        if (l.length < 200 || !Number.isFinite(last?.updated_at) || last.updated_at * 1000 < from) break;
+    // Every task asked for, page by page, until a page isn't full (or `past` says the rest isn't needed). There is a limit,
+    // in tasks and in time; reaching it is said (cut).
+    const until = Date.now() + PRIORE_MS;
+    let cut = false;
+    const pages = async (completed, q, past = () => false) => {
+      const out = new Map();
+      for (let offset = 0; ; offset += 200) {
+        const l = await page(completed, { ...q, offset }), had = out.size;
+        for (const t of l) out.set(t?.id ?? Symbol(), t);
+        if (l.length < 200 || out.size === had || past(l[l.length - 1])) break;
+        if (offset + 200 >= PRIORE_TASKS || Date.now() > until) { cut = true; break; }
       }
-      return out;
+      return [...out.values()];
     };
-    const [open, finished] = await Promise.all([page("false"), (byDone ? doneByTime() : page("true")).catch((e) => { if (e.reason) throw e; return []; })]);
+    const byDue = { due_after: Math.floor(from / 1000) - 1, due_before: Math.ceil(to / 1000), sort: "due_date" };
+    const doneByTime = async () => (await pages("true", { sort: "updated_at", dir: "desc" }, (t) => !Number.isFinite(t?.updated_at) || t.updated_at * 1000 < from))
+      .filter((t) => Number.isFinite(t?.completed_at) && t.completed_at * 1000 >= from && t.completed_at * 1000 < to);
+    // (an older Priore that can't be asked for the done ones this way: the open ones show all the same)
+    const [open, finished] = await Promise.all([pages("false", byDue), (byDone ? doneByTime() : pages("true", byDue)).catch((e) => { if (e.reason || passing(e)) throw e; return []; })]);
     const seen = new Set(open.map((t) => t?.id));
     const list = [...open, ...finished.filter((t) => !seen.has(t?.id))];
     // the tasks of an archived list, folder or workspace stay out, as in Priore
     const gone = await archivedPlaces(async (p, q = {}) => {
       const a = new URL(p, focusBase(src.url));
       for (const [k, v] of Object.entries(q)) a.searchParams.set(k, v);
-      const x = await request(a.href, { keys: { authorization: `Bearer ${src.key}`, accept: "application/json" }, time: sourceMs, publicOnly: !!src.pub });
+      const x = await request(a.href, { keys: keysOf(src), time: sourceMs, publicOnly: !!src.pub });
       if (x.status < 200 || x.status >= 300) throw Object.assign(new Error(`answered ${x.status}`), { status: x.status });
       return JSON.parse(x.body.toString("utf8"));
     });
     const when = (t) => (byDone && t.completed_at ? t.completed_at : t.due_date);
-    return list.filter((t) => Number.isFinite(when(t)) && !inArchived(t, gone)).map((t) => {
+    const tasks = list.filter((t) => Number.isFinite(when(t)) && !inArchived(t, gone)).map((t) => {
       if (byDone && (t.is_done || t.completed_at) && Number.isFinite(t.completed_at)) {
         const at = t.completed_at * 1000, day = dayIn(at, tz);
         const place = { client: t.client_name ? str(t.client_name, 100) : null, workspace: t.workspace_name ? str(t.workspace_name, 100) : null,
@@ -445,6 +519,8 @@ export function createCalendar(dir, opts = {}) {
       return { title: str(t.title, 200), where: t.project_name ? str(t.project_name, 100) : null, place, at: t.due_date * 1000, end: t.due_date * 1000,
       allDay: true, day, endDay: nextDay(day), task: true, done: !!(t.is_done || t.completed_at), doneAt: Number.isFinite(t.completed_at) ? t.completed_at * 1000 : null, uid: `focus-${t.id}`, pri: PRI_RANK[t.priority] ?? 4, link: /^https:\/\//.test(t.url ?? "") ? t.url : null };
     });
+    tasks.cut = cut;
+    return tasks;
   }
 
   // One calendar's cache entry for this look: { value, error, job }. value: a list of events (CalDAV, Priore) or iCalendar text.
@@ -452,29 +528,34 @@ export function createCalendar(dir, opts = {}) {
     const src = src0.kind === "ics" || src0.kind === "focus" ? { ...src0, pub: !homeOk(u) } : src0;
     if (src.kind === "dav" || src.kind === "focus") {
       const [hf, ht] = home();
-      const [f, t] = from >= hf && to <= ht ? [hf, ht] : [from, to];
-      const k = `${u}:${src.id}:${f}:${t}${src.kind === "focus" ? ":" + tz + (byDone ? ":done" : "") : ""}`;
-      return keep(k, RANGED_MS, async () => {
+      const atHome = from >= hf && to <= ht, [f, t] = atHome ? [hf, ht] : [from, to];
+      const how = src.kind === "focus" ? ":" + tz + (byDone ? ":done" : "") : "";
+      return keep(`${u}:${src.id}:${f}:${t}${how}`, RANGED_MS, async () => {
         if (src.kind === "focus") return focusTasks(src, f, t, tz, byDone);
         const list = [], budget = work();
         list.skipped = 0;
         for (const o of await davObjects(u, src, f, t, fresh)) {
           // each time knows its file (ref), and a series how it repeats and which time was its first (to change from there on)
-          const { groups, skipped } = grouped(o.data);
+          const { groups, skipped } = (o.read ??= grouped(o.data));
           list.skipped += skipped;
           for (const e of expand(groups, f, t, budget, (m) => ({ ref: { href: o.href, etag: o.etag }, repeat: repeatOf(m),
             first: m.start ? (m.start.allDay ? m.start.day : m.start.at) : null }))) list.push(e);
         }
+        list.cut = budget.left < 0;
         return list;
-      }, fresh);
+      }, { force: fresh, home: atHome ? `${u}:${src.id}${how}` : null, stretch: !atHome });
     }
     if (src.kind === "feed" || src.kind === "upload") return { value: feedText(u, src), error: null, job: null };
     // a holiday list is read from where that list is now (a list can move to a better source), not the address saved
     const now = src.kind === "holiday" ? HOLIDAYS.find((h) => h.id === src.holiday)?.url : null;
-    return keep(`${u}:${src.id}:`, linkMs, () => linkText(now ? { ...src, url: now } : src), fresh);
+    return keep(`${u}:${src.id}:`, linkMs, () => linkText(now ? { ...src, url: now } : src), { force: fresh });
   }
-  const listOf = (src, value, from, to, budget) => (typeof value === "string" ? expandKept(value, from, to, budget)
-    : value.filter((e) => (e.end ?? e.at) >= from - 86400_000 && e.at < to + 86400_000));
+  function listOf(value, from, to) {
+    if (typeof value === "string") return expandKept(value, from, to);
+    const list = value.filter((e) => (e.end ?? e.at) >= from - 86400_000 && e.at < to + 86400_000);
+    list.cut = value.cut;
+    return list;
+  }
 
   // Why a calendar couldn't be read, as a code the browser puts into words.
   const problems = new Map(); // `${user}:${source}` → the last reason (for the calendars sheet)
@@ -494,12 +575,14 @@ export function createCalendar(dir, opts = {}) {
 
   // Every shown calendar's events between from and to, soonest first. only: the ids to read (else all that are shown).
   // wait: how long to wait for calendars that have nothing kept yet; those still being read are listed in `pending`.
-  async function events(u, from, to, { only = null, fresh = false, tz = "", wait = sourceMs + 500, byDone = false } = {}) {
+  async function events(u, from, to, { only = null, fresh = false, tz = "", wait = sourceMs + 500, byDone = false, max = Infinity } = {}) {
     to = Math.min(to, from + MAX_RANGE);
     const store = read(u);
     const list = store.sources.filter((s) => (only ? only.includes(s.id) : !s.hidden && !muted(store, s)));
-    const budget = work();
-    const out = [], failed = [], pending = [];
+    const failed = [], pending = [];
+    let out = [];
+    // a calendar some of whose events aren't in the answer, there being too many: said, and those there are shown
+    const partly = (src) => { problems.set(`${u}:${src.id}`, "too-big"); if (!failed.some((f) => f.id === src.id)) failed.push({ id: src.id, name: src.name, error: "too-big", part: true }); };
     // so: the calendar's place in the person's order (a day's whole-day events show in that order)
     const place = new Map(store.sources.map((s, i) => [s.id, i]));
     const until = Date.now() + Math.max(0, wait);
@@ -507,8 +590,9 @@ export function createCalendar(dir, opts = {}) {
       let c = sourceEntry(u, src, from, to, fresh, tz, byDone);
       // Nothing to show yet, or a newer copy is being read: wait for it, but not past `until`.
       if (c.job && (c.value == null || c.stale)) await Promise.race([c.job, new Promise((r) => setTimeout(r, Math.max(0, until - Date.now())).unref?.())]);
+      let cut = false;
       if (c.value != null) {
-        try { for (const e of listOf(src, c.value, from, to, budget)) out.push({ ...e, src: src.id, color: e.ownColor ?? src.color, so: place.get(src.id) });
+        try { const l = listOf(c.value, from, to); cut = !!l.cut; for (const e of l) out.push({ ...e, src: src.id, color: e.ownColor ?? src.color, so: place.get(src.id) });
           leftOut.set(`${u}:${src.id}`, (typeof c.value === "string" ? texts.get(c.value)?.skipped : c.value.skipped) || 0); }
         catch (e) { c = { error: e }; }
       }
@@ -516,11 +600,15 @@ export function createCalendar(dir, opts = {}) {
         const why = reason(c.error);
         problems.set(`${u}:${src.id}`, why);
         failed.push({ id: src.id, name: src.name, error: why, ...(c.error.status ? { status: c.error.status } : {}), ...(c.value != null ? { stale: true } : {}) });
-      } else if (c.value == null || (c.stale && c.job)) pending.push(src.id);
+      } else if (c.value == null || c.stale) pending.push(src.id);
+      else if (cut) partly(src);
       else problems.delete(`${u}:${src.id}`);
     }));
     out.sort((a, b) => a.at - b.at);
-    return { events: out.slice(0, MAX_EVENTS), failed, pending, sources: store.sources.map((s) => shown(s, u)), off: offOf(store) };
+    let size = 0;
+    const fits = out.findIndex((e) => (size += sizeOf([e])) > max);
+    if (fits >= 0) { const left = new Set(out.slice(fits).map((e) => e.src)); out = out.slice(0, fits); for (const s of list) if (left.has(s.id)) partly(s); }
+    return { events: out, failed, pending, sources: store.sources.map((s) => shown(s, u)), off: offOf(store) };
   }
 
   // A link someone typed: checked by the network guard before it is kept.
@@ -530,7 +618,9 @@ export function createCalendar(dir, opts = {}) {
   const homeOk = (u) => process.env.HOME_LINKS === "all" || (opts.isAdmin ? !!opts.isAdmin(u) : true);
   const linkFor = (u, url) => (linkOk(url, !homeOk(u)) ? null : linkOk(url) ? "home-only" : "blocked");
   const failedLogins = new Map(); // `${user}:${server}:${calendar user}` → when sign-ins there were wrong, this last minute
-  const savedLogin = (u, server) => read(u).sources.find((x) => (x.dav?.server === server || (x.dav?.address && `addr:${x.dav.address}` === server)) && x.dav.user && !box.locked?.(x.dav.pass))?.dav;
+  // (base: where it would go now. A password given to a server with a certificate isn't sent to one without)
+  const savedLogin = (u, server, base) => read(u).sources.find((x) => (x.dav?.server === server || (x.dav?.address && `addr:${x.dav.address}` === server)) && x.dav.user && !box.locked?.(x.dav.pass)
+    && (/^https:/i.test(base) || !/^https:/i.test(x.url ?? "")))?.dav;
   // A CalDAV server by its address (Radicale, Baïkal, Nextcloud somewhere else): the address the person typed, http(s),
   // and one the guard allows. "addr:<address>" names it like a server found here.
   const davAddress = (v) => {
@@ -547,26 +637,29 @@ export function createCalendar(dir, opts = {}) {
   // with no password (to see the certificate), and from then on its certificate is the root it is checked against.
   // Why a server didn't answer, as the network said it (shown to the person, who chose the address)
   const netWhy = (e) => String(e?.cause?.code ?? e?.code ?? e?.message ?? "").slice(0, 200);
-  async function certOf(address) {
+  async function certOf(address, how = LOCAL) {
     if (!address.startsWith("https:")) return null;
-    const r = await request(address, { method: "PROPFIND", headers: { depth: "0" }, insecure: true, peer: true, noBody: true, time: sourceMs });
+    const r = await request(address, { method: "PROPFIND", headers: { depth: "0" }, ...how, peer: true, noBody: true, time: sourceMs });
     if (!r.cert) throw new Error("no certificate");
     return r.cert;
   }
   // How a calendar's server is asked: one found here as before; one by address with the certificate trusted for it.
-  // A server found in Docker over https with a certificate of its own: that certificate, trusted the first time it was
-  // used (and kept), is the only one accepted from then on, whatever address Docker gives it.
-  // (asked for with every request to it, so this is also where one whose password can't be opened now stops: secrets.js)
-  const lockedOut = () => Object.assign(new Error("its password can't be opened without the secret key"), { reason: "locked", login: true });
-  const tls = (src) => { if (box.locked?.(src.dav?.pass)) throw lockedOut(); return tlsOf(src); };
-  const tlsOf = (src) => (src.dav?.ca ? { ca: src.dav.ca, anyName: !!src.dav.server } : src.dav?.server && /^https:/i.test(src.url ?? "") ? LOCAL : {});
+  // A server found in Docker over https (pin): with a certificate of its own, that certificate, trusted the first time it
+  // was used (and kept), is the only one accepted from then on. With one that is valid as it is, only a valid one. Either
+  // way it must be for the same name as then (certName), whatever address Docker gives the server. No password is ever
+  // sent without that check.
+  const tls = ({ dav, url }) => (!dav?.server ? (dav?.ca ? { ca: dav.ca } : {}) : dav.ca ? { ca: dav.ca, anyName: dav.certName || true }
+    : dav.certName && /^https:/i.test(url ?? "") ? { anyName: dav.certName } : {});
+  // The certificate a server found in Docker had, kept the first time it is used. (certName "": it names nothing usable)
+  // Asked with no password. Calendars added before this was kept get it on their next read.
+  const certKept = (cert, address) => (cert.trusted ? { certName: new URL(address).hostname.replace(/^\[|\]$/g, "") } : { ca: cert.pem, fingerprint: cert.fingerprint, certName: cert.host ?? "" });
   async function pin(u, src) {
-    if (!src.dav?.server || src.dav.ca || !/^https:/i.test(src.url ?? "")) return;
-    const cert = await certOf(new URL(src.url).origin + "/");
-    if (!cert || cert.trusted) { src.dav.ca = null; return; }
-    Object.assign(src.dav, { ca: cert.pem, fingerprint: cert.fingerprint });
+    if (!src.dav?.server || src.dav.certName !== undefined || !/^https:/i.test(src.url ?? "")) return;
+    const cert = await certOf(new URL(src.url).origin + "/", src.dav.ca ? tls(src) : LOCAL);
+    const got = src.dav.ca ? { certName: cert.host ?? "" } : certKept(cert, src.url);
+    src.dav = { ...src.dav, ...got };
     const all = read(u), saved = all.sources.find((x) => x.id === src.id);
-    if (saved?.dav) { Object.assign(saved.dav, { ca: cert.pem, fingerprint: cert.fingerprint }); write(u, all); }
+    if (saved?.dav) { Object.assign(saved.dav, got); write(u, all); }
   }
   const findSrc = (u, id) => { const all = read(u); return { all, src: all.sources.find((s) => s.id === id) }; };
   const newKey = (u, id) => { const secret = crypto.randomBytes(24).toString("base64url"); return { key: `calfeed.${u}.${id}.${secret}`, hash: hash(secret).toString("hex") }; };
@@ -585,17 +678,17 @@ export function createCalendar(dir, opts = {}) {
   // What went wrong, as it was (R: a delete said "isn't answering" though the server had answered): the server's own
   // answer (its number), too slow, or truly not reached; and a line in the server's log, for when the reason matters.
   const writeErr = (res, send, e) => {
-    const code = e.changed ? "changed" : e.notFound ? "not-found" : e.bad ? e.say ?? "bad-request" : e.login ? "login"
+    const code = e.exists ? "exists" : e.changed ? "changed" : e.notFound ? "not-found" : e.bad ? e.say ?? "bad-request" : e.reason === "locked" ? "locked" : e.login ? "login"
       : /in time/.test(e?.message ?? "") ? "timeout" : e?.status ? "refused" : "unreachable";
     if (!e.changed && !e.bad) console.warn(`calendar: a change couldn't be saved (${code}${e?.status ? " " + e.status : ""}): ${e?.message ?? e}`);
-    // at: where an event being moved is now ("old", or "both" when the old calendar may still have it too)
+    // at: where an event being moved is now (moveFile), or "twice": the times from the changed one on may show twice
     send(res, e.changed ? 409 : e.notFound ? 404 : e.bad ? 400 : e.login ? 422 : 502, { error: code, ...(e?.status ? { status: e.status } : {}), ...(e.at ? { at: e.at } : {}) });
   };
   // ---- Changing a file on a calendar server without losing an event ----
   // A request whose answer never came (or came from a proxy that got none) may have been done all the same.
   const unclear = (e) => !e.blocked && (!e.status || e.status === 502 || e.status === 504);
+  const unsent = (e) => !!e.blocked || e.reason === "locked"; // (refused here, before anything was sent)
   const missing = (e) => !!e.notFound || e.status === 404 || e.status === 410;
-  const credsOf = (src) => ({ user: src.dav.user, pass: src.dav.pass });
   const getFile = (src, href) => getObject(request, href, credsOf(src), tls(src));
   // A copy of an event whose texts were shown only in part: the parts give way to the whole texts, read where it is
   // (c: { src, ref?, uid, rid }). false when it isn't there any more as it was shown.
@@ -616,43 +709,72 @@ export function createCalendar(dir, opts = {}) {
     }
     return true;
   }
-  // Writes a file (etag: the version it must still be; null: a new one). With no clear answer it is asked once more: if
-  // it was done the first time, the server says it changed, and it holds what was sent. `lost` on the error: it still
-  // isn't known whether it was done.
-  async function putFile(src, href, text, etag) {
-    const ask = () => putObject(request, href, text, etag, credsOf(src), tls(src));
+  // What a file holds now: { etag, data }, { gone: true }, or { error } when that can't be told.
+  const look = async (src, href) => {
+    try { return await getObject(request, href, credsOf(src), { ...tls(src), time: 10_000 }); }
+    catch (e) { return missing(e) ? { gone: true } : { error: e }; }
+  };
+  // Writes a file (etag: the version it must still be, old: what that holds; null: a new one). With no clear answer it is
+  // asked once more. A server can also do it and still answer with an error, so after any failure the file is read back:
+  // if it holds what was sent, it was done (was: before this). On the error: `there`, what the file holds instead, and `untouched`: this
+  // clearly didn't change it, and can't any more.
+  async function putFile(src, href, text, etag, old = null) {
+    const creds = credsOf(src), ask = () => putObject(request, href, text, etag, creds, tls(src));
     let lost = false;
     try { return await ask().catch((e) => { if (!unclear(e)) throw e; lost = true; return ask(); }); }
     catch (e) {
-      if (e.changed && await getFile(src, href).then((o) => sameText(o.data, text), () => false)) return;
-      throw Object.assign(e, { lost });
+      const now = unsent(e) ? {} : await look(src, href), has = now.data != null;
+      if (has && sameText(now.data, text)) return { was: !lost };
+      const asItWas = etag === null ? now.gone : has && (etag && now.etag ? sameVersion(now.etag, etag) : old !== null && sameText(now.data, old));
+      throw Object.assign(e, { there: has ? now : null, untouched: unsent(e) || (!lost && !!(asItWas || (e.changed && has))) });
     }
   }
-  // Takes a file away, asked once more in the same way: not there any more then means it was done.
+  // Takes a file away, asked and looked after in the same way. On the error: `gone`, it wasn't there to begin with;
+  // `still`: the server clearly refused, and has it.
   async function dropFile(src, href, etag) {
-    const ask = () => deleteObject(request, href, etag, credsOf(src), tls(src));
+    const creds = credsOf(src), ask = () => deleteObject(request, href, etag, creds, tls(src));
     let lost = false;
     try { await ask().catch((e) => { if (!unclear(e)) throw e; lost = true; return ask(); }); }
-    catch (e) { if (!lost || !missing(e)) throw Object.assign(e, { lost }); }
+    catch (e) {
+      const now = unsent(e) ? {} : await look(src, href);
+      if (now.gone && (lost || !missing(e))) return;
+      throw Object.assign(e, { gone: !!now.gone, still: !lost && now.data != null });
+    }
   }
   // A change that failed on the way may have left something: the calendars are read again, on every screen.
   const unsure = (u, ...srcs) => { for (const s of srcs) stale(u, s.id); opts.changed?.(u, "calendar"); };
   // An event to another calendar: written there and read back, and only then taken out of the old one. When that fails,
   // the new copy goes again only if the old calendar clearly refused and clearly still has the event; otherwise both
   // stay. So it is always in at least one of them, and moving it again finishes the move without a second copy.
-  async function moveFile(from, href, etag, to, there, out) {
-    try {
-      await putFile(to, there, out.text, null);
-      const has = parseIcs((await getFile(to, there)).data).events.some((x) => x.uid === out.uid);
-      if (!has) throw new Error("the new calendar doesn't show it");
-    } catch (e) { throw e.changed ? e : Object.assign(e, { at: "old" }); }
+  // `at` on the error says where it is: "old", "maybe" (the old one, and perhaps the new one too) or "both" (the new
+  // one, and perhaps the old one too).
+  const halfMoved = new Map(); // `[user, calendar, UID]` → what tries that didn't finish wrote there
+  async function moveFile(u, from, href, etag, to, out) {
+    const uid = String(out.uid ?? crypto.randomUUID()), k = JSON.stringify([u, to.id, uid]);
+    const fail = (e, at) => {
+      if (at === "old") halfMoved.delete(k);
+      else {
+        halfMoved.set(k, [...(halfMoved.get(k) ?? []), out.text].slice(-5));
+        if (halfMoved.size > 200) halfMoved.delete(halfMoved.keys().next().value);
+      }
+      throw Object.assign(e, { at });
+    };
+    let there;
+    try { there = (await putNew(to, uid, out.text)).href; }
+    catch (e) {
+      // (a copy an earlier try left there, when the change has been given another name or time since: this one takes its place)
+      const ours = e.changed && e.there && halfMoved.get(k)?.some((t) => sameText(e.there.data, t));
+      if (!ours) fail(Object.assign(e, { exists: !!e.changed }), e.untouched ? "old" : "maybe");
+      try { await putFile(to, e.href, out.text, e.there.etag, e.there.data); there = e.href; }
+      catch (e2) { fail(e2, "maybe"); }
+    }
+    const copy = await look(to, there);
+    if (copy.data == null || !parseIcs(copy.data).events.some((x) => x.uid === out.uid)) fail(copy.error ?? new Error("the new calendar doesn't show it"), "maybe");
     try { await dropFile(from, href, etag); }
     catch (e) {
-      const still = await getFile(from, href).then(() => true, (x) => (missing(x) ? false : null));
-      if (still === false) return;
-      const back = still && !e.lost && await dropFile(to, there, null).then(() => true, () => false);
-      throw Object.assign(e, { at: back ? "old" : "both" });
+      if (!e.gone) fail(e, e.still && await dropFile(to, there, null).then(() => true, (x) => x.gone) ? "old" : "both");
     }
+    halfMoved.delete(k);
   }
   // Versions (ETags). A proxy that compresses an answer marks its version as weak (W/"5") or adds how it was packed
   // ("5-gzip"): still the same version. The one from the calendar's list is the server's own, so that one is sent back.
@@ -663,6 +785,23 @@ export function createCalendar(dir, opts = {}) {
   const ridOf = (b) => (typeof b?.rid === "string" && DAY_RE.test(b.rid) ? b.rid : Number.isFinite(b?.rid) ? b.rid : null);
   const repeatIn = (b) => (b?.repeat == null ? "keep" : [...REPEATS, "keep"].includes(b.repeat) ? b.repeat : null);
   const newHref = (src, uid) => new URL(`${uid.replace(/@/, "-")}.ics`, src.url.replace(/\/?$/, "/")).href;
+  // A new file for an event that has its own UID: named after it, as far as a file's name can hold it. Two UIDs can come
+  // out the same ("a/1" and "a:1"), so when that file is there and holds another event, this one's is named by the
+  // UID's hash. Gives its place (was: the same event was there already); `changed` when it is there and says something else.
+  async function putNew(src, uid, text) {
+    const names = [uid.replace(/[^\w.@-]/g, "_"), hash(uid).toString("hex").slice(0, 40)];
+    for (const name of names) {
+      const href = newHref(src, name);
+      try { const r = await putFile(src, href, text, null); return { href, was: !!r?.was }; }
+      catch (e) {
+        e.href = href;
+        if (!e.changed || e.uid || name === names[1]) throw e;
+        // (it can't be read, though the server answers: taken for the event itself, as nothing says otherwise)
+        const there = e.there ?? await getFile(src, href).catch((x) => { if (unclear(x)) throw x; return null; });
+        if (!there || parseIcs(there.data).events.some((x) => x.uid === uid)) throw e;
+      }
+    }
+  }
   const done = (u, src, res, send, extra = {}) => { stale(u, src.id); opts.changed?.(u, "calendar"); send(res, 200, { ok: true, ...extra }); };
 
   // The calendar a request's key fills ({ u, id, secret }), or null when the key isn't one of a calendar's own.
@@ -711,15 +850,15 @@ export function createCalendar(dir, opts = {}) {
       // Each try counts as a miss before it is sent, so many sent at once can't all get past the check above.
       const at = Date.now();
       if (b.user) failedLogins.set(k, [...misses, at]);
-      const creds = b.user ? { user: String(b.user).slice(0, 200), pass: String(b.pass ?? "").slice(0, 500) } : savedLogin(req.user.id, server);
+      const creds = b.user ? { user: String(b.user).slice(0, 200), pass: String(b.pass ?? "").slice(0, 500) } : savedLogin(req.user.id, server, base);
       // a server by address with a certificate that isn't trusted as it is: nothing is sent until the person trusts it
-      let how = /^https:/i.test(base) ? LOCAL : {};
+      let how = {};
       if (address || /^https:/i.test(base)) {
         let cert;
         try { cert = await certOf(base); } catch (e) { return send(res, 502, { error: e.blocked ? "blocked" : "unreachable", detail: netWhy(e) }); }
         const kept = creds?.ca && creds.fingerprint === cert?.fingerprint ? creds.ca : null;
         if (cert && !cert.trusted && !kept && b.trust !== cert.fingerprint) return send(res, 409, { error: "cert", fingerprint: cert.fingerprint, name: cert.name, why: cert.why });
-        how = cert && !cert.trusted ? { ca: cert.pem, anyName: !address } : {};
+        how = cert && !cert.trusted ? { ca: cert.pem, ...(address ? {} : { anyName: cert.host || true }) } : {};
       }
       const take = () => { const now = failedLogins.get(k); if (b.user && now?.includes(at)) now.splice(now.indexOf(at), 1); };
       try { send(res, 200, { calendars: (await listCalendars(request, base, creds, how)).slice(0, 50) }); take(); }
@@ -748,7 +887,7 @@ export function createCalendar(dir, opts = {}) {
         try { cal = new URL(String(b.dav?.url ?? "")); } catch { return send(res, 400, { error: "address" }); }
         if (!base || cal.origin !== new URL(base).origin) return send(res, 400, { error: "address" });
         if (all.sources.some((x) => x.kind === "dav" && x.url === cal.href)) return send(res, 409, { error: "exists" });
-        const login = b.dav.user ? { user: str(b.dav.user, 200), pass: str(b.dav.pass, 500) } : savedLogin(u, address ? `addr:${address}` : b.dav.server) ?? {};
+        const login = b.dav.user ? { user: str(b.dav.user, 200), pass: str(b.dav.pass, 500) } : savedLogin(u, address ? `addr:${address}` : b.dav.server, base) ?? {};
         // its certificate, when the person trusted one: checked again now, and kept to check it against from now on
         let trust = {};
         if (address || /^https:/i.test(base)) {
@@ -758,6 +897,7 @@ export function createCalendar(dir, opts = {}) {
             if (b.dav.trust !== cert.fingerprint && login.fingerprint !== cert.fingerprint) return send(res, 409, { error: "cert", fingerprint: cert.fingerprint, name: cert.name });
             trust = { ca: cert.pem, fingerprint: cert.fingerprint };
           }
+          if (cert && !address) trust = certKept(cert, base);
         }
         Object.assign(s, { url: cal.href, dav: { ...(address ? { address } : { server: String(b.dav.server) }), user: login.user ?? null, pass: login.pass ?? null, ...trust } });
       } else if (s.kind === "ics") {
@@ -805,8 +945,14 @@ export function createCalendar(dir, opts = {}) {
       if (b.name != null && str(b.name, 60).trim()) src.name = str(b.name, 60).trim();
       if (colorIn(b.color) != null) src.color = colorIn(b.color);
       if (typeof b.hidden === "boolean") src.hidden = b.hidden;
+      if (src.kind === "focus" && b.url) {
+        const v = str(b.url, 500).trim(), why = linkFor(req.user.id, v);
+        if (why) return send(res, 400, { error: why });
+        // a key only goes where it was given for: another address needs it typed again
+        if (!b.key && new URL(focusBase(v)).origin !== new URL(focusBase(src.url)).origin) return send(res, 400, { error: "key" });
+        src.url = v;
+      }
       if (src.kind === "focus" && b.key) { src.key = str(b.key, 300).trim(); opts.keys?.remember(req.user.id, src.url, src.key); }
-      if (src.kind === "focus" && b.url) { const v = str(b.url, 500).trim(), why = linkFor(req.user.id, v); if (why) return send(res, 400, { error: why }); src.url = v; }
       write(req.user.id, all);
       forget(req.user.id, src.id);
       send(res, 200, { source: shown(src, req.user.id) });
@@ -823,7 +969,7 @@ export function createCalendar(dir, opts = {}) {
       if (now.sources.length >= MAX_SOURCES) return send(res, 400, { error: "too-many" });
       const name = (str(b?.name ?? "", 60).replace(/\.(ics|ical|ifb|icalendar)$/i, "").trim() || "Uploaded events");
       const s = { id: newId(), kind: "upload", name, color: nextColor(now.sources.length), hidden: false, at: Date.now() };
-      fs.mkdirSync(feedDir, { recursive: true });
+      fs.mkdirSync(feedDir, { recursive: true, mode: 0o700 });
       writeWhole(feedFile(u, s.id), text);
       now.sources.push(s); write(u, now);
       opts.changed?.(u, "calendar");
@@ -888,7 +1034,7 @@ export function createCalendar(dir, opts = {}) {
       if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) return send(res, 400, { error: "bad-request" });
       const w = Number(url.searchParams.get("wait"));
       const wait = url.searchParams.has("wait") && Number.isFinite(w) ? Math.min(Math.max(w, 0), sourceMs + 1000) : undefined;
-      send(res, 200, { ...(await events(req.user.id, from, to, { fresh: url.searchParams.has("now"), tz: str(url.searchParams.get("tz"), 64), wait, byDone: url.searchParams.get("done") === "at" })), at: Date.now() });
+      send(res, 200, { ...(await events(req.user.id, from, to, { fresh: url.searchParams.has("now"), tz: str(url.searchParams.get("tz"), 64), wait, byDone: url.searchParams.get("done") === "at", max: opts.answerMax ?? ANSWER_MAX })), at: Date.now() });
     },
     // One task of a Priore calendar in full, for the popup a press on it opens (prioreTask.js): ?src=<calendar>&id=<task>.
     "GET /api/calendar/priore-task": async (req, res, url, send) => {
@@ -899,12 +1045,12 @@ export function createCalendar(dir, opts = {}) {
       const ask = async (p, query = {}) => {
         const u = new URL(p, base);
         for (const [k, v] of Object.entries(query)) if (v != null && v !== "") u.searchParams.set(k, v);
-        const r = await request(u.href, { keys: { authorization: `Bearer ${src.key}`, accept: "application/json" }, time: sourceMs, publicOnly: !!src.pub });
+        const r = await request(u.href, { keys: keysOf(src), time: sourceMs, publicOnly: !!src.pub });
         if (r.status < 200 || r.status >= 300) throw Object.assign(new Error(`answered ${r.status}`), { status: r.status });
         return JSON.parse(r.body.toString("utf8"));
       };
       try { send(res, 200, await prioreTask(ask, url.searchParams.get("id"))); }
-      catch (e) { send(res, e.status === 404 ? 404 : e.status === 400 ? 400 : 502, { error: e.status === 404 ? "not-found" : e.status === 401 || e.status === 403 ? "key" : e.blocked ? "blocked" : "unreachable" }); }
+      catch (e) { send(res, e.reason === "locked" ? 422 : e.status === 404 ? 404 : e.status === 400 ? 400 : 502, { error: e.reason === "locked" ? "locked" : e.status === 404 ? "not-found" : e.status === 401 || e.status === 403 ? "key" : e.blocked ? "blocked" : "unreachable" }); }
     },
     // The statuses a task in one list can be given: ?src=<calendar>&list=<list id>.
     "GET /api/calendar/priore-statuses": async (req, res, url, send) => {
@@ -915,12 +1061,12 @@ export function createCalendar(dir, opts = {}) {
       const ask = async (p, query = {}) => {
         const u = new URL(p, base);
         for (const [k, v] of Object.entries(query)) if (v != null && v !== "") u.searchParams.set(k, v);
-        const r = await request(u.href, { keys: { authorization: `Bearer ${src.key}`, accept: "application/json" }, time: sourceMs, publicOnly: !!src.pub });
+        const r = await request(u.href, { keys: keysOf(src), time: sourceMs, publicOnly: !!src.pub });
         if (r.status < 200 || r.status >= 300) throw Object.assign(new Error(`answered ${r.status}`), { status: r.status });
         return JSON.parse(r.body.toString("utf8"));
       };
       try { send(res, 200, await prioreChoices(ask, url.searchParams.get("list"))); }
-      catch (e) { send(res, e.status === 400 ? 400 : 502, { error: e.status === 401 || e.status === 403 ? "key" : e.blocked ? "blocked" : "unreachable" }); }
+      catch (e) { send(res, e.reason === "locked" ? 422 : e.status === 400 ? 400 : 502, { error: e.reason === "locked" ? "locked" : e.status === 401 || e.status === 403 ? "key" : e.blocked ? "blocked" : "unreachable" }); }
     },
     // A change to one Priore task from its popup: { src, id, title?, description?, due? } (prioreTask.js editBody).
     "PATCH /api/calendar/priore-task": async (req, res, url, send) => {
@@ -932,12 +1078,13 @@ export function createCalendar(dir, opts = {}) {
       if (!/^[A-Za-z0-9_-]{1,80}$/.test(id) || !body) return send(res, 400, { error: "bad-request" });
       try {
         const r = await request(new URL(`/api/v1/tasks/${id}`, focusBase(src.url)).href, { method: "PATCH", body: JSON.stringify(body),
-          keys: { authorization: `Bearer ${src.key}`, accept: "application/json", "content-type": "application/json" }, time: sourceMs, publicOnly: !homeOk(req.user.id) });
+          keys: { ...keysOf(src), "content-type": "application/json" }, time: sourceMs, publicOnly: !homeOk(req.user.id) });
         if (r.status < 200 || r.status >= 300) throw Object.assign(new Error(`answered ${r.status}`), { status: r.status, said: prioreSaid(r) });
         stale(req.user.id, src.id);
         opts.changed?.(req.user.id, "priore");
         send(res, 200, { ok: true });
       } catch (e) {
+        if (e.reason === "locked") return send(res, 422, { error: "locked" });
         send(res, e.status === 401 || e.status === 403 ? 403 : e.status === 404 ? 404 : e.status === 400 ? 400 : 502, { error: e.status === 403 ? "read-only" : e.status === 404 ? "not-found" : e.blocked ? "blocked" : "unreachable", said: e.said ?? prioreSaid(null, e) });
       }
     },
@@ -952,12 +1099,18 @@ export function createCalendar(dir, opts = {}) {
       if (!e) return send(res, 400, { error: "bad-request" });
       const repeat = repeatIn(b);
       if (!repeat || repeat === "keep" && b.repeat != null) return send(res, 400, { error: "bad-request" });
-      const uid = `${crypto.randomUUID()}@calendar-app`;
+      // (the form's own name for it, the same each time it is sent, so it can look for it after no answer: createEvent.js)
+      const uid = /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}@calendar-app$/.test(b.uid) ? b.uid : `${crypto.randomUUID()}@calendar-app`;
       try {
         if (b.copy && !(await wholeTexts(req.user.id, b.copy, e))) return send(res, 409, { error: "changed" });
-        await putObject(request, newHref(src, uid), newEvent(uid, e, { repeat: repeat === "keep" ? "none" : repeat, tz: str(b.tz, 64) }), null, { user: src.dav.user, pass: src.dav.pass }, tls(src));
+        await pin(req.user.id, src);
+        await putFile(src, newHref(src, uid), newEvent(uid, e, { repeat: repeat === "keep" ? "none" : repeat, tz: str(b.tz, 64) }), null);
         done(req.user.id, src, res, send, { uid });
-      } catch (err) { writeErr(res, send, err); }
+      } catch (err) {
+        // (it may be there all the same: told as "timeout", so the form looks for it before it adds it again)
+        if (err.untouched === false && !(err.status >= 400 && err.status < 500)) { unsure(req.user.id, src); return send(res, 502, { error: "timeout" }); }
+        writeErr(res, send, err);
+      }
     },
     // A calendar as one .ics file: { name, ics, count } (Settings → Backup). Priore tasks aren't events, so not those.
     // A CalDAV calendar is read whole, from 5 years back to 5 years ahead (a series that started before is in it).
@@ -989,11 +1142,11 @@ export function createCalendar(dir, opts = {}) {
       if (!/BEGIN:VCALENDAR/i.test(text)) return send(res, 400, { error: "not-calendar" });
       const { list, total } = splitForImport(text, 2000);
       if (!list.length) return send(res, 400, { error: "empty" });
-      const creds = { user: src.dav.user, pass: src.dav.pass };
+      await pin(u, src).catch(() => {}); // (not reached: each event below says so)
       let added = 0, existed = 0, failed = 0, stop = null;
       for (let i = 0; i < list.length && !stop; i += 4) {
         await Promise.all(list.slice(i, i + 4).map(async (x) => {
-          try { await putObject(request, newHref(src, x.uid.replace(/[^\w.@-]/g, "_")), x.text, null, creds, tls(src)); added++; }
+          try { if ((await putNew(src, x.uid, x.text)).was) existed++; else added++; }
           catch (e) { if (e.changed) existed++; else if (e.login) stop = e; else failed++; }
         }));
       }
@@ -1021,28 +1174,26 @@ export function createCalendar(dir, opts = {}) {
         const etag = b.ref.etag || now.etag || null;
         const out = changeEvent(now.data, { uid: b.uid ? str(b.uid, 1000) : undefined, rid: ridOf(b), scope: to ? "all" : scopeOf(b), e, repeat, tz: str(b.tz, 64) });
         if (to) {
-          try { await moveFile(src, href, etag, to, newHref(to, String(out.uid ?? crypto.randomUUID()).replace(/[^\w.@-]/g, "_")), out); }
-          catch (err) { unsure(u, src, to); if (err.changed && !err.at) return send(res, 409, { error: "exists", at: "old" }); throw err; }
+          try { await pin(u, to).catch(() => {}); await moveFile(u, src, href, etag, to, out); }
+          catch (err) { unsure(u, src, to); throw err; }
           stale(u, src.id);
           return done(u, to, res, send, { moved: to.id });
         }
         // The new series first: if that fails, the old one is still whole. It goes again only when the old one clearly
-        // wasn't shortened: else the times from here on would be in neither.
-        let next = null;
-        if (out.next) {
-          next = newHref(src, out.next.uid);
-          try { await putFile(src, next, out.next.text, null); }
+        // wasn't shortened: else the times from here on would be in neither. When both may be there, that is said.
+        // The new one's name comes from the old one's text: a file there already is from an earlier try at this change.
+        const next = out.next ? newHref(src, out.next.uid) : null;
+        try {
+          if (next) await putFile(src, next, out.next.text, null)
+            .catch((err) => { if (!err.changed || !err.there) throw err; return putFile(src, next, out.next.text, err.there.etag, err.there.data).catch((e2) => { throw Object.assign(e2, { untouched: false }); }); })
+            .catch((err) => { throw err.untouched ? err : Object.assign(err, { at: "twice" }); });
+          try { await putFile(src, href, out.text, etag, now.data); }
           catch (err) {
-            if (!err.changed) throw err;
-            // (one left by an earlier try that said something else: this one gets a name of its own)
-            const id = `${crypto.randomUUID()}@calendar-app`;
-            next = newHref(src, id);
-            await putFile(src, next, out.next.text.replaceAll(out.next.uid, id), null);
+            const undone = !next || (err.untouched && await dropFile(src, next, null).then(() => true, (x) => x.gone));
+            throw undone ? err : Object.assign(err, { at: "twice" });
           }
-        }
-        try { await putFile(src, href, out.text, etag); }
-        catch (err) { if (next && !err.lost) await dropFile(src, next, null).catch(() => {}); unsure(u, src); throw err; }
-        done(u, src, res, send);
+        } catch (err) { unsure(u, src); throw err; }
+        done(u, src, res, send, out.next ? { uid: out.next.uid } : {}); // (uid: the new series, which has the time that was changed)
       } catch (err) { writeErr(res, send, err); }
     },
     // Delete an event: { src, ref, uid?, rid?, scope? } (icsEdit.js removeEvent).
@@ -1058,7 +1209,7 @@ export function createCalendar(dir, opts = {}) {
         if (now.etag && !sameVersion(now.etag, etag)) return send(res, 409, { error: "changed" });
         const out = removeEvent(now.data, { uid: b.uid ? str(b.uid, 1000) : undefined, rid: ridOf(b), scope: scopeOf(b) });
         if (out.gone) await dropFile(src, href, etag);
-        else await putFile(src, href, out.text, etag);
+        else await putFile(src, href, out.text, etag, now.data);
         done(req.user.id, src, res, send);
       } catch (err) { writeErr(res, send, err); }
     },
@@ -1072,8 +1223,9 @@ export function createCalendar(dir, opts = {}) {
       const { u, id, secret } = k;
       const text = await body(req, 1_000_000);
       let ics;
+      let sent = null;
       if (/text\/calendar/i.test(req.headers["content-type"] ?? "")) ics = /BEGIN:VCALENDAR/.test(text) ? text : null;
-      else { try { ics = feedToIcs(JSON.parse(text)?.events); } catch { ics = null; } }
+      else { try { const list = JSON.parse(text)?.events; ics = feedToIcs(list); sent = list?.length; } catch { ics = null; } }
       if (ics == null) return send(res, 400, { error: "bad-request" });
       // Read again now the body is in: the person may have changed their calendars meanwhile (or removed this one,
       // or made a new key). Only this calendar's "last sent" changes; its events go in their own file.
@@ -1086,7 +1238,8 @@ export function createCalendar(dir, opts = {}) {
       write(u, now);
       stale(u, id);
       opts.changed?.(u, "calendar");
-      send(res, 200, { ok: true, events: parseIcs(ics).events.length });
+      const events = parseIcs(ics).events.length;
+      send(res, 200, { ok: true, events, ...(sent > events ? { skipped: sent - events } : {}) }); // (skipped: no name, a day or time there isn't, or past the 2000th)
     },
   };
   // The person's Priore calendars with their keys (server side only), for the kept keys (prioreKeys.js).

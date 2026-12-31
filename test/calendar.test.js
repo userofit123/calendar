@@ -86,7 +86,7 @@ test("a feed: only its own key fills it, JSON or iCalendar, and a new key stops 
   assert.equal((await send(key.replace(/.$/, (c) => (c === "a" ? "b" : "a")), events)).status, 401);
   assert.equal((await send(key.replace(".me.", ".someone.") , events)).status, 401);
   const ok = await send(key, events);
-  assert.deepEqual(ok.body, { ok: true, events: 2 });
+  assert.deepEqual(ok.body, { ok: true, events: 2, skipped: 1 });
   let r = await call(cal, "GET /api/calendar/events", req(null), range);
   assert.deepEqual(r.body.events.map((e) => e.title).sort(), ["Gym", "Rent"]);
   assert.equal(r.body.sources[0].received > 0, true);

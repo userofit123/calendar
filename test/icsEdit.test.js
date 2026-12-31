@@ -292,3 +292,26 @@ test("a name with quotes in it keeps its spaces", () => {
   const t = newEvent("q", { ...ev("x", "2026-12-10T10:00:00Z", "2026-12-10T11:00:00Z"), guests: [{ email: "a@x.test", name: 'Ann "Bob" Lee' }, { email: "b@x.test", name: "Cy\tDee" }] });
   assert.deepEqual(parseIcs(t).events[0].guests.map((g) => g.name), ["Ann Bob Lee", "Cy Dee"]);
 });
+
+test("splitting from an extra date after the rule's own times are over adds no new days", () => {
+  for (const rule of ["FREQ=DAILY;COUNT=3", "FREQ=DAILY;UNTIL=20270106T090000Z", "FREQ=DAILY;UNTIL=20270106"]) {
+    const t = daily(rule, "RDATE:20270106T190000Z,20270120T090000Z,20270125T090000Z"), rid = Z("2027-01-20T09:00");
+    assert.deepEqual(days(removeEvent(t, { uid: "u1", rid, scope: "following" }).text), ["01-04", "01-05", "01-06", "01-06"], rule);
+    const out = change(t, "2027-01-20T09:00", "following", timed("2027-01-20T09:00", "2027-01-20T10:00", { title: "New" }));
+    assert.deepEqual([days(out.text), days(out.next.text)], [["01-04", "01-05", "01-06", "01-06"], ["01-20", "01-25"]], rule);
+  }
+});
+
+test("every event a change writes again gets a newer version, once; a change another app made from a time on stays one", () => {
+  const now = Z("2027-02-01T00:00"), own = ["END:VEVENT", "BEGIN:VEVENT", "UID:u1", "DTSTAMP:20270101T000000Z", "SEQUENCE:7", "RECURRENCE-ID;RANGE=THISANDFUTURE:20270110T090000Z", "DTSTART:20270110T150000Z", "DTEND:20270110T160000Z", "SUMMARY:Own"];
+  const t = daily(undefined, "SEQUENCE:4", ...own), of = (text) => parts(text).map((p) => ["SEQUENCE", "DTSTAMP"].map((n) => p.filter((l) => l.startsWith(n + ":")).map((l) => l.slice(n.length + 1)).join())), NEW = "20270201T000000Z";
+  const all = change(t, "2027-01-05T09:00", "all", timed("2027-01-05T10:00", "2027-01-05T11:00"), { now }).text;
+  assert.deepEqual(of(all), [["5", NEW], ["8", NEW]]);
+  assert.match(all, /RECURRENCE-ID;RANGE=THISANDFUTURE:20270110T100000Z/);
+  const split = change(t, "2027-01-08T09:00", "following", timed("2027-01-08T10:00", "2027-01-08T11:00"), { now });
+  assert.deepEqual([of(split.text)[0], of(split.next.text)[1]], [["5", NEW], ["8", NEW]]);
+  assert.match(split.next.text, /RANGE=THISANDFUTURE:20270110T100000Z/);
+  assert.deepEqual(of(removeEvent(t, { uid: "u1", rid: Z("2027-01-08T09:00"), scope: "following", now }).text), [["5", NEW]]);
+  // one that a change doesn't touch isn't written again
+  assert.deepEqual(of(change(t, "2027-01-05T09:00", "all", timed("2027-01-05T09:00", "2027-01-05T10:00", { title: "New" }), { now }).text), [["5", NEW], ["7", "20270101T000000Z"]]);
+});

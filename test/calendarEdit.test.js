@@ -27,7 +27,7 @@ const event = (...more) => file("BEGIN:VEVENT", "UID:x", `DTSTART:${st(at)}`, `D
 
 // A calendar server with two calendars, and Calendar in front of it. fail(method, path): how a request goes wrong:
 // "cut" (nothing done, no answer), "done" (done, no answer), a number (that answer, nothing done), or
-// ["done", number] (done, with that answer).
+// ["done", number] (done, with that answer). rewrite(text): how it writes down what it is sent.
 async function world(t, first = event()) {
   const store = new Map([["/w/x.ics", { etag: '"1"', data: first }]]), log = [], w = { store, log, fail: () => null, mark: (e) => e };
   let n = 1;
@@ -44,7 +44,7 @@ async function world(t, first = event()) {
       const im = q.headers["if-match"];
       if (q.method === "GET") { if (have) { code = 200; head = { etag: w.mark(have.etag) }; text = have.data; } else code = 404; }
       else if ((q.headers["if-none-match"] === "*" && have) || (im && have && im !== have.etag)) code = 412;
-      else if (q.method === "PUT") { store.set(q.url, { etag: `"${++n}"`, data: body }); code = 201; }
+      else if (q.method === "PUT") { store.set(q.url, { etag: `"${++n}"`, data: w.rewrite ? w.rewrite(body) : body }); code = 201; }
       else if (q.method === "DELETE") { code = have ? 204 : 404; store.delete(q.url); }
       if (how === "done") return res.destroy();
       say(done ? how[1] : code, head, text);
@@ -70,37 +70,6 @@ async function world(t, first = event()) {
   return w;
 }
 
-test("a move that fails at any step leaves the event in at least one calendar, and moving again makes no second copy", async (t) => {
-  const kinds = ["cut", "done", 403, 404, 500, 502, 504, ["done", 502], ["done", 500]], steps = [["PUT", "/a/"], ["GET", "/a/"], ["DELETE", "/w/"], ["GET", "/w/"], ["DELETE", "/a/"]];
-  // each step going wrong once or every time, alone and with each later step going wrong too
-  const plans = [];
-  for (const [i, s] of steps.entries()) for (const k of kinds) for (const once of [true, false]) {
-    plans.push([[s, k, once]]);
-    for (const s2 of steps.slice(i + 1)) for (const k2 of ["cut", "done", 403, 502]) plans.push([[s, k, once], [s2, k2, false]]);
-  }
-  const w = await world(t), [e] = await w.list();
-  for (const plan of plans) {
-    const name = JSON.stringify(plan);
-    w.fail = () => null; w.store.clear(); w.store.set("/w/x.ics", { etag: '"1"', data: event() });
-    const seen = plan.map(() => 0);
-    let reads = 0; // (the read before a move is not one of its steps)
-    w.fail = (m, p) => {
-      if (m === "GET" && p.startsWith("/w/") && !reads++) return null;
-      for (const [i, [[method, folder], kind, once]] of plan.entries()) if (m === method && p.startsWith(folder) && (!once || !seen[i]++)) return kind;
-      return null;
-    };
-    const r = await w.edit(e, { to: "a", title: "Moved" });
-    const where = [...w.store.keys()].map((k) => k[1]).sort().join("");
-    assert.notEqual(where, "", `${name}: in neither calendar`);
-    if (r.status === 200) assert.equal(where, "a", name);
-    else assert.ok(r.body.at === "old" ? where.includes("w") : r.body.at === "both", `${name}: says ${JSON.stringify(r.body)}, is in ${where}`);
-    w.fail = () => null;
-    const again = await w.edit(e, { to: "a", title: "Moved" });
-    const now = w.times();
-    assert.deepEqual(now, [["a", 0, "Moved"]], `${name}: after moving again (${again.status})`);
-  }
-});
-
 test("an event already in the other calendar is not written over", async (t) => {
   const w = await world(t), other = event("DESCRIPTION:another one").replace("SUMMARY:Ev", "SUMMARY:There");
   w.store.set("/a/x.ics", { etag: '"9"', data: other });
@@ -116,20 +85,24 @@ test("a repeating event moved from one of its later times keeps every time it ha
   assert.deepEqual(w.times(), was.map(([, ...x]) => ["a", ...x]));
 });
 
-test("this and following on a server that fails: no time is lost, and trying again makes no second series", async (t) => {
+test("a new event is named as the form asks, never over one that is there; any other name is not used", async (t) => {
+  const w = await world(t), uid = `${crypto.randomUUID()}@calendar-app`, body = { src: "w", title: "New", allDay: false, at, end: at + HOUR, repeat: "none", tz: "UTC" };
+  assert.deepEqual([(await w.call("POST", { ...body, uid })).body.uid, (await w.list()).filter((e) => e.uid === uid).length], [uid, 1]);
+  assert.equal((await w.call("POST", { ...body, uid, title: "Newer" })).status, 409);
+  assert.deepEqual((await w.list()).filter((e) => e.uid === uid).map((e) => e.title), ["New"]);
+  for (const bad of ["../x", "x", undefined, { a: 1 }]) assert.match((await w.call("POST", { ...body, uid: bad })).body.uid, /^[\da-f-]{36}@calendar-app$/);
+});
+
+test("a change says which event has the changed time: for this and following, the new series", async (t) => {
   const w = await world(t, event("RRULE:FREQ=DAILY;COUNT=10")), list = await w.list();
-  for (const [folder, kind] of [["x.ics", "cut"], ["x.ics", "done"], ["x.ics", 403], ["x.ics", 500], ["x.ics", ["done", 502]], ["other", "cut"], ["other", "done"], ["other", 403]]) for (const once of [true, false]) {
-    const name = JSON.stringify([folder, kind, once]);
-    w.fail = () => null; w.store.clear(); w.store.set("/w/x.ics", { etag: '"1"', data: event("RRULE:FREQ=DAILY;COUNT=10") });
-    let n = 0;
-    w.fail = (m, p) => (m === "PUT" && p.endsWith("x.ics") === (folder === "x.ics") && (!once || !n++) ? kind : null);
-    const go = () => w.edit(list[4], { scope: "following", title: "New" }), r = await go();
-    w.fail = () => null;
-    const hours = new Set((w.times()).map((x) => x[1]));
-    assert.equal(hours.size, 10, `${name}: ${r.status}`);
-    if (r.status !== 200) await go();
-    assert.deepEqual((w.times()).map((x) => x[2]), [..."1234"].map(() => "Ev").concat([..."123456"].map(() => "New")), `${name}: tried again`);
-  }
+  let r = await w.edit(list[4], { scope: "following", title: "New" });
+  const news = (await w.list()).filter((e) => e.title === "New");
+  assert.equal(news.length, 6);
+  assert.deepEqual([...new Set(news.map((e) => e.uid))], [r.body.uid]);
+  // one left by an earlier try that said something else: the name it got instead
+  w.store.set("/w/x.ics", { etag: '"1"', data: event("RRULE:FREQ=DAILY;COUNT=10") });
+  r = await w.edit(list[4], { scope: "following", title: "Newer" });
+  assert.deepEqual([...new Set((await w.list()).filter((e) => e.title === "Newer").map((e) => e.uid))], [r.body.uid]);
 });
 
 test("a delete whose answer was lost is done, not reported as failed", async (t) => {
@@ -191,3 +164,89 @@ test("a copy of an event with a long text has all of it; one that changed meanwh
   assert.equal((await copy({ ...e, ref: { href: e.ref.href.replace("/w/", "/a/") } })).status, 409, "only from the calendar it says");
 });
 const store = (w, uid) => [...w.store.values()].map((o) => o.data.replace(/\r\n /g, "").split("\r\n")).find((l) => l.includes(`UID:${uid}`));
+
+// A server that writes files down its own way: another order and folding, its own lines, a length for an end.
+const ownWay = (text) => {
+  const ls = text.replace(/\r\n[ \t]/g, "").split("\r\n").filter(Boolean), out = [];
+  for (const l of ls) {
+    if (/^PRODID/.test(l)) continue;
+    if (/^DTEND:/.test(l)) out.push("DURATION:PT60M");
+    else if (/^RRULE:/.test(l)) out.push(`RRULE:${l.slice(6).split(";").reverse().join(";")};INTERVAL=1`);
+    else if (/^SUMMARY:/.test(l)) out.push("X-SERVER-ID:7", "CREATED:20260101T000000Z", l.replace("SUMMARY:", "SUMMARY;LANGUAGE=en:"));
+    else out.push(l);
+  }
+  return out.join("\r\n") + "\r\n";
+};
+
+test("every step of a move, a split and a delete, with every kind of answer: nothing lost, the truth told, and trying again finishes it", async (t) => {
+  const series = event("RRULE:FREQ=DAILY;COUNT=10"), answers = ["cut", "done", 403, 404, 412, 500, 502, 503, ...[403, 404, 412, 500, 502, 503].map((n) => ["done", n])];
+  const W = "/w/x.ics", isNew = (p) => p.startsWith("/w/") && p !== W, inA = (p) => p.startsWith("/a/"), isOld = (p) => p === W;
+  const moved = { steps: [["PUT", inA], ["GET", inA], ["DELETE", isOld], ["GET", isOld], ["DELETE", inA]], go: (w, e, title) => w.edit(e, { to: "a", title }),
+    check(w, r, name) {
+      const old = w.store.has(W), copy = [...w.store.keys()].some(inA), at = r.body.at;
+      assert.ok(old || copy, `${name}: in neither`);
+      if (r.status === 200) assert.ok(copy && !old, `${name}: said done`);
+      else assert.ok({ old: old && !copy, maybe: old, both: copy }[at], `${name}: says ${JSON.stringify(r.body)}, old ${old}, new ${copy}`);
+      return old;
+    },
+    after(w, name, title) { assert.deepEqual(w.times().map((x) => [x[0], x[2]]), Array(10).fill(["a", title]), name); } };
+  const split = { steps: [["PUT", isNew], ["GET", isNew], ["PUT", isOld], ["GET", isOld], ["DELETE", isNew]], go: (w, e, title) => w.edit(e, { scope: "following", title }),
+    check(w, r, name) {
+      const hours = w.times().map((x) => x[1]);
+      assert.equal(new Set(hours).size, 10, `${name}: times lost (${r.status})`);
+      if (r.status === 200) assert.equal(hours.length, 10, `${name}: said done`);
+      else if (hours.length > 10) assert.equal(r.body.at, "twice", `${name}: twice, not told`);
+      return w.store.get(W).etag === '"1"';
+    },
+    after(w, name, title) { assert.deepEqual(w.times().map((x) => x[2]), [...Array(4).fill("Ev"), ...Array(6).fill(title)], name); } };
+  const gone = (scope, left) => ({ steps: [["PUT", isOld], ["DELETE", isOld], ["GET", isOld]], go: (w, e) => w.call("DELETE", { src: "w", ref: e.ref, uid: e.uid, rid: e.rid, scope }),
+    check(w, r, name) {
+      const n = w.times().length;
+      assert.ok(n === left || (n === 10 && r.status !== 200), `${name}: ${r.status}, ${n} left`);
+      return n === 10;
+    },
+    after(w, name) { assert.equal(w.times().length, left, name); } });
+  const w = await world(t, series), first = (await w.list())[4];
+  let runs = 0;
+  for (const [what, op] of Object.entries({ move: moved, split, "delete one": gone("one", 9), "delete following": gone("following", 4), "delete all": gone("all", 0) })) for (const rewrite of [null, ownWay]) for (const again of ["New", "Other"]) {
+    const plans = [];
+    for (const [i, s] of op.steps.entries()) for (const a of answers) for (const once of [true, false]) {
+      plans.push([[s, a, once]]);
+      for (const s2 of op.steps.slice(i + 1)) for (const a2 of ["cut", 500, ["done", 500]]) plans.push([[s, a, once], [s2, a2, false]]);
+    }
+    for (const plan of plans) {
+      const name = `${what}, ${rewrite ? "own way" : "as sent"}, then "${again}": ${JSON.stringify(plan.map(([[m, p], a, once]) => [m, isOld === p ? "old" : "new", a, once ? "once" : "always"]))}`;
+      w.rewrite = rewrite; w.store.clear(); w.store.set(W, { etag: '"1"', data: rewrite ? rewrite(series) : series });
+      const seen = plan.map(() => 0);
+      let reads = 0; // (the read before a change is not one of its steps)
+      w.fail = (m, p) => {
+        if (m === "GET" && isOld(p) && !reads++) return null;
+        for (const [i, [[method, where], a, once]] of plan.entries()) if (m === method && where(p) && (!once || !seen[i]++)) return a;
+        return null;
+      };
+      const r = await op.go(w, first, "New"), open = op.check(w, r, name);
+      w.fail = () => null; runs++;
+      const r2 = r.status === 200 ? r : await op.go(w, first, again);
+      op.after(w, `${name}: first ${r.status} ${JSON.stringify(r.body)}, then ${r2.status} ${JSON.stringify(r2.body)}`, open ? again : "New");
+    }
+  }
+  assert.ok(runs > 1000);
+});
+
+test("a new event whose answer said it failed, or never came, is told as done when it is", async (t) => {
+  for (const how of ["done", ["done", 500], ["done", 503]]) {
+    const w = await world(t);
+    w.rewrite = ownWay;
+    w.fail = (m) => (m === "PUT" ? how : null);
+    assert.equal((await w.call("POST", { src: "a", title: "N", at, end: at + HOUR })).status, 200, String(how));
+    w.fail = (m, p) => (m === "PUT" ? how : p !== "/w/x.ics" ? "cut" : null); // (nor can it be looked at: the form looks for it itself)
+    assert.equal((await w.call("POST", { src: "a", title: "N", at, end: at + HOUR })).body.error, "timeout", String(how));
+  }
+});
+
+test("an event in the other calendar that says less than the one being moved is not taken for it", async (t) => {
+  const w = await world(t, event("ATTACH:https://x.test/a.pdf"));
+  w.store.set("/a/x.ics", { etag: '"9"', data: event() });
+  const r = await w.edit((await w.list()).find((x) => x.src === "w"), { to: "a" });
+  assert.deepEqual([r.status, r.body, w.store.size], [409, { error: "exists", status: 412, at: "old" }, 2]);
+});

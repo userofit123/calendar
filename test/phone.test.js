@@ -213,6 +213,12 @@ test("a password that can't be opened is never sent, and the person is asked to 
     // the storage arrived on another phone, without the key
     const moved = await start(kept, { broken: true });
     const { failed } = await (await moved.look()).json();
+    for (const [path, search, init] of [["/api/calendar/priore-task", "?src=p1&id=t1"], ["/api/calendar/priore-statuses", "?src=p1&list=l1"],
+      ["/api/calendar/priore-task", "", { method: "PATCH", body: JSON.stringify({ src: "p1", id: "t1", title: "New" }) }],
+      ["/api/calendar/event", "", { method: "POST", body: JSON.stringify({ src: "d1", title: "New", at: Date.UTC(2030, 0, 1), end: Date.UTC(2030, 0, 2) }) }]]) {
+      const r = await moved.answer(path, search, init);
+      assert.deepEqual([r.status, (await r.json()).error], [422, "locked"], path);
+    }
     assert.deepEqual([...moved.seen], [], "no request carries it");
     assert.deepEqual(failed.map((f) => [f.id, f.error]).sort(), [["d1", "locked"], ["p1", "locked"]]);
     assert.match(problemText("locked", { kind: "dav" }).title, /password/);

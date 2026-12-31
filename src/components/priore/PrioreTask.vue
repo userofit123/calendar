@@ -5,7 +5,7 @@ import { statusOptions, priorityOptions, doneStatus, PRIORITIES, changeTask, day
 import PrioreMenu from "./PrioreMenu.vue";
 import PrioreDue from "./PrioreDue.vue";
 import { ago } from "../../lib/when.js";
-import { hourOpts } from "../../lib/calendar.js";
+import { hourOpts, problemText } from "../../lib/calendar.js";
 import { leadsOut } from "../../lib/noteText.js";
 import Icon from "../Icon.vue";
 
@@ -18,6 +18,10 @@ const props = defineProps({ from: Object, id: String, first: Object });
 const emit = defineEmits(["changed"]);
 const t = ref(null);
 const err = ref("");
+const stuck = ref(false);
+// The saved key can't be opened any more (server/secrets.js): nothing was asked of Priore, and trying again won't help.
+const isLocked = (e) => e.data?.error === "locked";
+const lockedText = () => { const { title, fix } = problemText("locked", { kind: "focus" }); return `${title}. ${fix}`; };
 // the task shown: the one pressed, or a subtask or parent opened from it
 const at = ref(props.id);
 watch(() => props.id, (v) => (at.value = v));
@@ -29,7 +33,7 @@ async function load(soft) {
   const get = () => call(`${q}&id=${encodeURIComponent(at.value)}`);
   // A task made a moment ago, or a server busy restarting: asked once more before saying it failed.
   try { t.value = await get().catch(() => new Promise((ok) => setTimeout(ok, 1500)).then(get)); }
-  catch (e) { err.value = e.status === 404 ? "This task isn't in Priore any more, or the key can't see it." : e.status === 502 ? "Priore didn't answer. Try again in a moment." : "Couldn't read this task."; }
+  catch (e) { stuck.value = isLocked(e); err.value = stuck.value ? lockedText() : e.status === 404 ? "This task isn't in Priore any more, or the key can't see it." : e.status === 502 ? "Priore didn't answer. Try again in a moment." : "Couldn't read this task."; }
 }
 // Read again only when the task or its calendar changes (not each time the panel around it is drawn again).
 watch(() => `${at.value}\n${props.from?.src ?? ""}`, () => load(), { immediate: true });
@@ -48,7 +52,7 @@ async function patch(body, now = {}) {
     return true;
   } catch (err) {
     if (t.value && was) Object.assign(t.value, was);
-    editErr.value = err.status === 403 ? "Priore didn't let this key change tasks. It needs a key that can read and change." : err.status === 404 ? "This task isn't in Priore any more." : `Couldn't save. ${err.data?.said ?? whyNot(err)}`;
+    editErr.value = isLocked(err) ? lockedText() : err.status === 403 ? "Priore didn't let this key change tasks. It needs a key that can read and change." : err.status === 404 ? "This task isn't in Priore any more." : `Couldn't save. ${err.data?.said ?? whyNot(err)}`;
     return false;
   } finally { setting.value = false; }
 }
@@ -153,7 +157,7 @@ const doneWhen = (t) => new Date(t).toLocaleString(undefined, { weekday: "short"
       </header>
 
       <div v-if="!t && !err" class="w-loading pt-wait" aria-label="Loading"><i class="sk" /><i class="sk short" /><i class="sk" /></div>
-      <p v-if="err" class="srv-err" role="alert">{{ err }} <button class="btn ghost sm" @click="load()">Try again</button></p>
+      <p v-if="err" class="srv-err" role="alert">{{ err }} <button v-if="!stuck" class="btn ghost sm" @click="load()">Try again</button></p>
 
       <template v-if="t">
         <dl class="pt-props">

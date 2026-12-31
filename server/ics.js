@@ -57,6 +57,21 @@ export const WINDOWS_ZONES = {
   "AUS Eastern Standard Time": "Australia/Sydney", "West Pacific Standard Time": "Pacific/Port_Moresby", "Tasmania Standard Time": "Australia/Hobart",
   "Vladivostok Standard Time": "Asia/Vladivostok", "Central Pacific Standard Time": "Pacific/Guadalcanal", "New Zealand Standard Time": "Pacific/Auckland",
   "Fiji Standard Time": "Pacific/Fiji", "Tonga Standard Time": "Pacific/Tongatapu", "Samoa Standard Time": "Pacific/Apia",
+  "Aleutian Standard Time": "America/Adak", "Marquesas Standard Time": "Pacific/Marquesas", "UTC-09": "Etc/GMT+9", "UTC-08": "Etc/GMT+8",
+  "Yukon Standard Time": "America/Whitehorse", "Easter Island Standard Time": "Pacific/Easter", "Cuba Standard Time": "America/Havana",
+  "Haiti Standard Time": "America/Port-au-Prince", "Turks And Caicos Standard Time": "America/Grand_Turk", "Central Brazilian Standard Time": "America/Cuiaba",
+  "Tocantins Standard Time": "America/Araguaina", "Saint Pierre Standard Time": "America/Miquelon", "Magallanes Standard Time": "America/Punta_Arenas",
+  "Bahia Standard Time": "America/Bahia", "UTC-02": "Etc/GMT+2", "Mid-Atlantic Standard Time": "Etc/GMT+2", "Sao Tome Standard Time": "Africa/Sao_Tome",
+  "Libya Standard Time": "Africa/Tripoli", "Namibia Standard Time": "Africa/Windhoek", "Sudan Standard Time": "Africa/Khartoum",
+  "South Sudan Standard Time": "Africa/Juba", "West Bank Standard Time": "Asia/Hebron", "Kaliningrad Standard Time": "Europe/Kaliningrad",
+  "Volgograd Standard Time": "Europe/Volgograd", "Astrakhan Standard Time": "Europe/Astrakhan", "Russia Time Zone 3": "Europe/Samara",
+  "Saratov Standard Time": "Europe/Saratov", "Qyzylorda Standard Time": "Asia/Qyzylorda", "Omsk Standard Time": "Asia/Omsk",
+  "Altai Standard Time": "Asia/Barnaul", "W. Mongolia Standard Time": "Asia/Hovd", "Tomsk Standard Time": "Asia/Tomsk",
+  "Ulaanbaatar Standard Time": "Asia/Ulaanbaatar", "North Korea Standard Time": "Asia/Pyongyang", "Aus Central W. Standard Time": "Australia/Eucla",
+  "Transbaikal Standard Time": "Asia/Chita", "Lord Howe Standard Time": "Australia/Lord_Howe", "Bougainville Standard Time": "Pacific/Bougainville",
+  "Russia Time Zone 10": "Asia/Srednekolymsk", "Magadan Standard Time": "Asia/Magadan", "Norfolk Standard Time": "Pacific/Norfolk",
+  "Sakhalin Standard Time": "Asia/Sakhalin", "Russia Time Zone 11": "Asia/Kamchatka", "Kamchatka Standard Time": "Asia/Kamchatka", "UTC+12": "Etc/GMT-12",
+  "Chatham Islands Standard Time": "Pacific/Chatham", "UTC+13": "Etc/GMT-13", "Line Islands Standard Time": "Pacific/Kiritimati",
 };
 
 const MAX_ZONE = 255; // no zone has a longer name; one in a file can be of any length, and is asked for with every date
@@ -81,18 +96,70 @@ export function resolveZone(name, aliases = {}) {
   if (/^(Z|UTC|GMT|Etc\/UTC)$/i.test(name)) return "UTC";
   if (validZone(name)) return name;
   if (Object.hasOwn(WINDOWS_ZONES, name)) return WINDOWS_ZONES[name];
-  if (Object.hasOwn(aliases, name) && aliases[name] !== name) return resolveZone(aliases[name]);
+  const own = Object.hasOwn(aliases, name) ? aliases[name] : null;
+  if (own && !isRules(own)) return own;
   // "/mozilla.org/20050126_1/Europe/Berlin", "/citadel.org/.../America/New_York": the IANA name is at the end
   const parts = name.split("/").filter(Boolean);
   for (let n = Math.min(3, parts.length); n >= 2; n--) { const tail = parts.slice(-n).join("/"); if (validZone(tail)) return tail; }
+  if (own) return own; // a name nobody knows, but the file says what its hours are
   // "(UTC+01:00) Amsterdam, Berlin..." (an Outlook display name): a fixed offset is better than nothing
   const m = /^\(?(?:UTC|GMT)\s*([+-])(\d{1,2})(?::?(\d{2}))?/i.exec(name);
   if (m && !+(m[3] ?? 0)) return +m[2] === 0 ? "UTC" : `Etc/GMT${m[1] === "+" ? "-" : "+"}${+m[2]}`;
   return null;
 }
 
+// A zone only its file describes (VTIMEZONE), written as a name of its own: "rules:" and its changes, each
+// [the wall clock when it first happens (as if UTC, ms), offset before, offset after, its RRULE or null, its RDATEs].
+const RULES = "rules:", MAX_CHANGES = 2000, MAX_RULES = 100; // (changes in a zone, zones like this in a file)
+export const isRules = (tz) => !!tz && tz.startsWith(RULES);
+const rulesZones = new Map(); // the name → { offset(ms) }
+function rulesZone(tz) {
+  let z = rulesZones.get(tz);
+  if (z) return z;
+  const changes = JSON.parse(tz.slice(RULES.length)).map(([at, before, after, rrule, rdates]) => {
+    // (a rule's end is a moment, its times are the wall clock's)
+    const end = rrule?.UNTIL?.endsWith("Z") ? parseDate(rrule.UNTIL, {}, "UTC") : null;
+    if (end) rrule.UNTIL = new Date(end.at + before).toISOString().replace(/[-:]|\.\d+/g, "");
+    return { at, before, after, rrule, rdates: rdates.map((x) => ({ at: x, wall: wallOf(x, "UTC") })) };
+  });
+  // (a file can say anything: working it out has a limit, past which the changes found so far count)
+  const budget = { left: 300_000, until: Infinity };
+  const times = (c, from, to) => {
+    const at = { at: c.at, allDay: false, wall: wallOf(c.at, "UTC"), tz: "UTC" };
+    return occurrences({ start: at, rrule: c.rrule, rdates: c.rdates }, from + c.before, to + c.before, budget).map((x) => [x.at - c.before, c.after]);
+  };
+  const latest = (list) => list.reduce((a, b) => (!a || b[0] >= a[0] ? b : a), null);
+  const YEAR = 366 * DAY, years = new Map(); // a year → its first offset, and its changes in order
+  const yearOf = (y) => {
+    let v = years.get(y);
+    if (v) return v;
+    const from = Date.UTC(y, 0, 1), to = Date.UTC(y + 1, 0, 1);
+    // what held as the year began: the last change before it, from the year before or (rules that ended) any earlier one
+    // (a rule that ended: its very last change is looked for once)
+    const ended = (c) => { const end = parseDate(c.rrule?.UNTIL, {}, "UTC"); return !!end && end.at < from - YEAR; };
+    const all = (c) => latest(times(c, c.at - c.before - DAY, from));
+    const last = latest(changes.map((c) => (ended(c) ? c.last ??= all(c) : latest(times(c, from - YEAR, from)) ?? all(c))).filter(Boolean));
+    const first = changes.reduce((a, c) => (!a || c.at < a.at ? c : a), null);
+    v = { start: last ? last[1] : first.before, list: changes.flatMap((c) => times(c, from, to)).sort((a, b) => a[0] - b[0]) };
+    if (years.size >= 500) years.clear();
+    years.set(y, v);
+    return v;
+  };
+  z = { offset(ms) {
+    const v = yearOf(new Date(ms).getUTCFullYear());
+    let o = v.start;
+    for (const [at, after] of v.list) { if (at > ms) break; o = after; }
+    return o;
+  } };
+  if (rulesZones.size >= 200) rulesZones.clear();
+  rulesZones.set(tz, z);
+  return z;
+}
+const known = (tz) => isRules(tz) || !!formatter(tz);
+
 // How far a zone's clock is ahead of UTC at a moment (ms).
 function offset(tz, ms) {
+  if (isRules(tz)) return rulesZone(tz).offset(ms);
   const p = {};
   for (const x of formatter(tz).formatToParts(new Date(ms))) p[x.type] = Number(x.value);
   return Date.UTC(p.year, p.month - 1, p.day, p.hour % 24, p.minute, p.second) - Math.floor(ms / 1000) * 1000;
@@ -100,6 +167,7 @@ function offset(tz, ms) {
 
 // A moment's wall-clock time in a zone: [y, m (0-11), d, h, mi, s]. tz null: the server's own clock.
 export function wallOf(ms, tz = null) {
+  if (tz === "UTC" || isRules(tz)) { const d = new Date(tz === "UTC" ? ms : ms + offset(tz, ms)); return [d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), d.getUTCHours(), d.getUTCMinutes(), d.getUTCSeconds()]; }
   if (!tz || !formatter(tz)) { const d = new Date(ms); return [d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes(), d.getSeconds()]; }
   const p = {};
   for (const x of formatter(tz).formatToParts(new Date(ms))) p[x.type] = Number(x.value);
@@ -107,14 +175,25 @@ export function wallOf(ms, tz = null) {
 }
 
 // A wall-clock time in a zone, as a moment (ms). tz null: the server's own clock.
+// When the clocks change (as the standard says, and as JavaScript's own local times go): a time that comes twice is
+// the first of the two; one that is skipped is as far on as the clock was before the change (2:30 → 3:30).
 export function toMoment(y, mo, d, h = 0, mi = 0, s = 0, tz = null) {
   if (tz === "UTC") return Date.UTC(y, mo, d, h, mi, s);
-  if (!tz || !formatter(tz)) return new Date(y, mo, d, h, mi, s).getTime();
-  const wall = Date.UTC(y, mo, d, h, mi, s);
-  let at = wall - offset(tz, wall);
-  const o = offset(tz, at); // second look: near a clock change the first guess used the other side's offset
-  if (wall - o !== at) at = wall - o;
-  return at;
+  if (!tz || !known(tz)) return new Date(y, mo, d, h, mi, s).getTime();
+  const wall = Date.UTC(y, mo, d, h, mi, s), day = Math.floor(wall / DAY);
+  const before = dayOffset(tz, day - 1), after = dayOffset(tz, day + 2);
+  if (before === after) return wall - before;
+  for (const o of [Math.max(before, after), Math.min(before, after)]) if (offset(tz, wall - o) === o) return wall - o;
+  return wall - before;
+}
+// A zone's offset as a UTC day begins, kept: most days have no change near them, and asking Intl is slow.
+const dayOffsets = new Map(); // zone → Map(day → offset)
+function dayOffset(tz, day) {
+  let m = dayOffsets.get(tz);
+  if (!m) { if (dayOffsets.size >= 200) dayOffsets.clear(); dayOffsets.set(tz, m = new Map()); }
+  let o = m.get(day);
+  if (o === undefined) { if (m.size >= 5000) m.clear(); m.set(day, o = offset(tz, day * DAY)); }
+  return o;
 }
 
 // ---- Dates ----
@@ -142,6 +221,13 @@ export function parseDate(value, params = {}, tz = null, aliases = {}) {
   return { at: toMoment(...wall, zone), allDay: false, wall, tz: zone };
 }
 
+const ruleIn = (v) => Object.fromEntries(v.split(";").map((x) => x.split("=")).map(([k, w]) => [k.toUpperCase(), w ?? ""]));
+// "-0500", "+013000" → ms; null when it isn't an offset
+function offsetMs(v) {
+  const m = /^([+-])(\d{2})(\d{2})(\d{2})?$/.exec(v.trim());
+  return m ? (m[1] === "-" ? -1 : 1) * ((+m[2] * 60 + +m[3]) * 60 + +(m[4] ?? 0)) * 1000 : null;
+}
+
 export const MAX_TEXT = 4000; // of a title, a place or notes: each is sent once for every time a series happens
 // The beginning of a text, at most n long, never half an emoji (a character written in two halves).
 export const cutText = (s, n) => (s.length <= n ? s : s.slice(0, /[\uD800-\uDBFF]/.test(s[n - 1]) ? n - 1 : n));
@@ -150,16 +236,28 @@ export function parseIcs(text, longest = MAX_TEXT) {
   const all = lines(text);
   // First the calendar's own zone and the names its VTIMEZONE blocks give for odd TZIDs.
   let calTz = null;
-  const aliases = {};
-  let tzid = null;
+  const aliases = {}; // a TZID → the zone its VTIMEZONE names, else its hours as described there (rules:)
+  let zone = null, change = null, described = 0;
   for (const l of all) {
     const p = prop(l);
     if (!p) continue;
     if (p.name === "X-WR-TIMEZONE") calTz = resolveZone(p.value);
-    else if (p.name === "BEGIN" && p.value === "VTIMEZONE") tzid = "";
-    else if (p.name === "END" && p.value === "VTIMEZONE") tzid = null;
-    else if (tzid !== null && p.name === "TZID") tzid = p.value;
-    else if (tzid && p.name === "X-LIC-LOCATION") aliases[tzid] = p.value;
+    else if (p.name === "BEGIN" && p.value === "VTIMEZONE") { zone = { changes: [] }; change = null; }
+    else if (!zone) continue;
+    else if (p.name === "END" && p.value === "VTIMEZONE") {
+      const all = zone.changes.filter((c) => Number.isFinite(c.at) && c.before !== null && c.after !== null);
+      if (zone.id) { const own = resolveZone(zone.named) ?? (all.length && described++ < MAX_RULES ? RULES + JSON.stringify(all.map((c) => [c.at, c.before, c.after, c.rrule, c.rdates])) : null); if (own) aliases[zone.id] = own; }
+      zone = null;
+    } else if (p.name === "BEGIN") { change = /^(STANDARD|DAYLIGHT)$/i.test(p.value) && zone.changes.length < MAX_CHANGES ? { at: NaN, before: null, after: null, rrule: null, rdates: [] } : null; if (change) zone.changes.push(change); }
+    else if (p.name === "END") change = null;
+    else if (p.name === "TZID") zone.id = unescape(p.value).trim();
+    else if (p.name === "X-LIC-LOCATION") zone.named = p.value;
+    else if (!change) continue;
+    else if (p.name === "TZOFFSETFROM") change.before = offsetMs(p.value);
+    else if (p.name === "TZOFFSETTO") change.after = offsetMs(p.value);
+    else if (p.name === "DTSTART") change.at = parseDate(p.value, {}, "UTC")?.at ?? NaN;
+    else if (p.name === "RDATE") { for (const v of p.value.split(",")) { const d = parseDate(v, {}, "UTC"); if (d && change.rdates.length < MAX_CHANGES) change.rdates.push(d.at); } }
+    else if (p.name === "RRULE") change.rrule = ruleIn(p.value);
   }
   // a text as it is shown; one longer than that is named in the event's `cut`, so nobody takes it for the whole text
   const words = (ev, k, v) => { const t = unescape(v); if (t.length > longest) (ev.cut ??= []).push(k); ev[k] = cutText(t, longest); };
@@ -195,7 +293,7 @@ export function parseIcs(text, longest = MAX_TEXT) {
       case "DTEND": cur.end = date(p); break;
       case "DUE": cur.due = date(p); break;
       case "DURATION": cur.duration = p.value; break;
-      case "RRULE": cur.rrule = Object.fromEntries(p.value.split(";").map((x) => x.split("=")).map(([k, v]) => [k.toUpperCase(), v ?? ""])); break;
+      case "RRULE": cur.rrule = ruleIn(p.value); break;
       case "EXDATE": for (const d of dateList(p)) cur.exdates.push(d); break;
       case "RDATE": if (p.params.VALUE !== "PERIOD") for (const d of dateList(p)) cur.rdates.push(d); break;
       case "RECURRENCE-ID": cur.recurrenceId = date(p); break;
@@ -415,7 +513,7 @@ function details(e, o, own) {
   if (e.color) d.ownColor = e.color;
   if (e.organizer) d.organizer = e.organizer;
   if (e.guests?.length) d.guests = e.guests;
-  if (e.start?.tz && e.start.tz !== "UTC" && !e.start.allDay) d.zone = e.start.tz;
+  if (e.start?.tz && e.start.tz !== "UTC" && !isRules(e.start.tz) && !e.start.allDay) d.zone = e.start.tz;
   return d;
 }
 export function upcoming(events, from, to, budget = { left: 2_000_000, until: Date.now() + 2000 }) {

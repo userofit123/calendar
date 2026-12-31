@@ -7,6 +7,7 @@ import net from "node:net";
 import dns from "node:dns";
 import http from "node:http";
 import https from "node:https";
+import tls from "node:tls";
 import zlib from "node:zlib";
 
 // ---- What people send us ----
@@ -132,10 +133,12 @@ export function guard({ dockerHost = process.env.DOCKER_HOST, lookup = dns.looku
     if (!sock?.getPeerCertificate) return null;
     let c = sock.getPeerCertificate(true);
     if (!c?.raw) return null;
+    // the name it is for: its first one, or the old kind (CN) when it lists none
+    const host = (/(?:DNS|IP Address):([^,\s"]+)/.exec(c.subjectaltname ?? "")?.[1] ?? c.subject?.CN ?? "").replace(/^\*\./, "any.") || null;
     for (let i = 0; i < 8 && c.issuerCertificate && c.issuerCertificate !== c && c.issuerCertificate.raw; i++) c = c.issuerCertificate;
     const pem = `-----BEGIN CERTIFICATE-----\n${c.raw.toString("base64").match(/.{1,64}/g).join("\n")}\n-----END CERTIFICATE-----\n`;
     return { trusted: !!sock.authorized, why: sock.authorizationError ? String(sock.authorizationError) : null, pem,
-      fingerprint: c.fingerprint256, name: c.subject?.CN ?? c.subject?.O ?? "" };
+      fingerprint: c.fingerprint256, host, name: c.subject?.CN ?? c.subject?.O ?? "" };
   }
   // One request: { status, url, headers, body (a Buffer) }; a redirect comes back as it is (with headers.location).
   function once(u, o, deadline, pub) {
@@ -149,9 +152,11 @@ export function guard({ dockerHost = process.env.DOCKER_HOST, lookup = dns.looku
       const req = lib.request(u, { method: o.method, headers: { "user-agent": "Calendar", "accept-encoding": "gzip, deflate, br", ...o.headers },
         lookup: safeLookup(port, pub), ...(o.insecure ? { rejectUnauthorized: false } : {}),
         // a certificate the person said to trust (a home server's own): checked like any other, with it as the root
+        ...(o.ca && !o.insecure ? { ca: o.ca, allowPartialTrustChain: true } : {}),
         // anyName: a server found in Docker is reached by an address Docker gave (an IP, a container name) that its
-        // certificate doesn't name; the certificate itself is still checked, against the one trusted for it
-        ...(o.ca && !o.insecure ? { ca: o.ca, allowPartialTrustChain: true, ...(o.anyName ? { checkServerIdentity: () => undefined } : {}) } : {}),
+        // certificate doesn't name; the certificate itself is still checked, and that it is for the name given here
+        // (true, only with ca: whatever name)
+        ...(o.anyName && !o.insecure ? { checkServerIdentity: (h, cert) => (typeof o.anyName === "string" ? tls.checkServerIdentity(o.anyName, cert) : o.ca ? undefined : tls.checkServerIdentity(h, cert)) } : {}),
         // reading the certificate needs a connection of its own (a reused or resumed one may not show it)
         ...(o.peer ? { agent: false } : {}) }, (res) => {
         const status = res.statusCode;
@@ -189,7 +194,15 @@ export function guard({ dockerHost = process.env.DOCKER_HOST, lookup = dns.looku
     });
   }
 
-  // Ask an address. Options: method, headers (always sent), keys (sent only to the address's own origin, not on to
+  // Whether an address is on the home network: it is one, or its name leads to one.
+  const atHome = (u) => new Promise((resolve) => {
+    const host = bare(u.hostname);
+    if (net.isIP(host)) return resolve(privateIp(host));
+    lookup(host, { all: true }, (err, a) => resolve(!err && a.some((x) => privateIp(x.address))));
+  });
+
+  // Ask an address. A redirect from a public address is followed only to another public one: a link's owner can't use
+  // Calendar to reach into the home network. Options: method, headers (always sent), keys (sent only to the address's own origin, not on to
   // wherever it redirects), max bytes (refused when bigger, or cut there with cut: true), hops (redirects followed;
   // 0: the redirect itself is the answer), publicOnly with allowHosts, insecure (home servers' own certificates),
 // ca (a certificate to trust as the root, checked as usual otherwise), peer (the answer says which certificate it had),
@@ -201,14 +214,16 @@ export function guard({ dockerHost = process.env.DOCKER_HOST, lookup = dns.looku
     const allow = allowHosts.map((h) => bare(String(h)));
     let u = new URL(url);
     const origin = u.origin;
+    let outside = publicOnly;
     for (let hop = 0; ; hop++) {
-      check(u, publicOnly, allow);
+      check(u, outside, allow);
       const host = bare(u.hostname);
-      const pub = publicOnly && !allow.includes(host);
+      const pub = outside && !allow.includes(host);
       if (net.isIP(host)) await checkIp(host, portOf(u), pub); // no name to resolve, so the connect-time check won't run
       const r = await once(u, { method, headers: { ...headers, ...(u.origin === origin ? keys : {}) }, max, cut, insecure, ca, anyName, peer, noBody, body: sent, signal }, deadline, pub);
       if (r.status >= 300 && r.status < 400 && r.headers.location && hops > 0) {
         if (hop >= hops) throw new Error("too many redirects");
+        outside ||= !(await atHome(u));
         u = new URL(r.headers.location, u);
         continue;
       }
