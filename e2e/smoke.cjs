@@ -643,14 +643,14 @@ async function sameLineEachWeek(b) {
 }
 
 // A server of its own for a part that saves: Calendar with throw-away data, and one calendar with one event on the 14th that
-// can be changed, on a small CalDAV server here. → { url, file: () → what is saved, stop }
+// can be changed, on a small CalDAV server here. → { url, file: () → what is saved, slow(ms): how long it takes to read, stop }
 async function ownServer() {
   const { start } = await import("../test/server.js"), ends = [], d = new Date(new Date().getFullYear(), new Date().getMonth(), 14, 9);
   const stamp = (t) => new Date(t).toISOString().replace(/[-:]|\.\d+/g, "");
-  let n = 1, text = ["BEGIN:VCALENDAR", "VERSION:2.0", "BEGIN:VEVENT", "UID:one", `DTSTART:${stamp(d)}`, `DTEND:${stamp(+d + H)}`, "SUMMARY:Dentist", "END:VEVENT", "END:VCALENDAR", ""].join("\r\n");
+  let n = 1, late = 0, text = ["BEGIN:VCALENDAR", "VERSION:2.0", "BEGIN:VEVENT", "UID:one", `DTSTART:${stamp(d)}`, `DTEND:${stamp(+d + H)}`, "SUMMARY:Dentist", "END:VEVENT", "END:VCALENDAR", ""].join("\r\n");
   const dav = http.createServer((q, r) => { let body = ""; q.on("data", (x) => (body += x)); q.on("end", () => {
     const say = (code, out = "") => { r.writeHead(code, { etag: `"${n}"` }); r.end(out); };
-    if (q.method === "REPORT") return say(207, `<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:response><d:href>/w/one.ics</d:href><d:propstat><d:prop><d:getetag>"${n}"</d:getetag><c:calendar-data>${text}</c:calendar-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>`);
+    if (q.method === "REPORT") return setTimeout(() => say(207, `<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:response><d:href>/w/one.ics</d:href><d:propstat><d:prop><d:getetag>"${n}"</d:getetag><c:calendar-data>${text}</c:calendar-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>`), late);
     if (q.url !== "/w/one.ics") return say(404);
     if (q.method === "GET") return say(200, text);
     if (q.method !== "PUT") return say(405);
@@ -661,7 +661,7 @@ async function ownServer() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cal-smoke-"));
   fs.writeFileSync(path.join(dir, "calendar.json"), JSON.stringify({ holidaysChosen: true, sources: [{ id: "own", kind: "dav", name: "Own", color: 9, hidden: false, writable: true, url: `http://127.0.0.1:${dav.address().port}/w/`, dav: { server: null, user: "u", pass: "p" } }] }));
   const s = await start({ after: (end) => ends.push(end) }, { AUTH: "off" }, dir);
-  return { url: `http://127.0.0.1:${s.port}/`, file: () => text, stop: async () => { await s.stop(); ends.forEach((end) => end()); dav.close(); dav.closeAllConnections(); fs.rmSync(dir, { recursive: true, force: true }); } };
+  return { url: `http://127.0.0.1:${s.port}/`, file: () => text, slow: (ms) => (late = ms), stop: async () => { await s.stop(); ends.forEach((end) => end()); dav.close(); dav.closeAllConnections(); fs.rmSync(dir, { recursive: true, force: true }); } };
 }
 
 // R: after changing an event and pressing Save, the event stays open, showing it as it is now (it closed before), and the
@@ -674,8 +674,42 @@ async function editKeepsOpen(p, name, phone, own) {
   await panel.locator("input").first().fill(now);
   await panel.locator("button", { hasText: /^Save$/ }).first().click();
   const shown = await panel.locator("h2", { hasText: now }).waitFor({ timeout: 15000 }).then(() => true, () => false);
-  res(shown && !(await panel.locator("input").count()), `${name}: after Save the changed event stays open, as it is now`);
+  await rest(p); // (the form is still there for a moment as it leaves)
+  res(shown && (await panel.locator("h2").allInnerTexts()).join() === now && !(await panel.locator("input").count()), `${name}: after Save the changed event stays open, as it is now`);
   res(own.file().includes(`SUMMARY:${now}`), `${name}: and the change is in the calendar`);
+}
+
+// Slow or missing answers after a change never bring back the event as it was: not in the open panel when another look takes the
+// place of the one after Save, or when that one fails, and not on the month when the calendar server is slow after a drag
+async function changeHolds(p, name, own) {
+  const panel = p.locator(".cal-panel"), url = /\/api\/calendar\/events\?/, bar = () => p.locator(".cal-view .mg-ev:not(.day-ghost)", { hasText: "Dentist" });
+  const look = () => p.evaluate(() => document.dispatchEvent(new Event("visibilitychange"))); // (as on coming back to the app)
+  for (const [now, what] of [["Dentist, late", "another look begins before the one after Save is answered"], ["Dentist, later", "the look after Save fails"]]) {
+    await p.keyboard.press("Escape"); await panel.waitFor({ state: "detached" });
+    await bar().first().click(); await panel.locator(".cp-main", { hasText: "Change" }).click();
+    await panel.locator("input").first().fill(now);
+    let letGo, asked = 0; const held = new Promise((ok) => (letGo = ok));
+    const on = async (route) => { asked++; if (what.endsWith("fails")) return route.abort(); await held; await route.continue().catch(() => {}); };
+    await p.route(url, on);
+    await panel.locator("button", { hasText: /^Save$/ }).first().click();
+    await panel.locator("h2", { hasText: now }).waitFor();
+    while (!asked) await p.waitForTimeout(20);
+    if (!what.endsWith("fails")) { const n = asked; await look(); while (asked === n) await p.waitForTimeout(20); await p.unroute(url, on); await p.route(url, async (route) => { await p.waitForTimeout(700); await route.continue().catch(() => {}); }); letGo(); }
+    await p.waitForTimeout(500); // (time for the event from before to come back)
+    const text = (await panel.locator("h2").allInnerTexts()).join();
+    await p.unroute(url); await look();
+    await bar().filter({ hasText: now }).first().waitFor({ timeout: 15000 }); await rest(p);
+    res(text === now, `${name}: the changed event stays as it is now when ${what} (${text})`);
+  }
+  await p.keyboard.press("Escape"); await panel.waitFor({ state: "detached" }); await rest(p);
+  const from = await bar().first().boundingBox(), to = await p.locator(".cal-view .mg-day:not(.out)").nth(15).boundingBox();
+  await p.evaluate(() => { const saw = (window.daysSeen = new Set()); (function look() { saw.add([...document.querySelectorAll(".cal-view .mg-ev:not(.day-ghost)")].filter((e) => /Dentist/.test(e.textContent)).map((e) => new Date(+e.closest(".mg-day").dataset.day).getDate()).join(" and ")); requestAnimationFrame(look); })(); });
+  own.slow(1800);
+  await p.mouse.move(from.x + 20, from.y + 6); await p.mouse.down(); await p.mouse.move(from.x + 40, from.y + 20, { steps: 4 }); await p.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 6 }); await p.mouse.up();
+  const read = p.waitForResponse(async (r) => url.test(r.url()) && (await r.json().catch(() => ({}))).pending?.length === 0, { timeout: 15000 });
+  await read; await rest(p); own.slow(0);
+  const days = await p.evaluate(() => [...window.daysSeen]);
+  res(days.join() === "14,16", `${name}: an event dragged to another day goes there once and stays, while its calendar server is slow (on day ${days.join(", then ")})`);
 }
 
 // R: on a phone, after opening New event and closing it, days showed "3 more" or no events at all. The phone's
@@ -886,12 +920,12 @@ async function arrows(p, name) {
 
 async function views(p, name) {
   for (const [label, cls] of [["Week", "v-week"], ["Day", "v-day"], ["List", "v-agenda"], ["Month", "v-month"]]) {
-    await p.locator(".cal-views [role=tab]", { hasText: label === "Week" ? /Week|3 days/ : new RegExp(`^${label}$`) }).click();
+    await p.locator(".cal-views [role=tab]", { hasText: label === "Week" ? /Week|3 days/ : new RegExp(`^${label}$`) }).click(); await rest(p);
     res(await p.locator(`.cal-view.${cls}`).isVisible(), `${name}: the ${label} view shows`);
   }
   // the keys: m w d a
   await p.locator(".cal").focus();
-  await p.keyboard.press("w");
+  await p.keyboard.press("w"); await rest(p);
   res(await p.locator(".cal-view.v-week").isVisible(), `${name}: W turns to the week`);
   await p.keyboard.press("m");
   // on a computer the month is one page of weeks: scrolling it far names another month in the bar
@@ -1102,10 +1136,10 @@ async function settings(p, name) {
   const labels = (await tabs.allInnerTexts()).map((t) => t.trim());
   res(["Calendars", "Notifications", "Appearance", "Devices", "Account", "Backup", "About"].every((l) => labels.includes(l)), `${name}: one Settings page with every tab (${labels.join(", ")})`);
   for (const l of labels) {
-    await tabs.filter({ hasText: new RegExp(`^${l}$`) }).first().click();
+    await tabs.filter({ hasText: new RegExp(`^${l}$`) }).first().click(); await rest(p);
     res(await p.locator(".set-body").isVisible(), `${name}: the ${l} tab opens`);
   }
-  await p.locator("[aria-label='Close settings']").click();
+  await p.locator("[aria-label='Close settings']").click(); await rest(p);
   res(await p.locator(".set-navb").count() === 0, `${name}: Settings closes`);
 }
 
@@ -1128,7 +1162,7 @@ async function sidebar(p) {
 // The phone: the whole-screen month first, a day's list after a tap, Back to the whole month; the sidebar over
 // the whole screen, closed by a tap beside it.
 async function phoneMonth(p) {
-  await p.locator(".cal-views button", { hasText: "Month" }).click();
+  await p.locator(".cal-views button", { hasText: "Month" }).click(); await rest(p);
   res(await p.locator(".cal-view > .mg:not(.day-open)").isVisible() && (await p.locator(".cal-daylist").count()) === 0, "phone: the month fills the screen");
   // nothing changes by itself while the page sits still: a row of choices once measured itself again every frame,
   // forever (the Light or dark row on a phone), which weighed on every glide (R: choppy)
@@ -1150,7 +1184,7 @@ async function phoneMonth(p) {
   } else skip("phone: the New event sheet fits the screen (no calendar that can be written to)");
   await p.keyboard.press("Escape"); await rest(p);
   if (await p.locator(".cal-panel, .ask-catch, .set-catch").count()) { await p.keyboard.press("Escape"); await rest(p); }
-  await p.locator(".cal-view .mg-day").nth(10).click();
+  await p.locator(".cal-view .mg-day").nth(10).click(); await rest(p);
   res(await p.locator(".cal-daylist").isVisible(), "phone: a tapped day shows its list");
   await p.goBack();
   await rest(p); // (it closes as a drag down would: the month grows, then the list is gone)
@@ -1232,7 +1266,7 @@ const PARTS = {
   "phone-day": { page: PHONE, events: someEvents, steps: [hideDaySmooth, dotsOwnPlaces, dotsEveryTime, slowDragEven, letGoSmooth, (p) => roomAfterShort(p, "phone")] },
   "phone-month": { page: PHONE, events: someEvents, steps: [phoneWeeks, (p) => monthStates(p, "phone", true), pullTurn, (p) => sideFoot(p, "phone", true), headLine, settingsFit, phoneMonth] },
   // (these two save for real, on a server of their own)
-  save: { page: DESK, own: true, steps: [(p, own) => editKeepsOpen(p, "desktop", false, own)] },
+  save: { page: DESK, own: true, steps: [(p, own) => editKeepsOpen(p, "desktop", false, own), (p, own) => changeHolds(p, "desktop", own)] },
   "phone-save": { page: PHONE, own: true, steps: [(p, own) => editKeepsOpen(p, "phone", true, own)] },
   lines: { page: PHONE, steps: [(p) => oneLineUnderNames(p, "phone (412 wide at 2.625)")], also: [sameLineEachWeek, midnightRolls] }, // (last: scaled pages and clocks of their own)
 };

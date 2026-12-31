@@ -37,6 +37,7 @@ import { giveFocus, keepTab, useFocusBack } from "../../core/focus.js";
 import { animate, movePx, moves, motionMs, EASE } from "../../core/motion.js";
 import { periodName, yearOf, noPlaceText, timeOn, timesOn, hourOpts, addDays, addMonths, startOfDay, startOfWeek, monthDays, dayMap, layoutDay, isLong, span, timeOf, colorOf, sameDay, dayKey, minutesOf, problemText, failedText, searchEvents, byPlace, rangePieces, joinPieces, dayOfSpan, openAt } from "../../lib/calendar.js";
 import { kept, keptJson, keep } from "../../lib/storage.js";
+import { whileReading } from "../../lib/reading.js";
 
 // The Calendar app: every calendar the person has (server, holidays, links, Priore tasks, other apps) in one place,
 // as a month, a week, a day or a list of what's coming. CalDAV calendars can be written to.
@@ -208,7 +209,8 @@ const state = ref("wait"); // wait | ok | off (the server can't be reached)
 let asked = 0, loading = null; // loading: the latest load, which a Refresh waits for when one takes its place
 // Calendars come in as they are read: the first ask waits a moment, then shows whatever is ready (what was read
 // before shows at once); while some are still coming (`pending`), it asks again, and that ask waits for them.
-// Resolves to false when a newer load took its place before it finished (what is shown is then that one's).
+// Resolves to false when a newer load took its place before it finished (what is shown is then that one's), and to "missed"
+// when the server didn't answer (what is shown is from before).
 function load(fresh = false) { return (loading = loadNow(fresh)); }
 // After a change made here (or told by the server): the copies kept on this page are dropped and the list asked for
 // again once. Not every calendar read again from its source (that is Refresh's): the server already waits for the one
@@ -292,9 +294,9 @@ const pastSaved = computed(() => !!savedCopy.value && (range.value[1] <= savedCo
 const same = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
 function put(r, v) { if (r === events) v = withDone(v); if (!same(r.value, v)) r.value = v; } // eslint-disable-line vue/no-ref-as-operand -- which of the lists it is, not what is in it
 // done tasks shown or not (Settings): the days drawn again from what was kept
-watch([showTasks, showDone], () => loadNow(false));
+watch([showTasks, showDone], () => load());
 // done tasks moved to when they were done, or back to their due day: asked again (the kept days were the other way)
-watch(doneBy, () => { cache.length = 0; savedTry = 0; loadNow(true); });
+watch(doneBy, () => { cache.length = 0; savedTry = 0; load(true); });
 async function loadNow(fresh) {
   const [from, to] = wanted.value, n = ++asked;
   if (fresh) cache.length = 0;
@@ -312,9 +314,7 @@ async function loadNow(fresh) {
       // this answer yet: what it showed stays until its new copy is in, so nothing already on screen goes (R)
       const reading = new Set(rs.flatMap((x) => x.pending ?? []));
       if (reading.size) {
-        const was = [...(fromCache(from, to) ?? []), ...events.value].filter((e) => reading.has(e.src) && (e.end ?? e.at) >= from && e.at < to);
-        const key = (e) => `${e.src}|${e.uid ?? ""}|${e.at}|${e.title}`, seen = new Set(got.map(key));
-        got = [...got, ...was.filter((e) => !seen.has(key(e)) && seen.add(key(e)))].sort((x, y) => x.at - y.at);
+        got = whileReading(got, [...events.value, ...(fromCache(from, to) ?? [])].filter((e) => (e.end ?? e.at) >= from && e.at < to), reading);
       }
       put(events, got);
       put(failed, rs.length > 1 ? [...new Map(rs.flatMap((x) => x.failed ?? []).map((f) => [f.id, f])).values()] : r.failed);
@@ -330,7 +330,7 @@ async function loadNow(fresh) {
       if (off) state.value = "off";
       // (with the note up it is asked on as well, so the note goes by itself soon after the server is back)
       clearTimeout(retryT); retryT = setTimeout(() => load(), off ? 15_000 : misses === 1 ? 2000 : 6000);
-      return true;
+      return "missed";
     }
   }
   return true;
@@ -759,12 +759,16 @@ async function done(changed, made) {
     const shown = panel.value;
     const fits = (x) => x.uid === made.uid && (!made.src || x.src === made.src);
     // (other reads may start meanwhile: going to its day, the change told back by the server; the last one has it)
-    for (let i = 0; i < 6 && panel.value === shown; i++) {
-      const last = loading;
-      await last?.catch(() => {});
+    for (let i = 0; i < 6 && panel.value === shown && root.value;) {
+      const last = loading, read = await last;
+      if (loading !== last) continue;
+      // its calendar not read since the change: what there is, is the event from before it. The one from the form stays
+      if (made.kept && (read !== true || pending.value.includes(made.src) || failedOf({ id: made.src }))) { await new Promise((r) => setTimeout(r, 400)); continue; }
       const e = events.value.filter(fits).sort((a, b) => Math.abs(a.at - made.at) - Math.abs(b.at - made.at))[0];
       if (e) { if (panel.value === shown) panel.value = { mode: "show", ev: e }; return; }
-      if (loading === last) { await new Promise((r) => setTimeout(r, 400)); reload(); }
+      i++;
+      await new Promise((r) => setTimeout(r, 400));
+      if (loading === last) reload();
     }
   } else if (changed) { reload(); forgetPool(); }
   // (closing, the panel is still there for a moment, with the focus in it)
