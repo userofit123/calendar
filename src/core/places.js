@@ -35,10 +35,13 @@ export const loadLeaflet = () => (leaflet ??= Promise.all([import("leaflet"), im
 
 // The map's pictures: OpenStreetMap's own (no key needed; the desktop app names itself to it, desktop/main.js).
 // Dark mode darkens them with a filter on the map's pictures (EventMap.vue: .em-dark), not another map service.
+// Its rules (operations.osmfoundation.org/policies/tiles) want to know which website asks: told the site's address only,
+// never the page, though the page itself tells others nothing (server/index.js). An Android app must not send one.
 export function tilesFor() {
   return {
     url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
-    opts: { maxZoom: 19, attribution: "© OpenStreetMap contributors" },
+    opts: { maxZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors',
+      referrerPolicy: globalThis.window?.calendarApp?.android ? "no-referrer" : "strict-origin" },
   };
 }
 

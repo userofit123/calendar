@@ -93,9 +93,9 @@ const CORS = { "access-control-allow-origin": "*", "access-control-allow-headers
 // Sec-Fetch-Site, or names the page asking and that is this server), the desktop app (its page is a file, and Electron
 // sends no Origin), the Android app (its page is https://localhost; http://localhost before) or a script (no browser, no Origin).
 const APP_ORIGINS = new Set(["http://localhost", "https://localhost"]);
-// (A login proxy that passes on another Host says the real one in X-Forwarded-Host.)
+// (A login proxy that passes on another Host says the real one in X-Forwarded-Host; with several proxies, the first.)
 const fromApp = (req) => !req.headers.origin || APP_ORIGINS.has(req.headers.origin) || req.headers["sec-fetch-site"] === "same-origin" ||
-  (() => { try { const { host } = new URL(req.headers.origin); return host === req.headers.host || (auth.fromProxy(req) && host === req.headers["x-forwarded-host"]); } catch { return false; } })();
+  (() => { try { const { host } = new URL(req.headers.origin); return host === req.headers.host || (auth.fromProxy(req) && host === String(req.headers["x-forwarded-host"] ?? "").split(",")[0].trim()); } catch { return false; } })();
 // Other apps sending their events (POST /api/calendar/feed) prove who they are with the calendar's own key.
 const byKey = { "POST /api/calendar/feed": (req) => calendar.feedKeyOk(req) };
 
@@ -162,7 +162,7 @@ const routes = {
     const f = url.searchParams.get("f") ?? "";
     if (!/^[a-f0-9]{20}\.(jpg|png|webp)$/.test(f) || !fs.existsSync(path.join(DATA, "wallpapers", f))) return send(res, 404, { error: "not-found" });
     res.writeHead(200, { "content-type": `image/${f.endsWith("jpg") ? "jpeg" : f.split(".").pop()}`, "cache-control": "private, max-age=31536000, immutable", ...CORS });
-    fs.createReadStream(path.join(DATA, "wallpapers", f)).on("error", () => res.destroy()).pipe(res);
+    fs.createReadStream(path.join(DATA, "wallpapers", f)).on("error", (e) => failed(req, res, e)).pipe(res);
   },
   "GET /api/events": (req, res) => {
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive", ...CORS });
@@ -183,11 +183,13 @@ const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inl
 // HTTPS of its own: TLS_CERT and TLS_KEY name a certificate and its key (PEM files), for a server that isn't behind a
 // reverse proxy doing HTTPS. Passwords and sign-in keys then never cross the network as plain text.
 const TLS = process.env.TLS_CERT && process.env.TLS_KEY ? { cert: fs.readFileSync(process.env.TLS_CERT), key: fs.readFileSync(process.env.TLS_KEY) } : null;
+const working = new Set(); // the changes being made now: stopping waits for them (below)
 const server = (TLS ? (h) => https.createServer({ ...TLS, minVersion: "TLSv1.2" }, h) : (h) => http.createServer(h))((req, res) => {
   // Whatever goes wrong with one request ends that request, never the server.
   const wrong = (e) => failed(req, res, e);
   res.on("error", wrong);
-  answer(req, res).catch(wrong);
+  const work = answer(req, res).catch(wrong).then(() => working.delete(work));
+  if (!["GET", "HEAD", "OPTIONS"].includes(req.method)) working.add(work);
 });
 // What went wrong is said in the log, with where in the code, except when it was the asker's doing: too much sent, or
 // gone before the end. (The path only: the rest of an address can carry a key.) The asker hears only that it failed, or
@@ -207,11 +209,8 @@ async function answer(req, res) {
   if (req.method === "OPTIONS") { res.writeHead(204, { ...CORS, "access-control-max-age": "7200" }); return res.end(); }
   const key = `${req.method} ${url.pathname}`;
   const inApi = url.pathname.startsWith("/api/"), refused = auth.refusedHost(req);
-  if (refused && !inApi) {
-    res.writeHead(403, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" });
-    return res.end(`Calendar doesn't answer to the name ${refused}.\n\nSign-in is off here, so Calendar only answers to its IP address, home network names and the names in its settings. ` +
-      `If this is your server, add this to its settings and start it again:\n\n    ALLOWED_HOSTS=${refused}\n`);
-  }
+  // (A name Calendar doesn't answer to is refused in the API only. The app's own files hold nothing private, and with them the
+  // page can say what is wrong; refused too, a page saved earlier could never be replaced.)
   // The accounts can't be read: said to whoever opens Calendar. (Not "signed out": devices would forget their sign-in.)
   if (auth.damaged() && key !== "POST /api/calendar/feed") {
     if (inApi) return send(res, 503, { error: "accounts-damaged" });
@@ -250,11 +249,28 @@ async function answer(req, res) {
     ...(TLS ? { "strict-transport-security": "max-age=31536000" } : {}),
     // the page itself must never be cached, or a new version never arrives; built files have hashed names
     "cache-control": html || file.endsWith("sw.js") ? "no-cache" : url.pathname.includes("/assets/") ? "public, max-age=31536000, immutable" : "public, max-age=3600" });
-  if (how) { try { return res.end(packedFile(file, how)); } catch { return res.destroy(); } }
-  fs.createReadStream(file).on("error", () => res.destroy()).pipe(res);
+  if (how) { try { return res.end(packedFile(file, how)); } catch (e) { return failed(req, res, e); } }
+  fs.createReadStream(file).on("error", (e) => failed(req, res, e)).pipe(res);
 }
 // LISTEN_HOST: the desktop app keeps its own server to this computer (127.0.0.1). Unset: every address.
 server.listen(PORT, process.env.LISTEN_HOST || undefined, () => console.log(`Calendar on ${TLS ? "https" : "http"} :${PORT}`));
 // Sign-in on, plain http, and open to other computers: passwords would cross the network as plain text.
 if (!TLS && !auth.off && !/^(127\.|::1$|localhost$)/.test(process.env.LISTEN_HOST ?? "") && !process.env.BEHIND_HTTPS_PROXY)
-  console.warn("Calendar: this server talks plain http. Put it behind a reverse proxy with HTTPS, or set TLS_CERT and TLS_KEY (see the README).");
+  console.warn("Calendar: this server talks plain http. Put it behind a reverse proxy with HTTPS, or set TLS_CERT and TLS_KEY. How: https://github.com/userofit123/calendar/blob/main/docs/server.md#https");
+
+// Asked to stop (docker stop, an update, Ctrl+C): no new requests, and the live updates end. A change being made is
+// finished and answered first, for 8 seconds at most (Docker ends the server itself after 10); a page being read isn't.
+let stopping = false;
+async function stop() {
+  if (stopping) return;
+  stopping = true;
+  setTimeout(() => process.exit(0), 8000);
+  reminders.stop();
+  server.close();
+  for (const res of listeners) res.end();
+  while (working.size) await Promise.all(working);
+  // what was answered just now still has to leave
+  server.closeIdleConnections();
+  setTimeout(() => process.exit(0), 200);
+}
+for (const s of ["SIGTERM", "SIGINT"]) process.on(s, stop);

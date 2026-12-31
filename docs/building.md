@@ -61,4 +61,15 @@ publishes a debug APK, which can't update itself: Android installs an update onl
 
 The GitHub Actions workflows run only when started by hand. **CI** tests and builds everything. **Release** builds
 every installer and attaches them to a GitHub release: type a version (for example `0.2.0`) and it releases main
-as `v0.2.0`.
+as `v0.2.0`. The release comes out only when every installer is built. If something fails, nothing is published: run the
+failed jobs again, or the whole workflow with the same version.
+
+## Licenses of other people's work
+
+`public/third-party-licenses.txt` goes along in every version, and Settings → About shows it. After adding or removing a
+package, write it again:
+
+```sh
+(cd desktop && npm ci --ignore-scripts) && (cd android && npm ci --ignore-scripts)
+node scripts/licenses.mjs
+```

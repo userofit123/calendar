@@ -220,3 +220,50 @@ test("reminders: a whole day's come at their clock time also when the clocks cha
   await r["PUT /api/reminders/settings"](Object.assign(Readable.from([JSON.stringify({ tz })]), { headers: {}, user: { id: "me" } }), {}, null, () => {});
   for (const { day } of events) assert.deepEqual((await r.due("me", Date.parse(day), Date.parse(day) + 86400e3)).map((x) => clock(x.at)), [`${day} 08:00`]);
 });
+
+test("reminders: Calendar opened during the minute's look: the reminder still comes, once", async () => {
+  const at = Date.UTC(2027, 0, 5, 9), due = at - 10 * 60e3, sent = [], b = browser();
+  let r, during = null;
+  const calendar = { events: async () => { await during?.(); return { events: [{ uid: "a", src: "s1", title: "Dentist", at, end: at + 3600e3, rid: at, alarms: [10] }] }; } };
+  r = createReminders(tmp(), { calendar, look: 0, fetcher: async (url) => { sent.push(url); return { status: 201 }; } });
+  // (what the page does at every start)
+  const subscribe = () => r["POST /api/reminders/push"](Object.assign(Readable.from([JSON.stringify({ subscription: b.sub })]), { headers: {}, user: { id: "me" } }), {}, null, () => {});
+  await subscribe();
+  await r.tick(due - 30e3);
+  during = subscribe;
+  await r.tick(due + 5e3);
+  assert.equal(sent.length, 1);
+  during = null;
+  await r.tick(due + 65e3);
+  assert.equal(sent.length, 1);
+});
+
+test("reminders: a push service that doesn't answer holds up no other device", { timeout: 5000 }, async () => {
+  const at = Date.UTC(2027, 0, 5, 9), due = at - 10 * 60e3, got = { hangs: [], works: [] }, giveUp = [];
+  const events = Array.from({ length: 12 }, (_, i) => ({ uid: "e" + i, src: "s1", title: "Event " + i, at, end: at + 3600e3, rid: at, alarms: [10] }));
+  const fetcher = (url, o) => {
+    const name = url.split("/").pop();
+    got[name].push(o.headers.topic);
+    // the one that hangs, until it is given up on; the other refuses one message
+    if (name === "hangs") return new Promise((_, no) => giveUp.push(() => no(new Error("didn't answer in time"))));
+    return Promise.resolve({ status: got.works.length === 3 ? 503 : 201 });
+  };
+  const r = createReminders(tmp(), { calendar: { events: async () => ({ events }) }, fetcher, look: 0 });
+  for (const name of ["hangs", "works"]) // two devices, the one that hangs first
+    await r["POST /api/reminders/push"](Object.assign(Readable.from([JSON.stringify({ subscription: { ...browser().sub, endpoint: "https://fcm.googleapis.com/fcm/send/" + name } })]), { headers: { "x-calendar-device": `device-${name}-1` }, user: { id: "me" } }), {}, null, () => {});
+  await r.tick(due - 30e3);
+  const was = console.error; console.error = () => {};
+  try {
+    const look = r.tick(due + 5e3);
+    while (got.works.length < 12 || giveUp.length < 12) await new Promise((ok) => setTimeout(ok, 5));
+    assert.equal(new Set(got.works).size, 12, "all of them, while the other still hangs");
+    for (const stop of giveUp.splice(0)) stop();
+    await look;
+    const next = r.tick(due + 65e3);
+    while (giveUp.length < 12) await new Promise((ok) => setTimeout(ok, 5));
+    for (const stop of giveUp.splice(0)) stop();
+    await next;
+  } finally { console.error = was; }
+  assert.equal(got.works.length, 13, "only the refused one again");
+  assert.equal(got.works[12], got.works[2]);
+});

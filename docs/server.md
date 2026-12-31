@@ -124,9 +124,14 @@ All are optional environment variables.
 | `AUTH_HEADER` | The header a login proxy puts the person's name in, such as `Remote-User` |
 | `AUTH` | `"off"` (with the quotes, in YAML) turns sign-in off. Only when something else already protects Calendar |
 | `ALLOWED_HOSTS` | With sign-in off: the names Calendar answers to, with commas, such as `calendar.example.com`. IP addresses and home network names (one word, or ending in `.local`, `.lan`, `.home`, `.home.arpa` or `.internal`) always work |
-| `DOCKER_HOST` | A Docker socket proxy, for finding CalDAV servers |
+| `DOCKER_HOST` | A Docker socket proxy, for [finding CalDAV servers](#find-caldav-servers-in-docker) |
+| `HOST_NAME` | This machine's name or address, tried too when looking for those CalDAV servers by their published port |
+| `HOME_LINKS` | `all`: anyone who can sign in may add links on your home network. Unset: only the owner may |
 | `PUSH_SUBJECT` | The contact address given to browsers' push services, as `mailto:` or `https:`. Unset: this project's page |
+| `RELEASE_TOKEN` | A GitHub token for looking up new versions, needed only if the releases are in a private repository. A fine-grained one that can only read that repository's contents is enough |
 | `PORT`, `LISTEN_HOST`, `DATA_DIR` | Port (8080), address to listen on (all), and data folder. For running [without Docker](#without-docker) |
+| `WEB_DIR` | The folder with the built web app (`dist`). For running without Docker |
+| `CALENDAR_IN_CONTAINER` | `1` or `0`: whether Calendar runs in a container. It finds out by itself, and the Docker image sets it |
 
 ## Sign in through a login proxy
 
@@ -144,6 +149,8 @@ services:
 - Set this up before making an account. The first name that comes through becomes the owner. An account made with a
   password keeps using its password.
 - Make sure Calendar can be reached only through the proxy.
+- The proxy must pass on the `Host` header, or send the name you open Calendar by in `X-Forwarded-Host`. Otherwise Calendar
+  takes its own page for another website and refuses it.
 
 ## Find CalDAV servers in Docker
 
@@ -170,14 +177,15 @@ version, use its tag: `git checkout v0.4.37`, then build as above. `git checkout
 
 ### The whole server
 
-Copy these while Calendar is stopped: the `data` folder and, if you have them, your `docker-compose.override.yml` and the
-`certs` folder. Leave out of the command what you don't have.
+Copy the `data` folder while Calendar is stopped:
 
 ```sh
 docker compose stop calendar
-sudo tar czf calendar-data.tar.gz data docker-compose.override.yml certs
+sudo tar czf calendar-data.tar.gz data
 docker compose start calendar
 ```
+
+If you made a `docker-compose.override.yml` or a `certs` folder, add their names at the end of the `tar` line.
 
 To restore, on the same server or a new one, in the `calendar` folder:
 

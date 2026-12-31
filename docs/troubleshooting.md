@@ -6,7 +6,7 @@
 another program uses port 8080, change the first number under `ports`, for example `"8090:8080"`.
 
 **"Calendar doesn't answer to the name ...".** With sign-in off, Calendar answers only to IP addresses and home network names. Add
-yours to `ALLOWED_HOSTS`, as the page says. See [Settings](server.md#settings).
+yours to `ALLOWED_HOSTS` and start it again. See [Settings](server.md#settings).
 
 **It doesn't start with my certificate.** User 1000 must be able to read both files. See
 [With its own certificate](server.md#with-its-own-certificate).

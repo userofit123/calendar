@@ -186,6 +186,10 @@ test("a damaged accounts file never lets anyone make an account", async (t) => {
   assert.equal((await first.ask("/api/auth/setup", { method: "POST", body: OWNER })).code, 200);
   await first.stop();
   // with its copy, everything goes on
+  fs.writeFileSync(f, "[]");
+  const emptied = await start(t, d);
+  assert.equal((await emptied.ask("/api/auth/login", { method: "POST", body: OWNER })).code, 200);
+  await emptied.stop();
   fs.truncateSync(f, 20);
   const second = await start(t, d);
   assert.equal((await second.ask("/api/auth/status")).data.setup, false);
@@ -206,6 +210,15 @@ test("a damaged accounts file never lets anyone make an account", async (t) => {
     await s.stop();
     assert.equal(fs.readFileSync(f, "utf8"), kept);
   }
+  // an empty list is damage too: alone, and with a copy that says the same
+  for (const files of [[f], [f, f + ".copy"]]) {
+    for (const x of files) fs.writeFileSync(x, "[]");
+    const s = await start(t, d);
+    assert.equal((await s.ask("/api/auth/setup", { method: "POST", body: { name: "stranger", password: "stranger's own" } })).code, 503);
+    await s.stop();
+    assert.equal(fs.readFileSync(f, "utf8"), "[]");
+  }
+  fs.rmSync(f + ".copy");
   // removed on the server's own disk: made again
   fs.rmSync(f);
   assert.equal((await (await start(t, d)).ask("/api/auth/status")).data.setup, true);

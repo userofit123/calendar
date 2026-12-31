@@ -5,6 +5,9 @@ name: Release
 # you, or leave it empty and choose an existing version tag under "Use workflow from".
 # The Android APK is signed when the repository has the CALENDAR_KEYSTORE_B64 and CALENDAR_KEYSTORE_PASSWORD secrets
 # (optionally CALENDAR_KEY_ALIAS and CALENDAR_KEY_PASSWORD); without them the release gets a debug APK instead.
+# Nothing is released until everything is built: each job keeps its files with this run, and the last one ("publish")
+# makes the release with all of them. When something fails there is no release and no tag, so the failed jobs, or the
+# whole run, can simply be run again.
 on:
   workflow_dispatch:
     inputs:
@@ -15,12 +18,19 @@ env:
   TAG: ${{ inputs.version && format('v{0}', inputs.version) || github.ref_name }}
 permissions:
   contents: read
+concurrency: release
 jobs:
   web:
-    permissions:
-      contents: write
     runs-on: ubuntu-latest
     steps:
+      # Apps may have that version already, so its files are never changed.
+      - name: Check that this version isn't out yet
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+ ]]; then echo "::error::$TAG isn't a version tag"; exit 1; fi
+          if gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" >/dev/null 2>&1; then
+            echo "::error::$TAG is already released. Choose a new version."; exit 1
+          fi
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with: { persist-credentials: false }
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -43,15 +53,11 @@ jobs:
       - if: failure()
         run: cat server.log || true
       - run: cd dist && zip -qr "../calendar-web-${TAG#v}.zip" .
-      - name: Create the GitHub release, with the web app
-        env: { GH_TOKEN: "${{ github.token }}" }
-        run: |
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --target "$GITHUB_SHA" --title "Calendar ${TAG#v}" --generate-notes
-          gh release upload "$TAG" calendar-web-*.zip --clobber
+      - name: Keep the web app for the release
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with: { name: release-web, path: "calendar-web-*.zip", if-no-files-found: error, overwrite: true, retention-days: 7 }
 
   desktop:
-    permissions:
-      contents: write
     needs: web
     strategy:
       fail-fast: false
@@ -78,17 +84,25 @@ jobs:
       - shell: bash
         run: cd desktop && npm ci && npm run "dist:$TARGET"
         env: { TARGET: "${{ matrix.target }}" }
-      - name: Upload the installers
-        shell: bash
-        env: { GH_TOKEN: "${{ github.token }}" }
-        run: |
-          shopt -s nullglob
+      - name: Keep the installers for the release
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-${{ matrix.target }}
           # latest*.yml and the blockmaps are what the desktop app reads to update itself (electron-updater)
-          gh release upload "$TAG" desktop/dist/*.AppImage desktop/dist/*.deb desktop/dist/*.rpm desktop/dist/*.exe desktop/dist/*.dmg desktop/dist/*-mac.zip desktop/dist/latest*.yml desktop/dist/*.blockmap --clobber
+          path: |
+            desktop/dist/*.AppImage
+            desktop/dist/*.deb
+            desktop/dist/*.rpm
+            desktop/dist/*.exe
+            desktop/dist/*.dmg
+            desktop/dist/*-mac.zip
+            desktop/dist/latest*.yml
+            desktop/dist/*.blockmap
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
 
   android:
-    permissions:
-      contents: write
     needs: web
     runs-on: ubuntu-latest
     steps:
@@ -131,6 +145,41 @@ jobs:
           APK=$(ls calendar-*.apk)
           URL="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$APK"
           printf '{"version":"%s","url":"%s","sha256":"%s","signed":%s}\n' "$V" "$URL" "$(sha256sum "$APK" | cut -d' ' -f1)" "$SIGNED" > android-latest.json
-      - name: Upload the APK
-        env: { GH_TOKEN: "${{ github.token }}" }
-        run: gh release upload "$TAG" calendar-*.apk android-latest.json --clobber
+      - name: Keep the APK for the release
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-android
+          path: |
+            calendar-*.apk
+            android-latest.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  publish:
+    needs: [web, desktop, android]
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { pattern: "release-*", path: files, merge-multiple: true }
+      - name: Check that every file is there
+        working-directory: files
+        run: |
+          V="${TAG#v}"; missing=0
+          APK="calendar-$V.apk"; [ -s "$APK" ] || APK="calendar-$V-debug.apk"
+          for f in "calendar-web-$V.zip" "Calendar-$V.AppImage" "calendar-desktop_${V}_amd64.deb" "calendar-desktop-$V.x86_64.rpm" \
+            "Calendar-Setup-$V.exe" "Calendar-$V-arm64.dmg" "Calendar-$V-arm64-mac.zip" \
+            latest.yml latest-linux.yml latest-mac.yml "$APK" android-latest.json; do
+            [ -s "$f" ] || { echo "::error::$f is missing"; missing=1; }
+          done
+          exit "$missing"
+      # A draft, which nobody sees and no app is told of, until the last file is up.
+      - name: Publish the release
+        env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
+        run: |
+          # left by an earlier try that failed here
+          if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null)" = true ]; then gh release delete "$TAG" --yes; fi
+          gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "Calendar ${TAG#v}" --generate-notes files/*
+          gh release edit "$TAG" --draft=false --latest

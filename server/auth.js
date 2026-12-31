@@ -57,9 +57,9 @@ export function hostList(spec) {
 }
 
 // The accounts. Damaged and without a good copy, the file stays where it is and nobody can make an account: whoever came
-// first would otherwise become the owner of the calendars kept here.
+// first would otherwise become the owner of the calendars kept here. (An empty list is damage too: none is ever saved.)
 const accountsFile = (dir) => savedFile(path.join(dir, "users.json"), {
-  ok: (v) => Array.isArray(v) && v.every((u) => typeof u?.id === "string" && typeof u.name === "string"), keep: true, help: ACCOUNTS_HELP,
+  ok: (v) => Array.isArray(v) && v.length > 0 && v.every((u) => typeof u?.id === "string" && typeof u.name === "string"), keep: true, help: ACCOUNTS_HELP,
 });
 export const ACCOUNTS_HELP = "Until this is put right, nobody can sign in or make an account. Stop Calendar, put users.json in its data folder back from a backup, and start it again. " +
   "Without a backup, remove users.json and users.json.copy there and make your account again: your calendars stay. If others can reach this server, set CALENDAR_SETUP_CODE first.";

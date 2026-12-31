@@ -18,6 +18,14 @@ async function saveToken() {
   tokenErr.value = "";
   try { await setReleaseToken(token.value); token.value = ""; } catch { tokenErr.value = "That doesn't look like a GitHub token."; }
 }
+// The licenses of what Calendar passes on with its own code (scripts/licenses.mjs writes them): read when opened.
+const others = ref(false), licenses = ref(""), licensesErr = ref("");
+async function showOthers() {
+  others.value = !others.value; licensesErr.value = "";
+  if (!others.value || licenses.value) return;
+  try { licenses.value = (await import("../../../public/third-party-licenses.txt?raw")).default; }
+  catch { licensesErr.value = "The licenses couldn't be opened. Check your connection and open this again."; }
+}
 const ERR = { private: "Calendar's releases can't be read without a GitHub token.", token: "GitHub refused the token.", unreachable: "GitHub isn't answering just now." };
 </script>
 
@@ -80,6 +88,11 @@ const ERR = { private: "Calendar's releases can't be read without a GitHub token
         <li><a :href="REPO" target="_blank" rel="noopener"><Icon name="external" :size="15" />The code on GitHub</a><small>userofit123/calendar</small></li>
         <li><a :href="update.url || REPO + '/releases'" target="_blank" rel="noopener"><Icon name="external" :size="15" />What's new</a><small>Release notes for every version</small></li>
         <li><a :href="REPO + '/blob/main/LICENSE'" target="_blank" rel="noopener"><Icon name="external" :size="15" />License</a><small>PolyForm Noncommercial 1.0.0: free to use, change and share, not to sell</small></li>
+        <li>
+          <button type="button" class="ab-more" :aria-expanded="others" aria-controls="ab-others" @click="showOthers"><Icon name="chevron" :size="15" />Other people's work in Calendar</button>
+          <small>The font, the map and everything else Calendar is built with, and their licenses</small>
+          <pre v-if="others" id="ab-others" class="ab-text" tabindex="0" dir="ltr" aria-label="Other people's work in Calendar">{{ licenses || licensesErr || "Opening…" }}</pre>
+        </li>
       </ul>
     </section>
   </div>
@@ -89,7 +102,12 @@ const ERR = { private: "Calendar's releases can't be read without a GitHub token
 .ab-links { list-style: none; margin: 0; padding: 0; display: grid; }
 .ab-links li { display: grid; gap: 1px; padding: 10px 0; }
 .ab-links li + li { border-top: 1px solid var(--ol); }
-.ab-links a { display: inline-flex; align-items: center; gap: 8px; width: max-content; color: var(--acc); font-weight: var(--fw-medium); text-decoration: none; }
-.ab-links a:hover { text-decoration: underline; }
+.ab-links a, .ab-more { display: inline-flex; align-items: center; gap: 8px; width: max-content; color: var(--acc); font-weight: var(--fw-medium); text-decoration: none; }
+.ab-more { padding: 0; border: 0; background: none; font: inherit; font-weight: var(--fw-medium); cursor: pointer; }
+.ab-more svg { transform: rotate(90deg); transition: transform var(--dur-1) var(--ease-out); }
+.ab-more[aria-expanded="true"] svg { transform: rotate(-90deg); }
+.ab-links a:hover, .ab-more:hover { text-decoration: underline; }
 .ab-links small { color: var(--tx2); font-size: var(--fs-small); padding-inline-start: 23px; }
+.ab-text { max-height: min(420px, 60vh); margin: 10px 0 0; padding: 12px; overflow: auto; overscroll-behavior: contain; border-radius: var(--r-md); background: var(--fill); color: var(--tx2); font: inherit; font-size: var(--fs-small); white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (prefers-reduced-motion: reduce) { .ab-more svg { transition: none; } }
 </style>

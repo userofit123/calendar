@@ -22,6 +22,7 @@ export const DAILY_DEFAULT = { on: true, at: 480 }; // the day's summary, at 8:0
 const MAX_LEAD = 4 * 7 * 1440; // minutes: a reminder at most 4 weeks before, as an event can have (calendar.js)
 const LOOK_MS = 60_000, LATE_MS = 15 * 60_000; // looked for every minute; one more than 15 minutes late is dropped
 const DAY = 86400_000;
+const MAX_SPAN = 8 * DAY; // the longest time GET /api/reminders answers for: the Android app asks for a week (src/core/reminders.js)
 const AHEAD = MAX_LEAD * 60_000 + DAY; // how far ahead an event can be whose reminder goes off now (whole days: a day more)
 const ZONE = /^[A-Za-z]+(?:\/[A-Za-z0-9_+-]+){0,2}$/;
 
@@ -126,23 +127,23 @@ export function createReminders(dir, { calendar, subject = process.env.PUSH_SUBJ
     if (keep.length !== me.subs.length) { me.subs = keep; trySave(); }
   }
 
-  // One browser's reminders: the new ones, and the ones it is still waiting for. Each is noted as soon as it is sent.
+  // One browser's reminders: the new ones, and the ones it is still waiting for. All are noted as waiting first, then sent
+  // together, so a push service that doesn't answer holds up neither the others nor the next look. Each is noted as soon
+  // as it is sent.
   const nameOf = (r) => `${r.id}.${r.at}`; // (an event moved to another time reminds again)
   async function deliver(u, sub, list, since) {
     const subscribed = (x) => x.endpoint === sub.endpoint;
-    for (const r of list) {
-      if (!state.users[u].subs.some(subscribed)) return; // signed out meanwhile
+    if (!state.users[u].subs.some(subscribed)) return; // signed out meanwhile
+    const due = list.filter((r) => !sub.sent[nameOf(r)] && (r.at > since(r) || sub.wait[nameOf(r)]));
+    const fresh = due.filter((r) => !sub.wait[nameOf(r)]);
+    for (const r of fresh) sub.wait[nameOf(r)] = r.at;
+    if (fresh.length) trySave();
+    await Promise.all(due.map(async (r) => {
       const k = nameOf(r);
-      if (sub.sent[k] || !(r.at > since(r) || sub.wait[k])) continue;
       const how = await sendPush(fetcher, keys, sub, message(r, settingsOf(u, sub.dev ?? null).tz, state.users[u]?.clock ?? ""), { subject, topic: r.id });
-      if (how === "gone") {
-        state.users[u].subs = state.users[u].subs.filter((x) => !subscribed(x));
-        return trySave();
-      }
-      if (how === "ok") { sub.sent[k] = r.at; delete sub.wait[k]; }
-      else sub.wait[k] = r.at;
-      trySave();
-    }
+      if (how === "ok") { sub.sent[k] = r.at; delete sub.wait[k]; trySave(); }
+      else if (how === "gone" && state.users[u].subs.some(subscribed)) { state.users[u].subs = state.users[u].subs.filter((x) => !subscribed(x)); trySave(); }
+    }));
   }
 
   // Every minute: the reminders that went off since the last look, to each person's browsers that asked for them.
@@ -164,13 +165,13 @@ export function createReminders(dir, { calendar, subject = process.env.PUSH_SUBJ
         const byDev = new Map();
         for (const sub of me.subs) byDev.set(sub.dev ?? "", [...(byDev.get(sub.dev ?? "") ?? []), sub]);
         let ok = true;
-        for (const [dev, subs] of byDev) {
+        await Promise.all([...byDev].map(async ([dev, subs]) => {
           let got;
           try { got = await lookFor(u, from, now, dev || null); }
-          catch (e) { ok = false; complain("reminders:" + e.message, "Calendar: reminders couldn't be worked out, tried again in a minute:", e); continue; }
+          catch (e) { ok = false; complain("reminders:" + e.message, "Calendar: reminders couldn't be worked out, tried again in a minute:", e); return; }
           for (const src of got.unread.length ? [...got.unread, ""] : []) behind[src] = since(src);
           await Promise.all(subs.map((sub) => deliver(u, sub, got.list, (r) => since(r.src ?? ""))));
-        }
+        }));
         const late = Object.keys(behind).filter((src) => src && !(src in was)).length;
         if (late) complain("unread", `Calendar: ${late === 1 ? "a calendar" : late + " calendars"} couldn't be read, so new reminders from there wait until it can (Settings > Calendars says why).`);
         me.behind = ok ? behind : { ...was, ...behind };
@@ -201,10 +202,10 @@ export function createReminders(dir, { calendar, subject = process.env.PUSH_SUBJ
       save();
       json(res, 200, s);
     },
-    // ?from&to (ms; at most 3 days): the reminders going off then.
+    // ?from&to (ms; at most MAX_SPAN): the reminders going off then.
     "GET /api/reminders": async (req, res, url, json) => {
       const now = Date.now(), from = Number(url.searchParams.get("from") ?? now), to = Number(url.searchParams.get("to") ?? now + DAY);
-      if (!Number.isFinite(from) || !Number.isFinite(to) || to < from || to - from > 3 * DAY) return json(res, 400, { error: "bad-request" });
+      if (!Number.isFinite(from) || !Number.isFinite(to) || to < from || to - from > MAX_SPAN) return json(res, 400, { error: "bad-request" });
       const dev = devOf(req), tz = settingsOf(req.user.id, dev).tz;
       json(res, 200, { reminders: (await due(req.user.id, from, to, dev)).map((r) => ({ ...r, ...message(r, tz, state.users[req.user.id]?.clock ?? "") })) });
     },

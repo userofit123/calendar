@@ -150,3 +150,5 @@ To restore from the file, follow [the steps for putting a backup back](server.md
 for a calendar kept on the device.
 
 On Android, uninstalling the app deletes the calendar kept on the phone.
+
+The Android app encrypts the passwords and keys of calendars kept on the phone, with a key that Android holds (Android 6 and newer).

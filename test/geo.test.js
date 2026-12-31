@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createGeo, parsePlace, placeKey } from "../server/geo.js";
+import { createGeo, languagesOf, parsePlace, placeKey } from "../server/geo.js";
 
 const answer = (list, status = 200) => async () => ({ status, body: Buffer.from(JSON.stringify(list)) });
 
@@ -25,6 +25,18 @@ test("each place is asked once, then kept (also across restarts)", async () => {
   const again = createGeo(dir, { fetcher, wait: async () => {} });
   await again.find("some place");
   assert.equal(asked, 1);
+});
+
+test("names come back in the asker's languages, then English, and are kept for each", async () => {
+  assert.equal(languagesOf("fr-CH, fr;q=0.9, en;q=0.8, *;q=0.5"), "fr-ch,fr,en");
+  assert.equal(languagesOf("de"), "de,en");
+  assert.equal(languagesOf(undefined), "en");
+  assert.equal(languagesOf("x\r\ny: z, en-GB"), "en-gb");
+  const asked = [];
+  const g = createGeo(fs.mkdtempSync(path.join(os.tmpdir(), "geo-")), { wait: async () => {}, fetcher: async (u, o) => { asked.push(o.headers["accept-language"]); return answer([{ lat: "1", lon: "2" }])(); } });
+  const get = (lang) => g["GET /api/geo"]({ headers: { "accept-language": lang } }, {}, new URL("http://x/api/geo?q=town"), () => {});
+  for (const l of ["de", "fr", "de"]) await get(l);
+  assert.deepEqual(asked, ["de,en", "fr,en"]);
 });
 
 test("questions go a second apart at most", async () => {

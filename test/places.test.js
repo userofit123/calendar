@@ -22,5 +22,9 @@ test("not on the map is asked again after a day", () => {
 test("the map's pictures: OpenStreetMap's own, no key", () => {
   assert.equal(tilesFor().url, "https://tile.openstreetmap.org/{z}/{x}/{y}.png");
   assert.doesNotMatch(tilesFor().url, /key|carto/i);
-  assert.match(tilesFor().opts.attribution, /OpenStreetMap/);
+  assert.match(tilesFor().opts.attribution, /href="https:\/\/www\.openstreetmap\.org\/copyright"/);
+  // OpenStreetMap is told which site asks, and no more; an Android app must not say one
+  assert.equal(tilesFor().opts.referrerPolicy, "strict-origin");
+  globalThis.window = { calendarApp: { android: true } };
+  try { assert.equal(tilesFor().opts.referrerPolicy, "no-referrer"); } finally { delete globalThis.window; }
 });

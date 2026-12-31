@@ -62,19 +62,24 @@ test("behind a login service, only Calendar's own page may ask", async (t) => {
   assert.equal((await post({ origin: "https://cal.example.com", "sec-fetch-site": "same-origin" })).code, 200);
   assert.equal((await post({ origin: "https://cal.example.com" })).code, 200, "a browser that doesn't say Sec-Fetch-Site");
   assert.equal((await post({ origin: "http://cal.example.com", host: "calendar:8080", "x-forwarded-host": "cal.example.com" })).code, 200, "a proxy that changes Host");
+  assert.equal((await post({ origin: "https://cal.example.com", host: "calendar:8080", "x-forwarded-host": "cal.example.com, inner" })).code, 200, "two proxies");
+  assert.equal((await post({ origin: "https://inner", host: "calendar:8080", "x-forwarded-host": "cal.example.com, inner" })).code, 403);
   assert.equal((await post({})).code, 200, "a script");
 });
 
-test("sign-in off: unknown names are refused with the reason, home names and listed ones work", async (t) => {
-  const s = await start(t, { AUTH: "off", ALLOWED_HOSTS: "calendar.example.com" });
+test("sign-in off: unknown names are refused with the reason, but get the app that shows it; home names and listed ones work", async (t) => {
+  const web = tmp();
+  fs.writeFileSync(path.join(web, "index.html"), "the app"); fs.writeFileSync(path.join(web, "sw.js"), "its worker");
+  const s = await start(t, { AUTH: "off", ALLOWED_HOSTS: "calendar.example.com", WEB_DIR: web });
   const get = (host, p = "/api/calendar/sources") => s.ask(p, { headers: { host } });
   const no = await get("other.example:8080");
   assert.equal(no.code, 403);
   assert.deepEqual(no.data, { error: "host-not-allowed", host: "other.example" });
   assert.equal((await s.ask("/api/reminders/settings", { method: "PUT", body: {}, headers: { host: "other.example", origin: "http://other.example" } })).code, 403);
-  const page = await get("other.example:8080", "/");
-  assert.equal(page.code, 403);
-  assert.match(page.text, /ALLOWED_HOSTS=other\.example/);
+  for (const [p, text] of [["/", "the app"], ["/sw.js", "its worker"]]) {
+    const file = await get("other.example:8080", p);
+    assert.deepEqual([file.code, file.text], [200, text]);
+  }
   assert.match(s.log(), /refused a request for other\.example/);
   for (const h of ["127.0.0.1:8080", "[::1]:8080", "localhost", "server:8080", "calendar.local", "Calendar.example.com:443"]) assert.equal((await get(h)).code, 200, h);
 });
@@ -135,4 +140,46 @@ test("the first account: a request that is never finished doesn't hold up a prop
   const two = await start(t);
   const both = await Promise.all([1, 2].map(() => two.ask("/api/auth/setup", { method: "POST", body: OWNER })));
   assert.deepEqual(both.map((r) => r.code).sort(), [200, 409], "two at once: one account");
+});
+
+test("a file that can't be read is said in the log", { skip: process.getuid?.() === 0 }, async (t) => {
+  const web = tmp(), dir = tmp(), photo = "a".repeat(20) + ".png";
+  fs.mkdirSync(path.join(dir, "wallpapers"));
+  for (const [f, size] of [[path.join(web, "a.png"), 10], [path.join(web, "b.js"), 5000], [path.join(dir, "wallpapers", photo), 10]]) fs.writeFileSync(f, "x".repeat(size), { mode: 0o000 });
+  const s = await start(t, { AUTH: "off", WEB_DIR: web }, dir);
+  for (const [p, headers] of [["/a.png"], ["/b.js", { "accept-encoding": "gzip" }], ["/api/wallpaper?f=" + photo]]) {
+    await assert.rejects(s.ask(p, { headers }));
+    await until(() => s.log().includes(`GET ${p.split("?")[0]} failed`), p + " in the log");
+  }
+});
+
+test("asked to stop: it ends at once, also with a page open", async (t) => {
+  for (const signal of ["SIGTERM", "SIGINT"]) {
+    const s = await start(t, { AUTH: "off" });
+    const ended = new Promise((ok) => http.get({ host: "127.0.0.1", port: s.port, path: "/api/events", agent: false }, (r) => { r.resume(); r.on("end", () => ok("ended")); r.on("error", () => ok("cut off")); }));
+    await new Promise((r) => setTimeout(r, 200));
+    const gone = new Promise((ok) => s.srv.once("exit", (code) => ok(code))), at = Date.now();
+    s.srv.kill(signal);
+    assert.equal(await gone, 0, signal);
+    assert.ok(Date.now() - at < 2000, signal);
+    assert.equal(await ended, "ended");
+  }
+});
+
+test("asked to stop: a change being made is saved and answered first, and no new request is taken", async (t) => {
+  const s = await start(t, { AUTH: "off" });
+  const body = JSON.stringify({ timed: [25] });
+  let ok; const answered = new Promise((r) => (ok = r));
+  const r = http.request({ host: "127.0.0.1", port: s.port, path: "/api/reminders/settings", method: "PUT", agent: false, headers: { "content-length": body.length } }, (a) => { a.resume(); a.on("end", () => ok(a.statusCode)); });
+  r.on("error", (e) => ok(e.code));
+  r.write(body.slice(0, 5));
+  await new Promise((r) => setTimeout(r, 200));
+  const gone = new Promise((ok) => s.srv.once("exit", (code) => ok(code)));
+  s.srv.kill("SIGTERM");
+  await new Promise((r) => setTimeout(r, 500));
+  await assert.rejects(s.ask("/api/auth/status"));
+  r.end(body.slice(5));
+  assert.equal(await answered, 200);
+  assert.equal(await gone, 0);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(s.dir, "reminders.json"), "utf8")).users.me.settings.timed, [25]);
 });

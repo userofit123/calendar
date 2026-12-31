@@ -19,14 +19,16 @@ services:
       # With sign-in off, Calendar answers only to IP addresses and home network names (one word, or ending in .local,
       # .lan, .home, .home.arpa or .internal). If you open it by another name, list it (several: with commas):
       # ALLOWED_HOSTS: calendar.example.com
-      # HTTPS (see the README): behind a reverse proxy that does HTTPS, say so:
+      # Every setting is explained in docs/server.md, under Settings.
+      # HTTPS (docs/server.md): behind a reverse proxy that does HTTPS, say so:
       # BEHIND_HTTPS_PROXY: "1"
       # or serve HTTPS here with your own certificate (mount it under ./certs):
       # TLS_CERT: /certs/cert.pem
       # TLS_KEY: /certs/key.pem
       # Web Push (reminders while the browser is closed) names this address to the push services; any of yours will do:
       # PUSH_SUBJECT: mailto:you@example.org
-      # Update notices while the repository is private: a read-only GitHub token (see the README).
+      # Update notices while the repository is private: a GitHub token that can only read it
+      # (docs/server.md).
       # RELEASE_TOKEN: github_pat_...
       # Optional: find CalDAV servers running in other containers on this host (see socket-proxy below).
       # DOCKER_HOST: http://socket-proxy:2375

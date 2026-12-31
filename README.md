@@ -112,3 +112,5 @@ To change the code, read [CONTRIBUTING.md](CONTRIBUTING.md) first: it lists the 
 
 [PolyForm Noncommercial 1.0.0](LICENSE): you may use, change and share Calendar for any noncommercial purpose. Selling
 it or using it to make money is not allowed.
+
+Calendar also contains [other people's work](public/third-party-licenses.txt), each under its own license.
