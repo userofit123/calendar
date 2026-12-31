@@ -7,11 +7,12 @@
 //  2. A later part about something to do around the event ("leave the house at 11:00", "pick up Sam at 4", "remind me …")
 //     goes to the notes as it is, its time too.
 //  3. From every other part, wherever they are: #calendar, all day, the day, the time, how long.
-//       day:  today, tomorrow, the day after tomorrow, in 3 days, in 2 weeks, a weekday (fri, next fri), a date
-//             (24 dec, dec 24, january 1st, the 1st, 24/12 in your own date order, 24/12/2027, 2027-12-24)
+//       day:  today, tomorrow, (the) day after tomorrow, in 3 days, in 2 weeks, a weekday (fri, next fri), a date
+//             (24 dec, dec 24, january 1st, the 1st, 24/12 in your own date order, 24/12/2027, 2027-12-24); several days ("24-26 dec",
+//             "24 dec to 26 dec"), all day when no time is said
 //       time: any way it's written, with or without "at": 11am, 12am, 2:30pm, 12:00, 14:20, at 7, noon, midnight;
 //             a range (9-11am, from 9 to 10:30, 19:00-20:30; "9am-5" ends at 5 in the afternoon); how long (for 2h, for
-//             90 min). The first time said is the event's (a number that can't be one, "room 12", is passed over); a later
+//             90 min); from now (in 2 hours, in an hour); a number ending the part right after the day ("monday 9"). The first time said is the event's (a number that can't be one, "room 12", is passed over); a later
 //             part with another time goes to the notes.
 //  4. What's left of each part is cut at "at" / "@" (a place), "in the" or "in" and a name (a place, or more of it: "at
 //     Fun Park in Springfield"), "with" (who: into the notes) and "for" (what it's for: into the notes).
@@ -63,13 +64,22 @@ function near(a, b, most) {
 // a word with a typing slip, put right when it's a month, a weekday or "tomorrow" ("janury": january)
 // (not "march" or "april": ordinary words are a letter from them, "match 5", "marsh")
 const KNOWN = [...MONTH_NAMES, ...DAY_NAMES, "tomorrow"].filter((k) => k.length >= 6);
-// (only a word in small letters, so a name like Frida stays a name; with the first and last letter right, or a plural,
-// so "sundae" isn't Sunday)
+// (only a word in small letters, so a name like Frida stays a name; with the first letter right and the last one right,
+// left off or followed by a plural's "s", so "sundae" isn't Sunday)
 function fixWord(w) {
   const l = w.toLowerCase();
   if (l.length < 5 || KNOWN.includes(l) || w !== l) return w;
-  return KNOWN.find((k) => l[0] === k[0] && (l.at(-1) === k.at(-1) || l === `${k}s`) && near(l, k, l.length >= 8 ? 2 : 1)) ?? w;
+  return KNOWN.find((k) => l[0] === k[0] && (l.at(-1) === k.at(-1) || l === `${k}s` || l === k.slice(0, -1)) && near(l, k, l.length >= 8 ? 2 : 1)) ?? w;
 }
+
+// "in 2 hours", "in 30 min", "in an hour": from now
+const FROM_NOW = /\sin\s(\d{1,3}(?:[.,]\d+)?|an?|half\san)\s?(h|hr|hrs|hours?|min|mins|minutes?)(?!\s(?:before|after|early|earlier|late)\b)(?=\s)/i; // ("check in an hour before" isn't)
+// several days: two dates with "-" or "to" between ("24 dec to 26 dec", "24/12-26/12"), or two days of one month
+// ("24-26 dec", "dec 24 to 26")
+const TH = "(?:st|nd|rd|th)?";
+const DATE = `(?:(?:the\\s)?\\d{1,2}${TH}\\s(?:of\\s)?${MONTH}(?:\\s\\d{4})?|${MONTH}\\s(?:the\\s)?\\d{1,2}${TH}(?:\\s\\d{4})?|\\d{1,4}(?:[/.]\\d{1,2}(?:[/.]\\d{1,4})?|(?<=\\d{4})-\\d{1,2}-\\d{1,2}))`;
+const DATES = new RegExp(`\\s(?:(?:on|from)\\s)?(?<a>${DATE}|\\d{1,2}${TH})(?:\\s?[-–]\\s?|\\s(?:to|until|till)\\s)(?<b>${DATE}|\\d{1,2}${TH}(?!\\s?(?:[ap]\\.?m|o'?clock)))(?=\\s)`, "i");
+const BARE_DAY = new RegExp(`^\\d{1,2}${TH}$`, "i");
 
 // The date order you write in ("dmy", "mdy" or "ymd"), from how your language writes a date.
 export function dateOrder(locale) {
@@ -89,6 +99,7 @@ export function quickAdd(text, { now = Date.now(), calendars = [], order = "dmy"
   const out = { title: "", day: null, endDay: null, from: null, to: null, allDay: false, where: null, cal: null, with: null, notes: null };
   const today = dayStart(now);
   const notes = [], places = [], names = [];
+  let lastDay = null; // several days: the last one
   const whole = String(text ?? "").replace(/[“”]/g, '"').replace(/[‘’]/g, "'").replace(/\s+/g, " ").trim();
   // (a comma between digits, as in 1,5 hours, doesn't split)
   const parts = whole.split(/\s*;\s*|(?<!\d)\s*,\s*|\s*,\s*(?!\d)/).map((p) => p.trim()).filter(Boolean);
@@ -113,7 +124,7 @@ export function quickAdd(text, { now = Date.now(), calendars = [], order = "dmy"
       return false;
     };
     // a time already said: a part with another time is about something else (a note), whole
-    if (out.from && ([...s.matchAll(new RegExp(one, "gi"))].some(isTime) || /\s(?:at\s)?(?:noon|midday|midnight)(?=\s)/i.test(s))) { notes.push(upFirst(tidy(part))); continue; }
+    if (out.from && ([...s.matchAll(new RegExp(one, "gi"))].some(isTime) || FROM_NOW.test(s) || /\s(?:at\s)?(?:noon|midday|midnight)(?=\s)/i.test(s))) { notes.push(upFirst(tidy(part))); continue; }
 
     // #calendar: the first calendar whose name starts with it, else holds it
     take(/\s#([\p{L}\p{N}_-]+)/u, (m) => {
@@ -126,11 +137,20 @@ export function quickAdd(text, { now = Date.now(), calendars = [], order = "dmy"
     if (take(/\s(?:all[\s-]?day)(?=\s)/i, () => {})) out.allDay = true;
 
     // the day
+    let hourNext = false; // a number right after the day, ending the part ("next monday 9"): the hour
     if (out.day == null) {
       const dayWords = [
-        [/\s(?:on\s)?the\sday\safter\stomorrow(?=\s)/i, () => plusDays(today, 2)],
+        [DATES, (m) => severalDays(m.groups.a, m.groups.b)],
+        [/\s(?:on\s)?(?:the\s)?day\safter\stomorrow(?=\s)/i, () => plusDays(today, 2)],
         [/\s(?:tomorrow|tmrw|tmr|tmw)(?=\s)/i, () => plusDays(today, 1)],
         [/\s(?:today|tonight)(?=\s)/i, () => today],
+        // (before the dates: "in 1.5 hours" isn't 1 May)
+        [FROM_NOW, (m) => {
+          const n = /^half/i.test(m[1]) ? 0.5 : /^a/i.test(m[1]) ? 1 : Number(m[1].replace(",", "."));
+          const t = new Date(now + Math.round(/^h/i.test(m[2]) ? n * 60 : n) * 60_000);
+          out.from = hm(t.getHours() * 60 + t.getMinutes());
+          return dayStart(t.getTime());
+        }],
         [/\sin\s(\d{1,3})\s(day|days|week|weeks)(?=\s)/i, (m) => plusDays(today, Number(m[1]) * (/week/i.test(m[2]) ? 7 : 1))],
         [new RegExp(`\\s(?:on\\s)?(next\\s)?${WEEKDAY}(?=\\s)`, "i"), (m) => {
           const want = DAYS.indexOf(m[2].slice(0, 3).toLowerCase()), have = new Date(today).getDay();
@@ -156,16 +176,50 @@ export function quickAdd(text, { now = Date.now(), calendars = [], order = "dmy"
           return x;
         }],
       ];
-      for (const [re, fn] of dayWords) if (take(re, (m) => { const d = fn(m); if (d == null) return false; out.day = d; }, true)) break;
+      for (const [re, fn] of dayWords) {
+        const found = take(re, (m) => {
+          const d = fn(m);
+          if (d == null) return false;
+          out.day = d;
+          hourNext = re !== DATES && /^\s\d{1,2}\s*$/.test(m.input.slice(m.index + m[0].length));
+        }, true);
+        if (found) break;
+      }
+
+      // one side of several days, read as a date on its own is
+      function oneDate(text) {
+        for (const [re, fn] of dayWords.slice(1)) {
+          const m = ` ${text} `.match(re);
+          if (m && m[0].trim() === text) return fn(m);
+        }
+        return null;
+      }
+      function severalDays(a, b) {
+        const bare = BARE_DAY.test(a) || BARE_DAY.test(b);
+        // a day alone takes the other side's month: "24-26 dec", "dec 24-26"
+        const month = (t) => t.match(new RegExp(`\\b${MONTH}\\b`, "i"))?.[0];
+        if (BARE_DAY.test(a)) { if (!month(b)) return null; a = `${a} ${month(b)}`; }
+        if (BARE_DAY.test(b)) { if (!month(a)) return null; b = `${month(a)} ${b}${a.match(/\s\d{4}$/)?.[0] ?? ""}`; }
+        let from = oneDate(a), to = oneDate(b);
+        if (from == null || to == null) return null;
+        const dated = (t) => /\s\d{4}$|\d[/.-]\d+[/.-]\d/.test(t);
+        const inYear = (t, y) => new Date(t).setFullYear(y);
+        // "29 dec to 3 jan 2027": the first is the year before
+        if (dated(b) && !dated(a)) { const y = new Date(to).getFullYear(); from = inYear(from, y); if (from > to) from = inYear(from, y - 1); }
+        if (to < from) { if (bare || dated(b)) return null; to = inYear(to, new Date(from).getFullYear() + 1); }
+        lastDay = to;
+        return from;
+      }
     }
 
     // the time: a range, or one time, written any way (11am, 2:30pm, 12:00, 14:20, at 7, noon)
     if (!out.from) {
       take(range, (m) => {
         let b = minutes(m[4], m[5], m[6]);
-        // "9-11am": the first takes the second's am/pm when it has none and still starts before the end ("11-12pm": 11:00)
+        // "9-11am": the first takes the second's am/pm when it has none; the other one if it would then start after the
+        // end ("11-12pm" is 11:00, "11-2am" 23:00)
         const same = m[3] || !m[6] ? null : minutes(m[1], m[2], m[6]);
-        const a = same != null && same <= b ? same : minutes(m[1], m[2], m[3]);
+        const a = same == null ? minutes(m[1], m[2], m[3]) : same <= b ? same : minutes(m[1], m[2], /^a/i.test(m[6]) ? "pm" : "am");
         if (a == null || b == null || (!m[2] && !m[3] && !m[5] && !m[6] && !/from|at|@/i.test(m[0]))) return false;
         // "9am-5", "from 10 to 2": the end is in the afternoon (not after a 24-hour start, "17 to 9", or "06:00")
         if (!m[6] && Number(m[1]) <= 12 && !m[4].startsWith("0") && b <= a && b < 720 && b + 720 > a) b += 720;
@@ -174,7 +228,12 @@ export function quickAdd(text, { now = Date.now(), calendars = [], order = "dmy"
         // a bare number is a time only after "at" (else "3 tickets" would be 3:00)
         if (!isTime(m)) return false;
         out.from = hm(minutes(m[2], m[3], m[4]));
-      }) || take(/\s(?:at\s)?(noon|midday|midnight)(?=\s)/i, (m) => { out.from = /night/i.test(m[1]) ? "00:00" : "12:00"; });
+      }) || take(/\s(?:at\s)?(noon|midday|midnight)(?=\s)/i, (m) => { out.from = /night/i.test(m[1]) ? "00:00" : "12:00"; })
+      || (hourNext && take(/\s(\d{1,2})\s*$/, (m) => {
+        const t = minutes(m[1]);
+        if (t == null) return false;
+        out.from = hm(t);
+      }));
     }
     take(/\sfor\s(\d+(?:[.,]\d+)?)\s?(h|hr|hrs|hours?|m|min|mins|minutes?)(?=\s)/i, (m) => {
       if (!out.from) return false;
@@ -221,9 +280,10 @@ export function quickAdd(text, { now = Date.now(), calendars = [], order = "dmy"
   }
   if (out.from && out.day == null) out.day = today;
   if (out.from && !out.to) { const [H, M] = out.from.split(":").map(Number); out.to = hm(H * 60 + M + 60); }
+  if (lastDay != null && !out.from) out.allDay = true;
   if (out.allDay) { out.from = out.to = null; }
   // ends past midnight: the next day
-  out.endDay = out.day == null ? null : out.from && out.to && out.to <= out.from ? plusDays(out.day, 1) : out.day;
+  out.endDay = out.day == null ? null : lastDay != null ? lastDay : out.from && out.to && out.to <= out.from ? plusDays(out.day, 1) : out.day;
   return out;
 
   function dateOf(d, mon, y) { return makeDay(d, MONTHS.indexOf(mon.slice(0, 3).toLowerCase()) + 1, y, !!y); }

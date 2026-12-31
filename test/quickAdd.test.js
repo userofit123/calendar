@@ -230,8 +230,6 @@ const PHRASES = [
   ["room 3 4 from 2 to 4","room 3 4 | 2026-12-19 | 02:00-04:00 |  | "],
   ["picnic at noon","picnic | 2026-12-19 | 12:00-13:00 |  | "],
   ["party at midnight","party | 2026-12-19 | 00:00-01:00 |  | "],
-  ["gym in 2 hours","gym in 2 hours | - | - |  | "],
-  ["gym in 30 minutes","gym in 30 minutes | - | - |  | "],
   ["review in 3 days","review | 2026-12-22 | - |  | "],
   ["trip in 2 weeks","trip | 2027-1-2 | - |  | "],
   ["dentist 31/12","dentist | 2026-12-31 | - |  | "],
@@ -275,6 +273,62 @@ const PHRASES = [
   ["vet 2027-01-05", "vet | 2027-1-5 | - |  | ", "mdy"],
   ["vet 2027/1/5", "vet | 2027-1-5 | - |  | ", "ymd"],
   ["vet 2027-01-05", "vet | 2027-1-5 | - |  | ", "ymd"],
+  // typos missing a last letter, from now, several days, ranges before midnight, numbers in names
+  ["gym tomorro 7pm","gym | 2026-12-20 | 19:00-20:00 |  | "],
+  ["lunch thursda 1pm","lunch | 2026-12-24 | 13:00-14:00 |  | "],
+  ["saturda brunch","brunch | 2026-12-19 | - |  | "],
+  ["party 3 decembe","party | 2027-12-3 | - |  | "],
+  ["januar 5 checkup","checkup | 2027-1-5 | - |  | "],
+  ["day after tomorrow dinner","dinner | 2026-12-21 | - |  | "],
+  ["dinner day after tomorrow at 8","dinner | 2026-12-21 | 08:00-09:00 |  | "],
+  ["call mum the day after tomorrow","call mum | 2026-12-21 | - |  | "],
+  ["gym in 2 hours","gym | 2026-12-19 | 15:00-16:00 |  | "],
+  ["gym in 30 minutes","gym | 2026-12-19 | 13:30-14:30 |  | "],
+  ["call in an hour","call | 2026-12-19 | 14:00-15:00 |  | "],
+  ["pickup run in half an hour","pickup run | 2026-12-19 | 13:30-14:30 |  | "],
+  ["stretch in 1.5 hours","stretch | 2026-12-19 | 14:30-15:30 |  | "],
+  ["train in 90 min for 45 min","train | 2026-12-19 | 14:30-15:15 |  | "],
+  ["standup next monday 9","standup | 2026-12-21 | 09:00-10:00 |  | "],
+  ["next monday 9"," | 2026-12-21 | 09:00-10:00 |  | "],
+  ["dentist tomorrow 10","dentist | 2026-12-20 | 10:00-11:00 |  | "],
+  ["trip 24 dec to 26 dec","trip | 2026-12-24..2026-12-26 | - allday |  | "],
+  ["trip 24-26 dec","trip | 2026-12-24..2026-12-26 | - allday |  | "],
+  ["trip dec 24-26","trip | 2026-12-24..2026-12-26 | - allday |  | "],
+  ["fair from 24 to 26 dec","fair | 2026-12-24..2026-12-26 | - allday |  | "],
+  ["camp 24/12-26/12","camp | 2026-12-24..2026-12-26 | - allday |  | "],
+  ["camp 24.12 to 26.12 at 9am","camp | 2026-12-24..2026-12-26 | 09:00-10:00 |  | "],
+  ["ski 29 dec to 3 jan","ski | 2026-12-29..2027-1-3 | - allday |  | "],
+  ["ski 29 dec 2026 - 3 jan 2027","ski | 2026-12-29..2027-1-3 | - allday |  | "],
+  ["ski 29 dec to 3 jan 2027","ski | 2026-12-29..2027-1-3 | - allday |  | "],
+  ["expo 2027-01-05 to 2027-01-07","expo | 2027-1-5..2027-1-7 | - allday |  | "],
+  ["conference 5 jan - 7 jan in Leeds","conference | 2027-1-5..2027-1-7 | - allday | Leeds | "],
+  ["night 11-2am","night | 2026-12-19..2026-12-20 | 23:00-02:00 |  | "],
+  ["party 8-12am","party | 2026-12-19..2026-12-20 | 20:00-00:00 |  | "],
+  ["shift 11-1am","shift | 2026-12-19..2026-12-20 | 23:00-01:00 |  | "],
+  ["brunch 11-1pm","brunch | 2026-12-19 | 11:00-13:00 |  | "],
+  ["work 9-5pm","work | 2026-12-19 | 09:00-17:00 |  | "],
+  ["apartment 24-26 High Street","apartment 24-26 High Street | - | - |  | "],
+  ["room 24 to 26 dec","room | 2026-12-24..2026-12-26 | - allday |  | "],
+  ["12 Decker Road friday at 4","12 Decker Road | 2026-12-25 | 04:00-05:00 |  | "],
+  ["marathon 10k sunday","marathon 10k | 2026-12-20 | - |  | "],
+  ["tickets $5-10 friday","tickets $5-10 | 2026-12-25 | - |  | "],
+  ["flat 3/2 viewing tomorrow","flat 3/2 viewing | 2026-12-20 | - |  | "],
+  ["may bring 2 to 3 friends","may bring 2 to 3 friends | - | - |  | "],
+  ["score 3-1 march","score 3-1 march | - | - |  | "],
+  ["augmented reality demo 5pm","augmented reality demo | 2026-12-19 | 17:00-18:00 |  | "],
+  ["decor shopping 2 to 4","decor shopping 2 to 4 | - | - |  | "],
+  ["platform 9 monday","platform 9 | 2026-12-21 | - |  | "],
+  ["buy friday 3 tickets","buy 3 tickets | 2026-12-25 | - |  | "],
+  ["9-11 dec"," | 2027-12-9..2027-12-11 | - allday |  | "],
+  ["lunch 12-1 may","lunch 12-1 may | - | - |  | "],
+  ["call 5 mins","call 5 mins | - | - |  | "],
+  ["in 2 hours of nothing tomorrow","in 2 hours of nothing | 2026-12-20 | - |  | "],
+  ["check in an hour before","check in an hour before | - | - |  | "],
+  ["saturday market 24 High Street","market 24 High Street | 2026-12-19 | - |  | "],
+  ["camp 12/24-12/26","camp | 2026-12-24..2026-12-26 | - allday |  | ","mdy"],
+  ["camp dec 24 to 26","camp | 2026-12-24..2026-12-26 | - allday |  | ","mdy"],
+  ["expo 2027-01-05 - 2027-01-07","expo | 2027-1-5..2027-1-7 | - allday |  | ","ymd"],
+  ["expo 2027/1/5 to 2027/1/7","expo | 2027-1-5..2027-1-7 | - allday |  | ","ymd"],
 ];
 
 test("phrases people type", () => {
@@ -285,4 +339,9 @@ test("phrases people type", () => {
     const got = `${r.title} | ${days} | ${r.from ?? ""}-${r.to ?? ""}${r.allDay ? " allday" : ""} | ${r.where ?? ""} | ${(r.notes ?? "").replace(/\n/g, "/")}`;
     assert.equal(got, want, text);
   }
+});
+
+test("from now, past midnight and past the year's end", () => {
+  const r = quickAdd("call in 2 hours", { now: new Date(2026, 11, 31, 23, 30).getTime() });
+  assert.deepEqual([r.title, r.day, r.endDay, r.from, r.to], ["call", day(2027, 1, 1), day(2027, 1, 1), "01:30", "02:30"]);
 });
