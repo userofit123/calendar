@@ -8,7 +8,8 @@ for who in AUTHOR COMMITTER; do
     *) echo "pre-commit: $who must be userofit123 with a GitHub no-reply address (got: ${ident%%>*}>)"; exit 1 ;;
   esac
 done
-bad="$(git diff --cached --name-only --diff-filter=d | grep -E '(^|/)\.env($|\.)|\.(jks|keystore|p12|pem|key)$|(^|/)secret\.key$|^(data|certs|workflow)/' | grep -v '\.env\.example$')"
+# Names one per line and unquoted (git quotes accented ones otherwise), a line break inside a name shown as "?".
+bad="$(git diff --cached --name-only --diff-filter=d -z | tr '\n\0' '?\n' | LC_ALL=C grep -E '(^|/)\.env($|\.)|\.(jks|keystore|p12|pem|key)$|(^|/)secret\.key$|^(data|certs|workflow)/' | LC_ALL=C grep -v '\.env\.example$')"
 if [ -n "$bad" ]; then
   echo "pre-commit: these files may hold data or secrets and cannot be committed:"; echo "$bad"; exit 1
 fi

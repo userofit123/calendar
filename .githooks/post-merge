@@ -1,0 +1,6 @@
+#!/bin/sh
+# A merge commit made here is saved in UTC too (post-commit doesn't run for it). A fast-forward or a squash made no commit:
+# the newest one may be someone else's and stays as it is. Only git's own log of HEAD tells them apart.
+case "$(git log -g -1 --format=%gs HEAD 2>/dev/null)" in
+  *": Merge made by the '"*"' strategy.") exec "$(dirname "$0")/post-commit" ;;
+esac

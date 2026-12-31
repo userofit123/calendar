@@ -1,5 +1,16 @@
 #!/bin/sh
 # A commit's time zone tells roughly where you live: every commit is saved in UTC (the same moment, shown as +0000).
-if git log -1 --format='%ad %cd' --date=format:%z | grep -qv '^+0000 +0000$'; then
-  GIT_COMMITTER_DATE="$(git log -1 --format=%ct) +0000" git commit --amend --no-verify --no-edit --allow-empty --date="$(git log -1 --format=%at) +0000" >/dev/null
+# Only the two time zones in the commit itself are rewritten, so staged files, the message and a rebase under way are left
+# alone. Both zones are five characters: a result of another size went wrong, and the commit stays as it was.
+old="$(git rev-parse --verify -q HEAD)" || exit 0
+git log -1 --format='%ad %cd' --date=format:%z "$old" | grep -qv '^+0000 +0000$' || exit 0
+if git cat-file commit "$old" | sed '/^$/q' | grep -q '^gpgsig'; then
+  echo "post-commit: a signed commit can't be changed, so it keeps your time zone. To hide it: TZ=UTC git commit --amend --reset-author" >&2
+  exit 0
 fi
+new="$(git cat-file commit "$old" |
+  LC_ALL=C sed -E '1,/^$/ s/^((author|committer) .*> [0-9]+) [+-][0-9]{4}$/\1 +0000/' |
+  git hash-object -t commit -w --stdin)" &&
+  [ "$(git cat-file -s "$new")" = "$(git cat-file -s "$old")" ] &&
+  git update-ref -m "commit: time zone to UTC" HEAD "$new" "$old" ||
+  echo "post-commit: the commit is saved, but still shows your time zone" >&2

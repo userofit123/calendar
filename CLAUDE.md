@@ -6,7 +6,7 @@ and a demo with no server.
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md) first: its rules are binding. What it is for: [PRODUCT.md](PRODUCT.md). How it
 looks: [DESIGN.md](DESIGN.md). Running it while you work: [docs/development.md](docs/development.md). Local notes live in
-`workflow/`, which is not in git: read `workflow/RUNNER.md` if it is there.
+`workflow/`, which is not in git: read them if they are there.
 
 ## Layout
 - `server/`: `index.js` serves the app and the API; each part (`calendar.js`, `auth.js`, `reminders.js`…) gives its own

@@ -5,6 +5,8 @@ node_modules
 android
 desktop
 dist
+dist-demo
+dist-android
 data
 test
 *.log

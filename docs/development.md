@@ -67,8 +67,8 @@ npm run build
 npm run build:demo && npm run build:android   # when src/ or server/ code they share changed
 ```
 
-Screen checks run on the built app, with a server of their own and data that is thrown away. They need Playwright
-(`npm i --no-save playwright && npx playwright install chromium`):
+Screen checks run on the built app, with a server of their own and data that is thrown away. They use
+Playwright, which `npm install` brings; its browser is installed once with `npx playwright install chromium`:
 
 ```sh
 D=$(mktemp -d)

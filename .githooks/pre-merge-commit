@@ -1,0 +1,3 @@
+#!/bin/sh
+# git doesn't run pre-commit for a merge: the same checks.
+exec "$(dirname "$0")/pre-commit"
