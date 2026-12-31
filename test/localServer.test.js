@@ -8,11 +8,14 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
+import { until } from "./server.js";
 const { localServer } = createRequire(import.meta.url)("../desktop/local-server.js");
 
-const until = async (fn, what, ms = 15_000) => { for (const end = Date.now() + ms; Date.now() < end;) { const v = await fn(); if (v) return v; await new Promise((r) => setTimeout(r, 30)); } assert.fail(`never: ${what}`); };
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
+// The app picks a free port, then starts its server there. Here each one has a port of its own to want, below those the
+// system hands out by itself, or another test could get it in between.
+let ports = 10_000 + (process.pid * 16) % 20_000;
 // opts.server: another server than Calendar's, as code. Electron's process talks through process.parentPort; here it is
 // Node's own channel to the process that started it.
 function setUp(t, { server, ...opts } = {}) {
@@ -24,6 +27,8 @@ function setUp(t, { server, ...opts } = {}) {
     fs.writeFileSync(path.join(base, "package.json"), '{"type":"module"}');
     fs.writeFileSync(path.join(base, "server", "index.js"), server);
   }
+  fs.mkdirSync(path.join(home, "local"));
+  fs.writeFileSync(path.join(home, "local", "account.json"), JSON.stringify({ port: ports++ }));
   const procs = [], ups = [], failed = [];
   const s = localServer({
     dir: path.join(home, "local"), base, web: path.join(home, "web"), pauses: [30, 60, 90],

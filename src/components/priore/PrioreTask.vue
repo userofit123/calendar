@@ -105,13 +105,6 @@ async function saveEdit() {
 const title = computed(() => t.value?.title ?? (at.value === props.id ? props.first?.title : "") ?? "");
 const link = computed(() => { const u = t.value?.url ?? (at.value === props.id ? props.first?.url : null); return u && leadsOut(u) ? u : null; });
 const PRI = { urgent: "Urgent", high: "High", medium: "Medium", low: "Low" };
-const dueText = computed(() => {
-  const at = t.value?.due;
-  if (at == null) return null;
-  const d = new Date(at), n = Math.round((new Date(at).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 86400_000);
-  const day = d.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year: d.getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
-  return { text: n === 0 ? `Today · ${day}` : n === 1 ? `Tomorrow · ${day}` : n === -1 ? `Yesterday · ${day}` : day, late: n < 0 && !t.value.done, when: n < 0 ? `${-n} ${-n === 1 ? "day" : "days"} late` : null };
-});
 // where it is: workspace › folder › list, each with its icon (the client is one of its properties, below)
 const where = computed(() => [["building", t.value?.workspace, "Workspace"], ["folder", t.value?.folder, "Folder"], ["list", t.value?.list, "List"]].filter((w) => w[1]));
 const who = computed(() => (t.value?.assigned === "me" ? "You" : t.value?.assigned === "someone" ? t.value.assignee ?? "Someone else" : t.value?.assigned === "nobody" ? "Nobody yet" : null));

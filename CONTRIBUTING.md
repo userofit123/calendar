@@ -40,6 +40,19 @@ The Release workflow runs the tests and the screen checks (`e2e/smoke.cjs`, phon
 nothing if any fails. The screen checks take some minutes; `node e2e/smoke.cjs <part>` runs one part, and parts can run
 side by side. A check that can't be made says `SKIP`, and the last line counts them.
 
+## Tests and the linter
+
+`npm test` runs the linter, then the tests. The linter (`eslint.config.js`) only has rules that find real mistakes: no
+style, and no formatter. A name that hides a function and is then called is one of them. With the commit checks below on,
+it also looks at the files of each commit.
+
+A test that needs the whole server gets it from `test/server.js`, which lets the system pick the port. Never pick one in a
+test: another test may have it by the time the server starts. How long something takes to work out is measured with
+`test/cpuTime.js`, so a busy computer doesn't count.
+
+In `e2e/smoke.cjs`, wait with `rest(page)` (nothing moves or loads any more) or for the thing that should appear. A fixed
+time is only for a check that is about time.
+
 ## No personal details
 
 Nothing in the repository names or identifies a person, other than the GitHub account `userofit123`: no names, email

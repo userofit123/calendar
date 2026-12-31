@@ -33,6 +33,7 @@ const TABS = [
 const OLD = { device: "about" }; // (a page that was renamed: where it went)
 const KEY = "calendar.settingsTab";
 const asked = OLD[props.tab] ?? props.tab, kept = localStorage.getItem(KEY), start = TABS.some((t) => t.id === asked) ? asked : OLD[kept] ?? kept;
+// eslint-disable-next-line vue/no-dupe-keys -- the prop says where it opens, this where it is now
 const tab = ref(TABS.some((t) => t.id === start) ? start : "calendars");
 const current = computed(() => TABS.find((t) => t.id === tab.value));
 function pick(id) { if (tab.value !== id) part.value = ""; tab.value = id; localStorage.setItem(KEY, id); nextTick(() => body.value?.scrollTo({ top: 0 })); }

@@ -14,6 +14,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parseIcs } from "../server/ics.js";
+import { cpuTime } from "./cpuTime.js";
 
 // ---- Reading the answers ----
 const NEXTCLOUD = `<?xml version="1.0"?>
@@ -549,9 +550,9 @@ test("an answer made of unfinished pieces is read in good time, whichever piece 
     "open tags": fill("<response>"), "tags cut short": fill("<response "), "inside a response": response(fill("<propstat>")), "places cut short": response(fill("<href ")),
     "text blocks": response(`<href>${fill("<![CDATA[")}</href>`), "kinds": comps(fill("<comp name ")), "slashes": response(`<href>/x${"/".repeat(MB3)}y</href><propstat><resourcetype><calendar/></resourcetype></propstat>`),
   })) {
-    const t0 = Date.now();
+    const t0 = cpuTime();
     calendarsIn(parseMultistatus(xml), "http://x/");
-    assert.ok(Date.now() - t0 < 1000, `${what}: ${Date.now() - t0} ms`);
+    assert.ok(cpuTime() - t0 < 1000, `${what}: ${Math.round(cpuTime() - t0)} ms`);
   }
   assert.deepEqual(parseMultistatus(fill("<response>")), []);
   // what is whole before the broken part is still read

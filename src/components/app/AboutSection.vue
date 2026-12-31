@@ -9,7 +9,6 @@ import Icon from "../Icon.vue";
 // where it comes from (its repository, releases and license).
 const inApp = !!(window.calendarApp?.desktop || window.calendarApp?.android);
 const REPO = "https://github.com/userofit123/calendar";
-const isAndroid = !!window.calendarApp?.android;
 onMounted(() => (inApp ? lookForUpdate(true) : checkUpdate()));
 const check = () => (inApp ? lookForUpdate(true) : checkUpdate(true));
 const pct = () => (self.pct >= 0 ? ` ${Math.round(self.pct * 100)}%` : "");

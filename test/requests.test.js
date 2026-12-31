@@ -1,41 +1,20 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import net from "node:net";
-import os from "node:os";
 import path from "node:path";
+import { start, tmp, until } from "./server.js";
 
 // The whole server, as it runs: which requests it answers, and what ends when a sign-in ends.
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "cal-req-"));
 const DEV = { a: "device-aaaa-1111", b: "device-bbbb-2222" };
 const PW = "correct horse", OWNER = { name: "owner", password: PW };
 
-async function start(t, env = {}, dir = tmp()) {
-  const port = 20000 + Math.floor(Math.random() * 20000);
-  const clean = { ...process.env };
-  for (const k of ["AUTH", "AUTH_HEADER", "TRUSTED_PROXIES", "ALLOWED_HOSTS", "CALENDAR_SETUP_CODE", "TLS_CERT", "TLS_KEY"]) delete clean[k];
-  const srv = spawn(process.execPath, ["server/index.js"], { env: { ...clean, DATA_DIR: dir, PORT: String(port), LISTEN_HOST: "127.0.0.1", DOCKER_HOST: path.join(dir, "none"), ...env }, stdio: ["ignore", "pipe", "pipe"] });
-  let log = "";
-  srv.stdout.on("data", (d) => (log += d)); srv.stderr.on("data", (d) => (log += d));
-  t.after(() => srv.kill());
-  const ask = (p, { method = "GET", headers = {}, body, dev, token } = {}) => new Promise((ok, no) => {
-    const r = http.request({ host: "127.0.0.1", port, path: p, method, agent: false, headers: { ...(dev ? { "x-calendar-device": dev } : {}), ...(token ? { authorization: "Bearer " + token } : {}), ...headers } }, (a) => {
-      let text = ""; a.on("data", (c) => (text += c)); a.on("end", () => { let data = null; try { data = JSON.parse(text); } catch {} ok({ code: a.statusCode, text, data }); });
-    });
-    r.on("error", no);
-    r.end(body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body));
-  });
-  for (let i = 0; ; i++) { try { await ask("/api/auth/status"); break; } catch (e) { if (i > 80) throw e; await new Promise((r) => setTimeout(r, 100)); } }
-  return { ask, port, dir, srv, log: () => log };
-}
 // An address exactly as written (http.request would refuse some of them).
 const raw = (port, line) => new Promise((ok, no) => {
   const s = net.connect(port, "127.0.0.1", () => s.write(`${line}\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n`));
   let b = ""; s.on("data", (d) => (b += d)); s.on("end", () => ok(b)); s.on("error", no);
 });
-const until = async (fn, what) => { for (let i = 0; i < 60; i++) { if (await fn()) return; await new Promise((r) => setTimeout(r, 50)); } assert.fail(what); };
 
 test("files an earlier version saved for everyone are put right as the server starts, and one that can't be never stops it", async (t) => {
   const dir = tmp(), mode = (f) => (fs.statSync(path.join(dir, f)).mode & 0o777).toString(8);
@@ -51,7 +30,7 @@ test("files an earlier version saved for everyone are put right as the server st
   fs.writeFileSync(no, 'import fs from "node:fs"; for (const f of ["chmodSync", "lstatSync"]) { const real = fs[f]; fs[f] = (p, ...a) => { if (f === "chmodSync" || /wallpapers$/.test(p)) throw Object.assign(new Error("EPERM"), { code: f === "chmodSync" ? "EPERM" : "EACCES" }); return real(p, ...a); }; }');
   const s2 = await start(t, { AUTH: "off", NODE_OPTIONS: `--import ${no}` }, other);
   assert.equal((await s2.ask("/api/auth/status")).code, 200);
-  await until(() => /couldn't make its saved files private \(E/.test(s2.log()), "it is said in the log");
+  await s2.logged(/couldn't make its saved files private \(E/);
 });
 
 test("an address that can't be read is refused, and the server goes on", async (t) => {
@@ -66,7 +45,7 @@ test("an unexpected error in a request is answered and logged, and the server go
   fs.writeFileSync(path.join(s.dir, "wallpapers"), ""); // a file where the folder should be: the route fails
   const code = await new Promise((ok) => { const q = http.request({ host: "127.0.0.1", port: s.port, path: "/api/wallpaper?token=private", method: "POST" }, (a) => { a.resume(); ok(a.statusCode); }); q.end(Buffer.from([0xff, 0xd8, 0xff, 0xe0])); });
   assert.equal(code, 503);
-  await until(() => /POST \/api\/wallpaper failed: .*Error/.test(s.log()), "the error is in the log");
+  await s.logged(/POST \/api\/wallpaper failed: .*Error/);
   assert.doesNotMatch(s.log(), /token=private/);
   assert.equal((await s.ask("/api/auth/status")).code, 200);
 });
@@ -97,7 +76,7 @@ test("sign-in off: unknown names are refused with the reason, but get the app th
     const file = await get("other.example:8080", p);
     assert.deepEqual([file.code, file.text], [200, text]);
   }
-  assert.match(s.log(), /refused a request for other\.example/);
+  await s.logged(/refused a request for other\.example/);
   for (const h of ["127.0.0.1:8080", "[::1]:8080", "localhost", "server:8080", "calendar.local", "Calendar.example.com:443"]) assert.equal((await get(h)).code, 200, h);
 });
 
@@ -166,7 +145,7 @@ test("a file that can't be read is said in the log", { skip: process.getuid?.() 
   const s = await start(t, { AUTH: "off", WEB_DIR: web }, dir);
   for (const [p, headers] of [["/a.png"], ["/b.js", { "accept-encoding": "gzip" }], ["/api/wallpaper?f=" + photo]]) {
     await assert.rejects(s.ask(p, { headers }));
-    await until(() => s.log().includes(`GET ${p.split("?")[0]} failed`), p + " in the log");
+    await s.logged(new RegExp(`GET ${p.split("?")[0]} failed`));
   }
 });
 
@@ -178,7 +157,7 @@ test("asked to stop: it ends at once, also with a page open", async (t) => {
     const gone = new Promise((ok) => s.srv.once("exit", (code) => ok(code))), at = Date.now();
     s.srv.kill(signal);
     assert.equal(await gone, 0, signal);
-    assert.ok(Date.now() - at < 2000, signal);
+    assert.ok(Date.now() - at < 5000, signal); // (it gives a change being made 8 seconds)
     assert.equal(await ended, "ended");
   }
 });

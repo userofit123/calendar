@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { joinCalendar, splitForImport } from "../server/icsFile.js";
 import { parseIcs } from "../server/ics.js";
+import { cpuTime } from "./cpuTime.js";
 
 const file = (title) => `BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:a\r\nDTSTART:20261210T080000Z\r\nSUMMARY:${title}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n`;
 
@@ -21,16 +22,16 @@ test("a calendar's name is written so other apps read it back: backslash, comma,
 });
 
 test("exporting a calendar with one very long line takes time by its length, not its square", () => {
-  const t0 = Date.now();
+  const t0 = cpuTime();
   joinCalendar(file("a".repeat(2_000_000)), "x");
-  assert.ok(Date.now() - t0 < 2000, `${Date.now() - t0} ms`);
+  assert.ok(cpuTime() - t0 < 2000, `${Math.round(cpuTime() - t0)} ms`);
 });
 
 test("a big file with a long time zone is taken apart in good time", () => {
   const zone = `BEGIN:VTIMEZONE\r\nTZID:Z\r\n${"X-NOTE:a line of a zone\r\n".repeat(1500)}END:VTIMEZONE\r\n`;
   const text = `BEGIN:VCALENDAR\r\n${zone}${Array.from({ length: 1000 }, (_, i) => `BEGIN:VEVENT\r\nUID:u${i}\r\nDTSTART;TZID=Z:20270101T090000\r\nEND:VEVENT\r\n`).join("")}END:VCALENDAR`;
-  const t0 = Date.now(), { list } = splitForImport(text);
+  const t0 = cpuTime(), { list } = splitForImport(text);
   assert.equal(list.length, 1000);
   assert.ok(list[999].text.includes(zone));
-  assert.ok(Date.now() - t0 < 1500, `${Date.now() - t0} ms`);
+  assert.ok(cpuTime() - t0 < 1500, `${Math.round(cpuTime() - t0)} ms`);
 });

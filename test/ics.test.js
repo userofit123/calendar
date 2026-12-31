@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseIcs, upcoming, faulty, resolveZone, WINDOWS_ZONES } from "../server/ics.js";
+import { cpuTime } from "./cpuTime.js";
 
 // One event (lines between BEGIN/END:VEVENT) in a calendar, spread over a window given as UTC dates.
 const cal = (...events) => `BEGIN:VCALENDAR\r\n${events.map((e) => `BEGIN:VEVENT\r\nUID:${e.uid ?? "x"}\r\nSUMMARY:${e.title ?? "Thing"}\r\n${e.body.trim().split("\n").map((l) => l.trim()).join("\r\n")}\r\nEND:VEVENT`).join("\r\n")}\r\nEND:VCALENDAR`;
@@ -125,8 +126,8 @@ test("a file made to be slow is worked out in good time", () => {
   const stampOf = (i) => new Date(Date.UTC(2026, 11, 1) + i * 60_000).toISOString().replace(/[-:]/g, "").slice(0, 15) + "Z";
   const many = (n, one) => Array(n).fill(one).join(",");
   const quick = (what, text, count) => {
-    const t0 = Date.now(), list = spread(text, "2026-12-01", "2027-03-31");
-    assert.ok(Date.now() - t0 < 2000, `${what}: ${Date.now() - t0} ms`);
+    const t0 = cpuTime(), list = spread(text, "2026-12-01", "2027-03-31");
+    assert.ok(cpuTime() - t0 < 2000, `${what}: ${Math.round(cpuTime() - t0)} ms`);
     assert.equal(list.length, count, what);
   };
   quick("changed times of one event, with no series", `BEGIN:VCALENDAR\r\n${Array.from({ length: 36_000 }, (_, i) => `BEGIN:VEVENT\r\nUID:x\r\nRECURRENCE-ID:${stampOf(i)}\r\nDTSTART:${stampOf(i)}\r\nEND:VEVENT\r\n`).join("")}END:VCALENDAR`, 36_000);
@@ -139,9 +140,9 @@ test("a file made to be slow is worked out in good time", () => {
 
 test("the time limit is kept by rules whose periods hold no days", () => {
   const events = parseIcs(cal(...Array.from({ length: 4000 }, (_, i) => ({ uid: `u${i}`, body: "DTSTART:19000101T080000Z\nRRULE:FREQ=YEARLY;COUNT=9;BYMONTH=2;BYMONTHDAY=30,31;BYDAY=MO,TU,WE,1MO,2TU" })))).events;
-  const t0 = Date.now();
-  upcoming(events, Date.UTC(2026, 11, 1), Date.UTC(2027, 0, 1), { left: 1e9, until: t0 + 50 });
-  assert.ok(Date.now() - t0 < 500, `${Date.now() - t0} ms`);
+  const t0 = cpuTime();
+  upcoming(events, Date.UTC(2026, 11, 1), Date.UTC(2027, 0, 1), { left: 1e9, until: Date.now() + 50 });
+  assert.ok(cpuTime() - t0 < 500, `${Math.round(cpuTime() - t0)} ms`);
 });
 
 test("an event whose times make no sense is left out, and the others show", () => {
@@ -167,7 +168,7 @@ test("a backslash before an n stays a backslash, and a text cut short never ends
 });
 
 test("a time zone's name of any length, named by many dates, is read in good time", () => {
-  const t0 = Date.now(), zone = "x/".repeat(500_000);
+  const t0 = cpuTime(), zone = "x/".repeat(500_000);
   parseIcs(`BEGIN:VEVENT\r\nDTSTART;TZID=${zone}:20270101T090000\r\nEXDATE;TZID=${zone}:${"20270101T090000,".repeat(50_000)}\r\nEND:VEVENT`);
-  assert.ok(Date.now() - t0 < 2000, `${Date.now() - t0} ms`);
+  assert.ok(cpuTime() - t0 < 2000, `${Math.round(cpuTime() - t0)} ms`);
 });

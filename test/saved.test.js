@@ -1,11 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import fs from "node:fs";
-import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
+import { start } from "./server.js";
 import { savedFile, writeWhole, isObject } from "../server/saved.js";
 import { createAuth, ensurePassword } from "../server/auth.js";
 import { createReminders } from "../server/reminders.js";
@@ -162,36 +161,19 @@ test("damaged accounts: notifications aren't thrown away, and the desktop app's 
 
 // ---- The whole server ----
 const OWNER = { name: "owner", password: "correct horse" }, DEV = "device-aaaa-1111";
-async function start(t, dir, env = {}) {
-  const port = 20000 + Math.floor(Math.random() * 20000), clean = { ...process.env };
-  for (const k of ["AUTH", "AUTH_HEADER", "TRUSTED_PROXIES", "ALLOWED_HOSTS", "CALENDAR_SETUP_CODE", "CALENDAR_SECRET_KEY", "TLS_CERT", "TLS_KEY"]) delete clean[k];
-  const srv = spawn(process.execPath, ["server/index.js"], { env: { ...clean, DATA_DIR: dir, PORT: String(port), LISTEN_HOST: "127.0.0.1", DOCKER_HOST: path.join(dir, "none"), ...env }, stdio: ["ignore", "pipe", "pipe"] });
-  let log = "";
-  srv.stdout.on("data", (x) => (log += x)); srv.stderr.on("data", (x) => (log += x));
-  t.after(() => srv.kill());
-  const ask = (p, { method = "GET", headers = {}, body, dev, token } = {}) => new Promise((ok, no) => {
-    const r = http.request({ host: "127.0.0.1", port, path: p, method, agent: false, headers: { ...(dev ? { "x-calendar-device": dev } : {}), ...(token ? { authorization: "Bearer " + token } : {}), ...headers } }, (a) => {
-      let text = ""; a.on("data", (c) => (text += c)); a.on("end", () => { let data = null; try { data = JSON.parse(text); } catch {} ok({ code: a.statusCode, text, data }); });
-    });
-    r.on("error", no);
-    r.end(body && JSON.stringify(body));
-  });
-  for (let i = 0; ; i++) { try { await ask("/api/auth/status"); break; } catch (e) { if (i > 80) throw e; await new Promise((r) => setTimeout(r, 100)); } }
-  return { ask, srv, log: () => log, stop: () => new Promise((r) => { srv.once("exit", r); srv.kill(); }) };
-}
 
 test("a damaged accounts file never lets anyone make an account", async (t) => {
   const d = tmp(), f = path.join(d, "users.json");
-  const first = await start(t, d);
+  const first = await start(t, {}, d);
   assert.equal((await first.ask("/api/auth/setup", { method: "POST", body: OWNER })).code, 200);
   await first.stop();
   // with its copy, everything goes on
   fs.writeFileSync(f, "[]");
-  const emptied = await start(t, d);
+  const emptied = await start(t, {}, d);
   assert.equal((await emptied.ask("/api/auth/login", { method: "POST", body: OWNER })).code, 200);
   await emptied.stop();
   fs.truncateSync(f, 20);
-  const second = await start(t, d);
+  const second = await start(t, {}, d);
   assert.equal((await second.ask("/api/auth/status")).data.setup, false);
   assert.equal((await second.ask("/api/auth/login", { method: "POST", body: OWNER })).code, 200);
   await second.stop();
@@ -199,21 +181,21 @@ test("a damaged accounts file never lets anyone make an account", async (t) => {
   fs.rmSync(f + ".copy"); fs.truncateSync(f, 20);
   const kept = fs.readFileSync(f, "utf8");
   for (const env of [{}, { AUTH_HEADER: "Remote-User", TRUSTED_PROXIES: "127.0.0.1" }]) {
-    const s = await start(t, d, env), headers = { "remote-user": "stranger" };
+    const s = await start(t, env, d), headers = { "remote-user": "stranger" };
     for (const [p, o] of [["/api/auth/status", {}], ["/api/auth/setup", { method: "POST", body: { name: "stranger", password: "stranger's own" } }], ["/api/calendar/sources", {}]]) {
       const r = await s.ask(p, { ...o, headers });
       assert.equal(r.code, 503, p); assert.deepEqual(r.data, { error: "accounts-damaged" }, p);
     }
     const page = await s.ask("/", { headers });
     assert.equal(page.code, 503); assert.match(page.text, /users\.json is damaged/); assert.match(page.text, /from a backup/);
-    assert.match(s.log(), /users\.json is damaged/);
+    await s.logged(/users\.json is damaged/);
     await s.stop();
     assert.equal(fs.readFileSync(f, "utf8"), kept);
   }
   // an empty list is damage too: alone, and with a copy that says the same
   for (const files of [[f], [f, f + ".copy"]]) {
     for (const x of files) fs.writeFileSync(x, "[]");
-    const s = await start(t, d);
+    const s = await start(t, {}, d);
     assert.equal((await s.ask("/api/auth/setup", { method: "POST", body: { name: "stranger", password: "stranger's own" } })).code, 503);
     await s.stop();
     assert.equal(fs.readFileSync(f, "utf8"), "[]");
@@ -221,11 +203,11 @@ test("a damaged accounts file never lets anyone make an account", async (t) => {
   fs.rmSync(f + ".copy");
   // removed on the server's own disk: made again
   fs.rmSync(f);
-  assert.equal((await (await start(t, d)).ask("/api/auth/status")).data.setup, true);
+  assert.equal((await (await start(t, {}, d)).ask("/api/auth/status")).data.setup, true);
 });
 
 test("a disk nothing can be saved on: the server goes on, and says a save failed", { skip: root }, async (t) => {
-  const d = tmp(), s = await start(t, d), { token } = (await s.ask("/api/auth/setup", { method: "POST", body: OWNER })).data;
+  const d = tmp(), s = await start(t, {}, d), { token } = (await s.ask("/api/auth/setup", { method: "POST", body: OWNER })).data;
   await s.ask("/api/reminders/settings", { method: "PUT", token, body: { timed: [5] } });
   await s.ask("/api/calendar/sources", { token });
   const before = fs.readFileSync(path.join(d, "reminders.json"), "utf8");
@@ -238,7 +220,7 @@ test("a disk nothing can be saved on: the server goes on, and says a save failed
   assert.equal(save.code, 503); assert.deepEqual(save.data, { error: "not-saved" });
   assert.equal((await s.ask("/api/auth/password", { method: "POST", token, body: { old: OWNER.password, password: "another horse" } })).code, 503);
   assert.equal((await s.ask("/api/auth/login", { method: "POST", body: OWNER })).code, 200, "the old password still works");
-  assert.match(s.log(), /couldn't save devices\.json/); assert.match(s.log(), /couldn't save sessions\.json/);
+  await s.logged(/couldn't save devices\.json/); await s.logged(/couldn't save sessions\.json/);
   assert.equal(s.srv.exitCode, null);
   assert.equal(fs.readFileSync(path.join(d, "reminders.json"), "utf8"), before);
 });

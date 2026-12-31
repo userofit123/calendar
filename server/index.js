@@ -255,7 +255,7 @@ async function answer(req, res) {
   fs.createReadStream(file).on("error", (e) => failed(req, res, e)).pipe(res);
 }
 // LISTEN_HOST: the desktop app keeps its own server to this computer (127.0.0.1). Unset: every address.
-server.listen(PORT, process.env.LISTEN_HOST || undefined, () => console.log(`Calendar on ${TLS ? "https" : "http"} :${PORT}`));
+server.listen(PORT, process.env.LISTEN_HOST || undefined, () => console.log(`Calendar on ${TLS ? "https" : "http"} :${server.address().port}`)); // (PORT=0: any free one)
 // Sign-in on, plain http, and open to other computers: passwords would cross the network as plain text.
 if (!TLS && !auth.off && !/^(127\.|::1$|localhost$)/.test(process.env.LISTEN_HOST ?? "") && !process.env.BEHIND_HTTPS_PROXY)
   console.warn("Calendar: this server talks plain http. Put it behind a reverse proxy with HTTPS, or set TLS_CERT and TLS_KEY. How: https://github.com/userofit123/calendar/blob/main/docs/server.md#https");

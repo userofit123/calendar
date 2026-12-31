@@ -27,7 +27,6 @@ const list = computed(() => data.value?.sources ?? []);
 const canWrite = computed(() => list.value.filter((s) => s.writable && !s.hidden));
 const defaultChoices = computed(() => canWrite.value.map((s) => [s.id, s.name]));
 const defaultNow = computed({ get: () => (canWrite.value.some((s) => s.id === defaultCal.value) ? defaultCal.value : canWrite.value[0]?.id ?? ""), set: setDefaultCal });
-const others = computed(() => list.value.filter((s) => s.kind !== "holiday"));
 
 // was: what the server has, put back when the change isn't saved
 const saveSource = sourceSaver(() => list.value);

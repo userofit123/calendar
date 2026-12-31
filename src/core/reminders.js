@@ -149,7 +149,7 @@ export async function sync() {
   clearTimers();
   if (!remind.on || session.status !== "in" || noServer()) return;
   const now = Date.now();
-  let list = [];
+  let list;
   // the phone's own account: nothing can look again while the app is closed, so a week's alarms are set at once
   const own = !!window.calendarPhone && serverBase() === window.calendarPhone.url;
   const span = own && remind.how === "android" ? 7 * 24 : 24;

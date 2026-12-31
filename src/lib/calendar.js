@@ -293,14 +293,13 @@ export const noPlaceText = (sources) => (!sources ? { title: "Your calendars hav
 const timeNb = (t) => timeOf(t).replace(/\s/g, "\u00a0");
 export function whenText(e) {
   const { s, e: end } = span(e);
-  const timeOf = timeNb;
   const date = (t, o = {}) => new Date(t).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric", year: yearOf(t), ...o });
   if (e.allDay) {
     const last = addDays(end, -1);
     return sameDay(s, last) ? date(s) : `${date(s, { weekday: "short", month: "short" })} – ${date(last, { weekday: "short", month: "short" })}`;
   }
-  if (sameDay(s, end) || end - s < 60_000) return `${date(s)} · ${timeOf(s)}${end > s ? ` – ${timeOf(end)}` : ""}`;
-  return `${date(s, { weekday: "short", month: "short" })} ${timeOf(s)} – ${date(end, { weekday: "short", month: "short" })} ${timeOf(end)}`;
+  if (sameDay(s, end) || end - s < 60_000) return `${date(s)} · ${timeNb(s)}${end > s ? ` – ${timeNb(end)}` : ""}`;
+  return `${date(s, { weekday: "short", month: "short" })} ${timeNb(s)} – ${date(end, { weekday: "short", month: "short" })} ${timeNb(end)}`;
 }
 
 // A long stretch cut into pieces the server takes in one ask (it reads at most 120 days at a time). [[from, to], ...]

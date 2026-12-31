@@ -13,3 +13,8 @@ bad="$(git diff --cached --name-only --diff-filter=d -z | tr '\n\0' '?\n' | LC_A
 if [ -n "$bad" ]; then
   echo "pre-commit: these files may hold data or secrets and cannot be committed:"; echo "$bad"; exit 1
 fi
+# The linter looks at the files in the commit (about a second; eslint.config.js), once its packages are there (npm ci).
+if command -v node >/dev/null && [ -x node_modules/.bin/eslint ]; then
+  git diff --cached --name-only --diff-filter=d -z -- '*.js' '*.mjs' '*.cjs' '*.vue' | xargs -0 -r node_modules/.bin/eslint --no-warn-ignored ||
+    { echo "pre-commit: the linter found the mistakes above"; exit 1; }
+fi

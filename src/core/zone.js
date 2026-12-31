@@ -5,7 +5,7 @@
 // date's getTime(), what the server sends and gets) stay the same: only how a moment reads as a day and an hour
 // changes. A new choice starts the app again.
 const KEY = "calendar:zone";
-const RealDate = Date, RealDTF = Intl.DateTimeFormat;
+const RealDTF = Intl.DateTimeFormat;
 const deviceZone = (() => { try { return new RealDTF().resolvedOptions().timeZone || "UTC"; } catch { return "UTC"; } })();
 
 export const zoneChoice = (() => { try { return globalThis.localStorage?.getItem(KEY) || "auto"; } catch { return "auto"; } })();

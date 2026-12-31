@@ -41,7 +41,7 @@ looks: [DESIGN.md](DESIGN.md). Running it while you work: [docs/development.md](
 
 ## Develop and check
 - `docker compose -f docker-compose.dev.yml up -d`: live reload with data of its own (docs/development.md).
-- Once, when the change is done: `npm test` and `npm run build`; for shared or server code also `npm run build:demo` and
+- Once, when the change is done: `npm test` (the linter, then the tests) and `npm run build`; for shared or server code also `npm run build:demo` and
   `npm run build:android`; for visible changes the screen checks.
 - After a pull that changed `package-lock.json`: `npm install`, or the build can't find new packages.
 - Once per clone: `git config core.hooksPath .githooks`.

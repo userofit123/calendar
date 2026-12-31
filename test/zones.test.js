@@ -3,6 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseIcs, upcoming, toMoment, wallOf, resolveZone, WINDOWS_ZONES } from "../server/ics.js";
 import { changeEvent } from "../server/icsEdit.js";
+import { cpuTime } from "./cpuTime.js";
 
 const NY = `BEGIN:STANDARD\r\nDTSTART:16010101T020000\r\nTZOFFSETFROM:-0400\r\nTZOFFSETTO:-0500\r\nRRULE:FREQ=YEARLY;BYDAY=1SU;BYMONTH=11\r\nEND:STANDARD\r\nBEGIN:DAYLIGHT\r\nDTSTART:16010101T020000\r\nTZOFFSETFROM:-0500\r\nTZOFFSETTO:-0400\r\nRRULE:FREQ=YEARLY;BYDAY=2SU;BYMONTH=3\r\nEND:DAYLIGHT\r\n`;
 const file = (zone, rules, start, more = "") => `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTIMEZONE\r\nTZID:${zone}\r\n${rules}END:VTIMEZONE\r\nBEGIN:VEVENT\r\nUID:1\r\nSUMMARY:A\r\nDTSTART;TZID="${zone}":${start}\r\n${more}END:VEVENT\r\nEND:VCALENDAR\r\n`;
@@ -45,9 +46,9 @@ test("described zones made to be slow are read in good time", () => {
   const days = "BYDAY=" + ["SU", "MO", "TU", "WE", "TH", "FR", "SA"].join(",");
   const heavy = `BEGIN:STANDARD\r\nDTSTART:00010101T000000\r\nTZOFFSETFROM:+0100\r\nTZOFFSETTO:+0200\r\nRRULE:FREQ=YEARLY;${days};COUNT=99999999\r\nEND:STANDARD\r\n`.repeat(3);
   const text = `BEGIN:VCALENDAR\r\n${Array.from({ length: 5000 }, (_, i) => `BEGIN:VTIMEZONE\r\nTZID:z${i}\r\n${heavy}END:VTIMEZONE\r\nBEGIN:VEVENT\r\nUID:${i}\r\nDTSTART;TZID=z${i}:20270105T090000\r\nEND:VEVENT\r\n`).join("")}END:VCALENDAR`;
-  const t0 = Date.now();
+  const t0 = cpuTime();
   assert.equal(parseIcs(text).events.length, 5000);
-  assert.ok(Date.now() - t0 < 4000, `${Date.now() - t0} ms`);
+  assert.ok(cpuTime() - t0 < 4000, `${Math.round(cpuTime() - t0)} ms`);
 });
 
 test("Outlook's names for zones are all known", () => {

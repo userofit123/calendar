@@ -1,7 +1,7 @@
 <script setup>
 import { clockNow } from "../../core/today.js";
 import PrioreMark from "./PrioreMark.vue";
-import { hebrewDays, dimmed, dimPast, nowMin } from "../../core/viewPrefs.js";
+import { hebrewDays, dimmed } from "../../core/viewPrefs.js";
 import { hebrewDate } from "../../lib/hebrewDate.js";
 import { isPrioreEvent } from "../../lib/priore.js";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
@@ -213,7 +213,7 @@ function looked() {
 }
 // A phone's day opening or closing (noMore): the room changes before the weeks do, and the page would be clamped to
 // its old end on the way (the weeks then off by a part of one, R). The week at the top is held until the change is over.
-let held = null, heldT = 0;
+let held = null, heldT = 0; // eslint-disable-line vue/no-dupe-keys -- the prop is read as props.held
 watch(() => props.noMore, () => {
   const b = body.value;
   if (!props.scroll || !b || !rowH.value) return;
@@ -346,7 +346,7 @@ function morphStart() {
   if (!both.value || !g || !b) return false;
   if (morphs.length) return true;
   const box = b.getBoundingClientRect(), low = box.top + Math.max(box.height, innerHeight);
-  const rtl = getComputedStyle(g).direction === "rtl", plan = [];
+  const plan = [];
   // (reads first, for every day in sight, then the writes: one layout, not one per day)
   for (const w of b.children) {
     // (a week is no box of its own, calendar.css: its first day says where it is)
@@ -515,7 +515,7 @@ function onKey(e, x) {
     <div class="mg-head" role="row"><span v-for="n in names" :key="n.long" role="columnheader" :aria-label="n.long">{{ n.short }}</span></div>
     <div ref="body" class="mg-body" role="rowgroup" @scroll.passive="onScroll" @wheel="onWheel">
       <div v-for="w in weeks" :key="w[0].d" class="mg-week" role="row">
-      <div v-for="x in w" :key="x.d" v-memo="[x, inMonth(x.d), x.d === today, selected != null && sameDay(x.d, selected), dropOn?.has(x.d), min != null && x.d < min, x.d === tabDay, !both && noMore, both, compact, dots, hebrewDays, dimPast, nowMin, dd.drag.value, canMove]" class="mg-day" role="gridcell" :data-day="x.d" :tabindex="x.d === tabDay ? 0 : -1" :class="{ out: !inMonth(x.d), today: x.d === today, sel: selected != null && sameDay(x.d, selected), drop: dropOn?.has(x.d), off: min != null && x.d < min }"
+      <div v-for="x in w" :key="x.d" class="mg-day" role="gridcell" :data-day="x.d" :tabindex="x.d === tabDay ? 0 : -1" :class="{ out: !inMonth(x.d), today: x.d === today, sel: selected != null && sameDay(x.d, selected), drop: dropOn?.has(x.d), off: min != null && x.d < min }"
         :aria-label="label(x)" :aria-selected="selected != null && sameDay(x.d, selected)" :aria-disabled="min != null && x.d < min ? 'true' : null" @click="cellClick($event, x)" @keydown="onKey($event, x)"
         @pointerdown="holdDay($event, x)" @pointermove="dd.move" @pointerup="dd.up" @pointercancel="dd.cancel">
         <span class="mg-n" :class="{ first: scroll && new Date(x.d).getDate() === 1 }">{{ dayNum(x.d) }}</span>

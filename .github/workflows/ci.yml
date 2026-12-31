@@ -1,6 +1,6 @@
 name: CI
 # Builds everything: the web app, the desktop apps (Linux, Windows, macOS) and the Android app. Runs only when asked
-# for (Actions › CI › Run workflow): Windows and macOS runners use Actions minutes fast. Checks runs on every push.
+# for (Actions › CI › Run workflow), as Checks does: Windows and macOS runners use Actions minutes fast.
 on:
   workflow_dispatch:
 permissions:

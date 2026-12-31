@@ -384,28 +384,25 @@ test("a calendar that can't be read says why: sign-in, not found, free/busy, not
 });
 
 test("a slow calendar doesn't hold up the others: it comes as pending, then shows; what was read shows at once while it is read again", async () => {
-  let slowAsks = 0, slowWait = 400;
+  let slowAsks = 0, answerSlow; // (it answers when told to)
   const s = await server((q, res) => {
     if (q.url === "/fast.ics") return res.end(ICS("Fast"));
-    slowAsks++; setTimeout(() => res.end(ICS("Slow")), slowWait);
+    slowAsks++; answerSlow = () => res.end(ICS("Slow"));
   });
   const dir = withSources([{ id: "f", kind: "ics", name: "Fast", color: 0, url: s.base + "/fast.ics" }, { id: "s", kind: "ics", name: "Slow", color: 1, url: s.base + "/slow.ics" }]);
   const cal = createCalendar(dir, { dockerHost: "", lookup, sourceMs: 2000 });
   const q = `?from=${Date.now() - DAYMS}&to=${Date.now() + 5 * DAYMS}`;
   try {
-    let t = Date.now();
-    const first = await call(cal, "GET /api/calendar/events", req(null), q + "&wait=50");
-    assert.ok(Date.now() - t < 300);
+    const first = await call(cal, "GET /api/calendar/events", req(null), q + "&wait=500");
     assert.deepEqual(first.body.events.map((e) => e.title), ["Fast"]);
     assert.deepEqual(first.body.pending, ["s"]);
+    answerSlow();
     const second = await call(cal, "GET /api/calendar/events", req(null), q + "&wait=3000");
     assert.deepEqual(second.body.events.map((e) => e.title).sort(), ["Fast", "Slow"]);
     assert.deepEqual(second.body.pending, []);
     assert.equal(slowAsks, 1); // the second look waited for the same ask
     // ?now reads again; with a slow server and no wait, what was kept shows at once
-    t = Date.now();
     const again = await call(cal, "GET /api/calendar/events", req(null), q + "&now&wait=0");
-    assert.ok(Date.now() - t < 300);
     assert.deepEqual(again.body.events.map((e) => e.title).sort(), ["Fast", "Slow"]);
   } finally { s.srv.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });

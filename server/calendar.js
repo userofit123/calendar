@@ -16,7 +16,7 @@ import crypto from "node:crypto";
 import { parseIcs, upcoming, faulty, cutText, MAX_TEXT } from "./ics.js";
 import { esc, fold, newEvent, changeEvent, removeEvent, repeatOf, sameText, sameWriting, savedAs, showsChange, REPEATS } from "./icsEdit.js";
 import { guard, body, bodyJson } from "./net.js";
-import { findServices, KINDS } from "./services.js";
+import { findServices } from "./services.js";
 import { probe, listCalendars, sameProvider, calendarObjects, repeatingObjects, wholeCalendar, getObject, putObject, deleteObject } from "./caldav.js";
 import { COUNTRIES, OTHER, suggestCountry } from "./holidays.js";
 import { joinCalendar, splitForImport } from "./icsFile.js";
@@ -140,7 +140,7 @@ const PRI_RANK = { urgent: 0, high: 1, medium: 2, low: 3 };
 
 export function createCalendar(dir, opts = {}) {
   const sourceMs = opts.sourceMs ?? SOURCE_MS, linkMs = opts.linkMs ?? LINK_MS; // tests make them short
-  const net = guard(opts), { check, get } = net, request = opts.request ?? net.request; // (opts.request: a test's own calendar server)
+  const net = guard(opts), { check } = net, request = opts.request ?? net.request; // (opts.request: a test's own calendar server)
   const file = (u) => path.join(dir, u === "me" ? "calendar.json" : `calendar-${u}.json`);
   // CalDAV passwords and Priore keys are kept encrypted in the file (secrets.js), and plain only while in use here.
   const box = secretBox(dir);

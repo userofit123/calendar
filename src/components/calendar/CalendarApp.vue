@@ -19,7 +19,7 @@ import { incoming, understand } from "../../core/incoming.js";
 import { ask } from "../../core/ask.js";
 import EventPanel from "./EventPanel.vue";
 import { phone, landscape } from "../../core/device.js";
-import { theme, isDark } from "../../core/theme.js";
+import { theme } from "../../core/theme.js";
 import { useSheetSwipe } from "../../lib/sheetSwipe.js";
 import { canShift, shiftEvent, shiftedDays } from "../../lib/calendarMove.js";
 import { useDayDrag } from "../../lib/dayDrag.js";
@@ -289,7 +289,7 @@ const pastSaved = computed(() => !!savedCopy.value && (range.value[1] <= savedCo
 // A list put in only when it differs from what is shown: a look that brings back the same (the 2-minute look, coming
 // back to the app, another device's change elsewhere) then draws nothing again (audit 2026-12-19).
 const same = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
-function put(r, v) { if (r === events) v = withDone(v); if (!same(r.value, v)) r.value = v; }
+function put(r, v) { if (r === events) v = withDone(v); if (!same(r.value, v)) r.value = v; } // eslint-disable-line vue/no-ref-as-operand -- which of the lists it is, not what is in it
 // done tasks shown or not (Settings): the days drawn again from what was kept
 watch([showTasks, showDone], () => loadNow(false));
 // done tasks moved to when they were done, or back to their due day: asked again (the kept days were the other way)

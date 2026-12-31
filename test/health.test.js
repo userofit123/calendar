@@ -1,23 +1,20 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
+import { start, tmp } from "./server.js";
 
 // Docker's health check, run as the Dockerfile has it: it follows the server's own HTTPS (TLS_CERT and TLS_KEY).
 const CHECK = /^HEALTHCHECK[^\n]*\\\n\s*CMD (.+)$/m.exec(fs.readFileSync("Dockerfile", "utf8"))[1];
 const healthy = (env) => spawnSync("sh", ["-c", CHECK], { env: { ...process.env, ...env }, timeout: 10_000 }).status === 0;
 
 async function runs(t, extra) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cal-health-"));
+  const dir = tmp(), env = extra(dir);
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const env = { DATA_DIR: path.join(dir, "data"), PORT: String(20000 + Math.floor(Math.random() * 20000)), ...extra(dir) };
-  assert.equal(healthy(env), false, "nothing runs yet");
-  const srv = spawn(process.execPath, ["server/index.js"], { env: { ...process.env, ...env, LISTEN_HOST: "127.0.0.1" }, stdio: "ignore" });
-  t.after(() => srv.kill());
-  for (let i = 0; i < 30; i++) { if (healthy(env)) return; await new Promise((r) => setTimeout(r, 100)); }
-  assert.fail("the check says the running server isn't healthy");
+  assert.equal(healthy({ ...env, PORT: "1" }), false, "nothing runs there");
+  const { port } = await start(t, env, path.join(dir, "data"));
+  assert.equal(healthy({ ...env, PORT: String(port) }), true);
 }
 
 test("the health check passes on a server with plain http", (t) => runs(t, () => ({})));
