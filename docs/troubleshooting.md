@@ -20,11 +20,25 @@ This opens sign-up again. If others can reach the server, first set `CALENDAR_SE
 
 ```sh
 docker compose stop calendar
-sudo rm data/users.json data/sessions.json
+sudo rm -f data/users.json* data/sessions.json*
 docker compose up -d
 ```
 
 Open Calendar and make the account again. Every device needs to sign in again.
+
+**"Calendar can't read its accounts".** The file `data/users.json` is damaged, and so is the copy Calendar keeps of it. Nobody can
+sign in or make an account until you put it right, so that a stranger can't take over your calendars. Put `data/users.json` back
+from a [backup](server.md#the-whole-server), with Calendar stopped. Without a backup, make the account again as above.
+
+**The log says a file is damaged.** Calendar keeps a copy of each settings file beside it (`devices.json.copy`) and goes on with
+that. The damaged one stays in `data` with `.broken-` in its name: delete it once all is well. If the disk is full or failing, sort
+that out first.
+
+**The log says "couldn't save".** The disk is full, or Calendar may not write in `data`. It goes on, but changes can be lost when it
+restarts. Make room, or give user 1000 the folder: `sudo chown -R 1000:1000 data`.
+
+**A calendar's password stopped working after a restart or a move.** The key it was saved with is missing. Put `CALENDAR_SECRET_KEY`
+or `data/secret.key` back and restart, and the saved passwords work again.
 
 **The login proxy's name is ignored.** Check that `TRUSTED_PROXIES` has the address the proxy comes from, and that the account wasn't
 made with a password. The log says which.
@@ -38,6 +52,9 @@ made with a password. The log says which.
 **Reminders don't arrive.** Turn them on under Settings → Notifications on that device and press **Send a test**. In the desktop app,
 turn on **Keep running in the background when the window is closed**. On an iPhone, add Calendar to the Home Screen first and
 open it from there.
+
+If the server can't reach the browser's push service or a calendar, it tries again for 15 minutes. `docker compose logs calendar`
+says why.
 
 **Reminders come late on Android.** Allow "Alarms and reminders" for Calendar in the phone's settings.
 

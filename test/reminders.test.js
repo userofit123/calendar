@@ -167,3 +167,56 @@ test("web push: what earlier versions kept for signed-out devices goes, signed-i
   auth.endSessions("me", (s) => !s.dev);
   assert.deepEqual(left(), ["in"]);
 });
+
+// Reminders sent for one event at 9:00 with a reminder 10 minutes before, a look every minute; what each minute's push
+// service or calendar does is the test's.
+async function minutes({ from = -1, to = 20, dir = tmp(), push = () => 201, look = () => ({}), restart = null }) {
+  const at = Date.UTC(2027, 0, 5, 9), due = at - 10 * 60e3, sent = [], tried = [];
+  let m = from;
+  const event = { uid: "a", src: "s1", title: "Dentist", at, end: at + 3600e3, rid: at, alarms: [10] };
+  const calendar = { events: async () => ({ events: [event], failed: [], pending: [], ...look(m) }) };
+  const fetcher = async () => { tried.push(m); const status = push(m); if (!status) throw new Error("unreachable"); if (status === 201) sent.push(m); return { status }; };
+  const make = () => createReminders(dir, { calendar, fetcher, look: 0 });
+  let r = make();
+  const req = (body) => Object.assign(Readable.from([JSON.stringify(body)]), { headers: {}, user: { id: "me" } });
+  await r["PUT /api/reminders/settings"](req({ daily: { on: false, at: 480 } }), {}, null, () => {});
+  const subscribe = () => r["POST /api/reminders/push"](req({ subscription: browser().sub }), {}, null, () => {});
+  await subscribe();
+  await r.tick(due + (from - 1) * 60e3);
+  const was = console.error; console.error = () => {};
+  try { for (; m <= to; m++) { if (m === restart) { r = make(); await subscribe(); } await r.tick(due + m * 60e3); } } finally { console.error = was; }
+  return { sent, tried };
+}
+test("reminders: one that couldn't be sent, or worked out, is tried again and comes once", async () => {
+  assert.deepEqual((await minutes({})).sent, [0]);
+  assert.deepEqual((await minutes({ push: (m) => (m < 3 ? 503 : 201) })).sent, [3], "the push service was down");
+  assert.deepEqual((await minutes({ push: (m) => (m < 3 ? 0 : 201), restart: 2 })).sent, [3], "no internet, and a restart");
+  assert.deepEqual((await minutes({ restart: 1 })).sent, [0], "a restart right after");
+  assert.deepEqual((await minutes({ look: (m) => (m < 4 ? { events: [], failed: [{ id: "s1", error: "unreachable" }] } : {}) })).sent, [4], "the calendar couldn't be read");
+  assert.deepEqual((await minutes({ look: (m) => (m < 4 ? { events: [], pending: ["s1"] } : {}) })).sent, [4], "it was still being read");
+  assert.deepEqual((await minutes({ look: (m) => (m < 4 ? { failed: [{ id: "s1", error: "timeout", stale: true }] } : {}) })).sent, [0], "what was read before is used");
+  assert.deepEqual((await minutes({ look: (m) => { if (m < 4) throw new Error("no"); return {}; } })).sent, [4]);
+  const never = await minutes({ push: () => 503, to: 40 });
+  assert.equal(never.sent.length, 0);
+  assert.equal(never.tried.at(-1), 14, "given up at 15 minutes late");
+  // an event that is only made after its reminder's time isn't reminded of late
+  assert.deepEqual((await minutes({ look: (m) => (m < 4 ? { events: [] } : {}) })).sent, []);
+});
+
+test("reminders: up to 4 weeks before, looked for that far ahead", async () => {
+  const at = Date.UTC(2027, 1, 20, 9), day = 86400e3, e = { uid: "a", src: "s1", title: "Trip", at, end: at + 3600e3, rid: at, alarms: [14 * 1440, 28 * 1440, 29 * 1440] };
+  const calendar = { events: async (u, from, to) => ({ events: e.at < to && e.end > from ? [e] : [] }) };
+  const r = createReminders(tmp(), { calendar, look: 0 });
+  for (const [days, n] of [[14, 1], [28, 1], [29, 0]]) assert.equal((await r.due("me", at - days * day - 60e3, at - days * day)).length, n, days + " days");
+});
+
+test("reminders: a whole day's come at their clock time also when the clocks change", async () => {
+  const tz = "America/New_York", s = { timed: [], allDay: [-540, 900] };
+  const clock = (ms) => new Date(ms).toLocaleString("sv", { timeZone: tz }).slice(0, 16);
+  for (const [day, before] of [["2027-03-14", "2027-03-13"], ["2027-07-01", "2027-06-30"], ["2027-11-07", "2027-11-06"], ["2027-03-15", "2027-03-14"]])
+    assert.deepEqual(firesOf({ src: "s", uid: "x", allDay: true, day }, s, tz).map((f) => clock(f.at)), [`${day} 09:00`, `${before} 09:00`]);
+  const events = ["2027-03-14", "2027-11-07"].map((day) => ({ uid: day, src: "s", title: "On", allDay: true, day, endDay: day.slice(0, 8) + String(Number(day.slice(8)) + 1).padStart(2, "0"), at: Date.parse(day), alarms: [] }));
+  const r = createReminders(tmp(), { calendar: { events: async () => ({ events }) }, look: 0 });
+  await r["PUT /api/reminders/settings"](Object.assign(Readable.from([JSON.stringify({ tz })]), { headers: {}, user: { id: "me" } }), {}, null, () => {});
+  for (const { day } of events) assert.deepEqual((await r.due("me", Date.parse(day), Date.parse(day) + 86400e3)).map((x) => clock(x.at)), [`${day} 08:00`]);
+});

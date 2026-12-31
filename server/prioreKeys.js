@@ -2,11 +2,11 @@
 // again for another calendar. Several Priore accounts are fine; each key is one entry.
 // The keys stay in priore-keys.json / priore-keys-<user>.json (mode 600); the browser only gets an id and a name:
 // the account and the key's own name, as Priore's GET /me tells them.
-import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { guard } from "./net.js";
 import { secretBox } from "./secrets.js";
+import { savedFile } from "./saved.js";
 
 const PRIORE = "https://app.priore.app";
 export const prioreBase = (url) => (!url || /^https:\/\/(www\.)?priore\.app\/?$/i.test(url) ? PRIORE : String(url).replace(/\/+$/, ""));
@@ -16,32 +16,37 @@ export function createPrioreKeys(dir, opts = {}) {
   const { request } = guard(opts);
   const box = secretBox(dir); // the keys are kept encrypted in the file (secrets.js)
   const time = opts.time ?? 8000;
-  const file = (u) => path.join(dir, u === "me" ? "priore-keys.json" : `priore-keys-${u}.json`);
+  const files = new Map();
+  const file = (u) => files.get(u) ?? files.set(u, savedFile(path.join(dir, u === "me" ? "priore-keys.json" : `priore-keys-${u}.json`), { ok: (v) => Array.isArray(v?.keys) })).get(u);
+  // A key saved with a secret key that isn't here now (secrets.js): kept as it is, but it can't be used.
+  const locked = (k) => !!box.locked?.(k);
   const idOf = (url, key) => crypto.createHash("sha256").update(`${prioreBase(url)}\n${key}`).digest("hex").slice(0, 16);
   // { keys: [...], seeded }: the first read also takes in the keys already in the person's calendars
   // (from before keys were kept here); a key forgotten later isn't brought back from them.
   function read(u) {
-    let f = null;
-    try { f = JSON.parse(fs.readFileSync(file(u), "utf8")); } catch {}
-    const list = (Array.isArray(f?.keys) ? f.keys : []).map((k) => ({ ...k, key: box.open(k.key) })).filter((k) => k.key);
-    if (!f?.seeded) {
-      for (const x of opts.collect?.(u) ?? []) if (x?.key && !list.some((k) => k.id === idOf(x.url, x.key))) list.push(entry(x.url, x.key));
-      write(u, list);
+    const f = file(u).read();
+    const list = (f?.keys ?? []).map((k) => ({ ...k, key: box.open(k.key) })).filter((k) => k.key);
+    if (!f?.seeded && !file(u).trouble) {
+      const inUse = opts.collect?.(u) ?? [];
+      if (inUse.some((x) => locked(x?.key))) return list; // (taken in once they can be opened)
+      for (const x of inUse) if (x?.key && !list.some((k) => k.id === idOf(x.url, x.key))) list.push(entry(x.url, x.key));
+      file(u).tryWrite(sealed(list));
     }
     return list;
   }
-  function write(u, keys) { fs.writeFileSync(file(u) + ".tmp", JSON.stringify({ keys: keys.map((k) => ({ ...k, key: box.seal(k.key) })), seeded: true }), { mode: 0o600 }); fs.renameSync(file(u) + ".tmp", file(u)); }
+  const sealed = (keys) => ({ keys: keys.map((k) => ({ ...k, key: box.seal(k.key) })), seeded: true });
+  const write = (u, keys) => file(u).write(sealed(keys));
   const entry = (url, key) => ({ id: idOf(url, key), url: prioreBase(url), key, at: Date.now() });
 
   // Keep a key (when it's new). Returns its id.
   function remember(u, url, key) {
-    if (!key) return null;
+    if (!key || locked(key)) return null;
     const list = read(u), id = idOf(url, key);
-    if (!list.some((k) => k.id === id)) { list.push(entry(url, key)); write(u, list); }
+    if (!list.some((k) => k.id === id && !locked(k.key))) write(u, [...list.filter((k) => k.id !== id), entry(url, key)]);
     return id;
   }
   // { url, key } of a kept key, or null.
-  function resolve(u, id) { const k = read(u).find((x) => x.id === String(id ?? "")); return k ? { url: k.url, key: k.key } : null; }
+  function resolve(u, id) { const k = read(u).find((x) => x.id === String(id ?? "") && !locked(x.key)); return k ? { url: k.url, key: k.key } : null; }
 
   // Who a key belongs to (GET /me), kept 10 minutes: { account, keyName, person } or { error }.
   const told = new Map();
@@ -69,7 +74,7 @@ export function createPrioreKeys(dir, opts = {}) {
     "GET /api/priore/keys": async (req, res, url, send) => {
       const list = read(req.user.id);
       const used = opts.usedBy?.(req.user.id) ?? new Map();
-      send(res, 200, { keys: await Promise.all(list.map(async (k) => ({ id: k.id, host: host(k.url), ...(await whose(k.url, k.key)), used: used.get(k.id) ?? [] }))) });
+      send(res, 200, { keys: await Promise.all(list.map(async (k) => ({ id: k.id, host: host(k.url), ...(locked(k.key) ? { error: "locked" } : await whose(k.url, k.key)), used: used.get(k.id) ?? [] }))) });
     },
     // Forget a kept key. What uses it keeps working (each keeps its own copy).
     "DELETE /api/priore/keys": (req, res, url, send) => {

@@ -5,8 +5,8 @@
 // one an admin pastes in Settings (a fine-grained token that can only read the repository's contents). It is kept on
 // the server (release.json, mode 600), only ever sent to api.github.com, and never sent back: the browser only hears
 // whether one is set.
-import fs from "node:fs";
 import path from "node:path";
+import { savedFile, isObject } from "./saved.js";
 import { bodyJson, safeFetch } from "./net.js";
 
 export const REPO = "userofit123/calendar";
@@ -30,9 +30,8 @@ export function parseRelease(rel) {
 }
 
 export function createRelease(dir, { current, fetcher = safeFetch, isAdmin = () => false } = {}) {
-  const file = path.join(dir, "release.json");
-  let saved = {};
-  try { saved = JSON.parse(fs.readFileSync(file, "utf8")) ?? {}; } catch {}
+  const file = savedFile(path.join(dir, "release.json"), { ok: isObject });
+  let saved = file.read() ?? {};
   const token = () => process.env.RELEASE_TOKEN || saved.token || null;
   let last = { at: 0, value: null, error: null }, asking = null;
 
@@ -66,9 +65,8 @@ export function createRelease(dir, { current, fetcher = safeFetch, isAdmin = () 
       const b = await bodyJson(req, 4000);
       const t = String(b?.token ?? "").trim();
       if (t && !/^[A-Za-z0-9_]{20,255}$/.test(t)) return send(res, 400, { error: "bad-request" });
-      saved = t ? { token: t } : {};
-      fs.writeFileSync(file + ".tmp", JSON.stringify(saved), { mode: 0o600 });
-      fs.renameSync(file + ".tmp", file);
+      const next = t ? { token: t } : {};
+      file.write(next); saved = next;
       last = { at: 0, value: null, error: null };
       const l = await look(true);
       send(res, 200, { ok: true, latest: l.value?.latest ?? null, error: l.error });

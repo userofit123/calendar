@@ -8,6 +8,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { promisify } from "node:util";
 import { bodyJson } from "./net.js";
+import { savedFile, isObject } from "./saved.js";
 
 const DAY = 86_400_000;
 const KEEP = 90 * DAY; // a device stays signed in this long after it was last used
@@ -55,22 +56,29 @@ export function hostList(spec) {
   };
 }
 
+// The accounts. Damaged and without a good copy, the file stays where it is and nobody can make an account: whoever came
+// first would otherwise become the owner of the calendars kept here.
+const accountsFile = (dir) => savedFile(path.join(dir, "users.json"), {
+  ok: (v) => Array.isArray(v) && v.every((u) => typeof u?.id === "string" && typeof u.name === "string"), keep: true, help: ACCOUNTS_HELP,
+});
+export const ACCOUNTS_HELP = "Until this is put right, nobody can sign in or make an account. Stop Calendar, put users.json in its data folder back from a backup, and start it again. " +
+  "Without a backup, remove users.json and users.json.copy there and make your account again: your calendars stay. If others can reach this server, set CALENDAR_SETUP_CODE first.";
+
 // For the desktop app's local account (desktop/local-server.js), only while its server isn't running: makes sure
 // the person named (or else the first admin with a password) has this password, setting it when it doesn't match.
 // Returns that person's name, or null when there is nobody yet (the server's setup makes them).
 export async function ensurePassword(dir, name, password) {
-  const f = path.join(dir, "users.json");
-  let users;
-  try { users = JSON.parse(fs.readFileSync(f, "utf8")); } catch { return null; }
-  if (!Array.isArray(users)) return null;
+  const file = accountsFile(dir), users = file.read();
+  // (nobody else can reach this account, and the app makes it again with a code only it knows)
+  if (file.trouble) file.setAside();
+  if (!users) return null;
   const u = users.find((x) => x.hash && sameName(x.name, name)) ?? users.find((x) => x.hash && x.id === "me") ?? users.find((x) => x.hash && x.admin);
   if (!u) return null;
   const a = Buffer.from(await hashOf(password, u.salt), "hex"), b = Buffer.from(u.hash, "hex");
   if (a.length === b.length && crypto.timingSafeEqual(a, b)) return u.name;
   u.salt = crypto.randomBytes(16).toString("hex");
   u.hash = await hashOf(password, u.salt);
-  fs.writeFileSync(f + ".tmp", JSON.stringify(users, null, 1), { mode: 0o600 });
-  fs.renameSync(f + ".tmp", f);
+  file.write(users);
   return u.name;
 }
 
@@ -80,10 +88,9 @@ export function createAuth(dir, {
   setupCode = process.env.CALENDAR_SETUP_CODE, allowedHosts = process.env.ALLOWED_HOSTS,
 } = {}) {
   const file = (n) => path.join(dir, n);
-  const read = (n, def) => { try { return JSON.parse(fs.readFileSync(file(n), "utf8")); } catch { return def; } };
-  // Only the server's own user can read these (passwords' hashes, sessions, keys).
-  const write = (n, v) => { fs.writeFileSync(file(n) + ".tmp", JSON.stringify(v, null, 1), { mode: 0o600 }); fs.renameSync(file(n) + ".tmp", file(n)); };
-  let users = read("users.json", []);
+  const accounts = accountsFile(dir), signIns = savedFile(file("sessions.json"), { ok: (v) => isObject(v) && Object.values(v).every(isObject) });
+  let users = accounts.read() ?? [];
+  const damaged = () => mode !== "off" && !!accounts.trouble;
   // Calendar is for one person: the account made first (id "me"; from an older data folder, the first admin).
   // Nobody else can sign in, and there is no way to add anyone.
   const owner = () => users.find((x) => x.id === "me") ?? users.find((x) => x.admin) ?? null;
@@ -91,10 +98,10 @@ export function createAuth(dir, {
   // Sessions are kept by their token's fingerprint (sha256), never the token itself: a copy of sessions.json
   // can't be used to sign in. Tokens kept by older versions are changed over on start.
   const sha = (t) => crypto.createHash("sha256").update(String(t)).digest("hex");
-  let sessions = read("sessions.json", {});
+  let sessions = signIns.read() ?? {};
   if (Object.keys(sessions).some((k) => !/^[a-f0-9]{64}$/.test(k))) {
     sessions = Object.fromEntries(Object.entries(sessions).map(([k, v]) => [/^[a-f0-9]{64}$/.test(k) ? k : sha(k), v]));
-    write("sessions.json", sessions);
+    signIns.tryWrite(sessions);
   }
 
   const off = mode === "off";
@@ -122,19 +129,22 @@ export function createAuth(dir, {
 
   // Every way a sign-in ends comes through here (signing out, a new password, Settings > Devices, not used for long), so
   // what belongs to it ends too: whoever listens (onEnd) hears which ones ended, and the device or "all" when the
-  // person signed out there or everywhere. Returns how many ended.
+  // person signed out there or everywhere. Returns how many ended. They end at once also when that can't be saved, but
+  // then a restart would bring them back, so whoever asked for it hears that (quiet: nobody asked).
   const enders = [];
-  function end(uid, pick, { dev = null, all = false } = {}) {
+  function end(uid, pick, { dev = null, all = false, quiet = false } = {}) {
     const keys = Object.entries(sessions).filter(([key, s]) => s.user === uid && pick(key, s)).map(([key]) => key);
     for (const key of keys) delete sessions[key];
-    if (keys.length) write("sessions.json", sessions);
+    const kept = !keys.length || signIns.tryWrite(sessions);
     if (keys.length || dev || all) for (const fn of enders) fn(uid, { keys, dev, all });
+    if (!kept && !quiet) throw Object.assign(new Error("sessions.json couldn't be saved"), { notSaved: true });
     return keys.length;
   }
 
-  // Old sessions and old counts are forgotten, so neither grows forever.
+  // Old sessions and old counts are forgotten, so neither grows forever. What couldn't be saved before is tried again.
   function prune() {
-    for (const uid of new Set(Object.values(sessions).map((s) => s.user))) end(uid, (key, s) => Date.now() - s.at > KEEP);
+    for (const uid of new Set(Object.values(sessions).map((s) => s.user))) end(uid, (key, s) => Date.now() - s.at > KEEP, { quiet: true });
+    if (signIns.behind) signIns.tryWrite(sessions);
     for (const [k, t] of tries) if (Date.now() - t.at >= t.win) tries.delete(k);
   }
   prune();
@@ -148,7 +158,7 @@ export function createAuth(dir, {
   function newSession(u, req) {
     const token = crypto.randomBytes(32).toString("base64url");
     sessions[sha(token)] = { user: u.id, at: Date.now(), made: Date.now(), device: String(req.headers["user-agent"] ?? "").slice(0, 160), dev: devOf(req) };
-    write("sessions.json", sessions);
+    signIns.tryWrite(sessions); // (not saved: signed in until the server restarts)
     return token;
   }
   // The token goes in the Authorization header. Only the live connection and wallpaper pictures can't send
@@ -167,7 +177,7 @@ export function createAuth(dir, {
     if (u && !u.proxy) { if (!clashed.has(u.id)) clashed.add(u.id) && warn(`Calendar: the login service says "${name}", but that is a password account here, so it isn't used.`); return null; }
     if (!u) {
       u = { id: "me", name, admin: true, proxy: true };
-      users.push(u); write("users.json", users);
+      accounts.write([...users, u]); users.push(u);
       code = null; fs.rmSync(codeFile, { force: true }); // the account is made: no setup code any more
       log({ user: u.name, what: "Signed in for the first time through the login service" });
     }
@@ -189,6 +199,7 @@ export function createAuth(dir, {
   // service), "password" (this device signed in) or "off" (sign-in is off).
   function who(req, url) {
     if (off) return ME;
+    if (damaged()) return null;
     if (header && fromProxy(req)) {
       const name = req.headers[header.toLowerCase()];
       const u = name && proxyUser(name);
@@ -201,7 +212,7 @@ export function createAuth(dir, {
     if (!u || u.id !== s.user) return null;
     // (a sign-in from before devices had ids learns its device's id the first time that device asks for something)
     const d = devOf(req);
-    if (Date.now() - s.at > DAY || (d && s.dev !== d)) { s.at = Date.now(); if (d) s.dev = d; write("sessions.json", sessions); }
+    if (Date.now() - s.at > DAY || (d && s.dev !== d)) { s.at = Date.now(); if (d) s.dev = d; signIns.tryWrite(sessions); }
     return { ...pub(u), via: "password", session: sha(t) };
   }
 
@@ -211,6 +222,7 @@ export function createAuth(dir, {
   function signedIn(uid, { session, dev }) {
     const o = owner();
     if (off || (header && (!o || o.proxy))) return true;
+    if (accounts.trouble || signIns.trouble) return true; // (not known now: nothing is thrown away)
     if (o?.id !== uid) return false;
     return Object.entries(sessions).some(([key, s]) => s.user === uid && Date.now() - s.at <= KEEP && (session ? key === session : (s.dev ?? null) === (dev ?? null)));
   }
@@ -249,7 +261,7 @@ export function createAuth(dir, {
   const codeFile = file("setup-code.txt");
   try { fs.rmSync(codeFile, { force: true }); } catch {} // left by older versions, which always made a code
   let code = !off && !users.length ? String(setupCode ?? "").trim() || null : null;
-  if (!off && !users.length) say(code ? "Calendar: no account yet. The first account needs the setup code from CALENDAR_SETUP_CODE." : "Calendar: no account yet. Open Calendar to make yours.");
+  if (!off && !users.length && !damaged()) say(code ? "Calendar: no account yet. The first account needs the setup code from CALENDAR_SETUP_CODE." : "Calendar: no account yet. Open Calendar to make yours.");
   // Dashes, spaces and small letters don't matter when it's typed.
   const norm = (c) => Buffer.from(String(c ?? "").toUpperCase().replace(/[^A-Z0-9]/g, ""));
   const codeOk = (c) => { if (!code) return true; const a = norm(c), b = norm(code); return a.length === b.length && crypto.timingSafeEqual(a, b); };
@@ -273,10 +285,11 @@ export function createAuth(dir, {
     // What the sign-in screen needs to know. Open to everyone.
     "GET /api/auth/status": (req, res, url, send) => {
       const user = who(req, url);
-      send(res, 200, { mode: off ? "off" : "on", setup: !off && !users.length, code: !off && !users.length && !!code, user: user && { ...pub(user), via: user.via }, via: user?.via ?? null });
+      send(res, 200, { mode: off ? "off" : "on", setup: !off && !users.length && !damaged(), code: !off && !users.length && !!code, user: user && { ...pub(user), via: user.via }, via: user?.via ?? null });
     },
     // The very first account (only while there is none). Two people trying at once: only the first one wins.
     "POST /api/auth/setup": async (req, res, url, send) => {
+      if (damaged()) return send(res, 503, { error: "accounts-damaged" });
       if (off || users.length || settingUp) return send(res, 409, { error: "already-set-up" });
       const ip = ipOf(req);
       if (blocked("ip:" + ip)) return send(res, 429, { error: "wait" });
@@ -295,7 +308,7 @@ export function createAuth(dir, {
         const salt = crypto.randomBytes(16).toString("hex");
         const u = { id: "me", name: b.name.trim(), salt, hash: await hashOf(b.password, salt), admin: true };
         if (users.length) return send(res, 409, { error: "already-set-up" }); // a login-service account came first
-        users.push(u); write("users.json", users);
+        accounts.write([...users, u]); users.push(u);
         code = null; fs.rmSync(codeFile, { force: true });
         log({ user: u.name, what: "Created the first account" });
         send(res, 200, { token: newSession(u, req), user: pub(u) });
@@ -344,8 +357,9 @@ export function createAuth(dir, {
         unfail(key);
         if (!goodPw(b.password)) return send(res, 400, { error: "weak" });
         const salt = crypto.randomBytes(16).toString("hex");
-        me.hash = await hashOf(b.password, salt); me.salt = salt;
-        write("users.json", users);
+        const next = { ...me, salt, hash: await hashOf(b.password, salt) };
+        accounts.write(users.map((x) => (x === me ? next : x)));
+        Object.assign(me, next);
         const mine = sha(tokenOf(req, url));
         end(me.id, (key) => key !== mine);
         log({ user: me.name, what: "Changed their password" });
@@ -355,6 +369,8 @@ export function createAuth(dir, {
   };
   return {
     routes, who, off, ipOf, setupCode: () => code, devOf, signedIn, refusedHost, fromProxy,
+    // The accounts file is damaged and has no good copy: nobody can be let in (index.js says so).
+    damaged,
     // fn(person, { keys (the ended sign-ins), dev, all }), each time sign-ins end.
     onEnd: (fn) => { enders.push(fn); },
     // A person's sign-ins, for Settings > Devices: { key (the token's fingerprint, never the token), made, at, ua, dev }.

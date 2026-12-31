@@ -5,8 +5,9 @@
 // Messages go only to the push services browsers use (a subscription names its address, and that address comes
 // from the browser, so anything else is refused).
 import crypto from "node:crypto";
-import fs from "node:fs";
 import path from "node:path";
+import { complain } from "./log.js";
+import { savedFile } from "./saved.js";
 
 const b64u = (b) => Buffer.from(b).toString("base64url");
 const unb64u = (s) => Buffer.from(String(s), "base64url");
@@ -22,20 +23,17 @@ export function endpointOk(endpoint) {
   } catch { return false; }
 }
 
-// This server's key pair, made the first time.
+// This server's key pair, made the first time. keep(): saves a new pair that couldn't be saved yet (a full disk), or
+// throws; asked before a browser is remembered, since its subscription only works with this pair.
 export function loadKeys(dir) {
-  const file = path.join(dir, "push-key.json");
-  try {
-    const k = JSON.parse(fs.readFileSync(file, "utf8"));
-    const priv = crypto.createPrivateKey({ key: k.jwk, format: "jwk" });
-    return { priv, pub: unb64u(k.pub) };
-  } catch {}
+  const opened = (k) => ({ priv: crypto.createPrivateKey({ key: k.jwk, format: "jwk" }), pub: unb64u(k.pub) });
+  const file = savedFile(path.join(dir, "push-key.json"), { ok: (k) => opened(k).pub.length === 65 });
+  const kept = file.read();
+  if (kept) return { ...opened(kept), keep() {} };
   const { privateKey, publicKey } = crypto.generateKeyPairSync("ec", { namedCurve: "P-256" });
-  const pub = rawPublic(publicKey);
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(file + ".tmp", JSON.stringify({ jwk: privateKey.export({ format: "jwk" }), pub: b64u(pub) }), { mode: 0o600 });
-  fs.renameSync(file + ".tmp", file);
-  return { priv: privateKey, pub };
+  const pub = rawPublic(publicKey), made = { jwk: privateKey.export({ format: "jwk" }), pub: b64u(pub) };
+  file.tryWrite(made);
+  return { priv: privateKey, pub, keep() { if (file.behind) file.write(made); } };
 }
 // A public key as the 65 bytes browsers want (04 x y).
 function rawPublic(key) {
@@ -72,17 +70,24 @@ export function encrypt(payload, sub, { salt = crypto.randomBytes(16), local = c
 }
 
 // Send one message. fetcher: the server's network guard (net.js). Resolves to "ok", "gone" (the browser dropped the
-// subscription: forget it) or "failed".
-export async function sendPush(fetcher, keys, sub, data, { subject, ttl = 3600, urgency = "high" } = {}) {
+// subscription: forget it) or "failed" (the log says why). topic: a message sent again takes the place of the first one
+// at the push service, so it can't come twice.
+export async function sendPush(fetcher, keys, sub, data, { subject, ttl = 3600, urgency = "high", topic } = {}) {
   if (!endpointOk(sub?.endpoint)) return "gone";
   try {
     const r = await fetcher(sub.endpoint, {
       method: "POST", hops: 0, publicOnly: true, max: 20_000, time: 15_000,
-      headers: { ttl: String(ttl), urgency, "content-encoding": "aes128gcm", "content-type": "application/octet-stream",
+      headers: { ttl: String(ttl), urgency, ...(topic ? { topic } : {}), "content-encoding": "aes128gcm", "content-type": "application/octet-stream",
         authorization: vapidHeader(keys, sub.endpoint, subject) },
       body: encrypt(JSON.stringify(data), sub),
     });
     if (r.status === 404 || r.status === 410) return "gone";
-    return r.status >= 200 && r.status < 300 ? "ok" : "failed";
-  } catch { return "failed"; }
+    if (r.status >= 200 && r.status < 300) return "ok";
+    throw new Error(`it answered ${r.status}`);
+  } catch (e) {
+    // (only the push service's name: the rest of the address is the browser's own)
+    const { host } = new URL(sub.endpoint);
+    complain(`push:${host}:${e.message}`, `Calendar: a notification couldn't be handed to ${host}: ${e.message}`);
+    return "failed";
+  }
 }

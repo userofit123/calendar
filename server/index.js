@@ -7,13 +7,15 @@ import crypto from "node:crypto";
 import zlib from "node:zlib";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { createAuth } from "./auth.js";
+import { createAuth, ACCOUNTS_HELP } from "./auth.js";
 import { createCalendar } from "./calendar.js";
 import { createPrioreKeys } from "./prioreKeys.js";
 import { createReminders } from "./reminders.js";
 import { createDevices } from "./devices.js";
 import { createRelease } from "./release.js";
 import { createGeo } from "./geo.js";
+import { complain } from "./log.js";
+import { writeWhole } from "./saved.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT ?? 8080);
@@ -149,7 +151,7 @@ const routes = {
     const name = crypto.createHash("sha1").update(buf).digest("hex").slice(0, 20) + "." + kind;
     const dir = path.join(DATA, "wallpapers");
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, name), buf);
+    writeWhole(path.join(dir, name), buf);
     send(res, 200, { photo: "server:" + name });
     try {
       const old = fs.readdirSync(dir).map((f) => [f, fs.statSync(path.join(dir, f)).mtimeMs]).sort((a, b) => b[1] - a[1]).slice(40);
@@ -188,12 +190,14 @@ const server = (TLS ? (h) => https.createServer({ ...TLS, minVersion: "TLSv1.2" 
   answer(req, res).catch(wrong);
 });
 // What went wrong is said in the log, with where in the code, except when it was the asker's doing: too much sent, or
-// gone before the end. (The path only: the rest of an address can carry a key.)
+// gone before the end. (The path only: the rest of an address can carry a key.) The asker hears only that it failed, or
+// that it couldn't be saved.
 function failed(req, res, e) {
   const big = e?.status === 413;
-  if (!big && !(req.destroyed && e?.code === "ECONNRESET")) console.error(`Calendar: ${req.method} ${String(req.url).split("?")[0].slice(0, 200)} failed:`, e);
+  const what = `${req.method} ${String(req.url).split("?")[0].slice(0, 200)}`;
+  if (!big && !(req.destroyed && e?.code === "ECONNRESET")) complain(`${what} ${e?.message}`, `Calendar: ${what} failed:`, e);
   if (res.headersSent) return res.destroy();
-  send(res, big ? 413 : 503, big ? { error: "too-big" } : { error: "failed", detail: e?.message });
+  send(res, big ? 413 : 503, { error: big ? "too-big" : e?.notSaved ? "not-saved" : "failed" });
 }
 let toldOrigin = false; // said once in the log, not on every request
 async function answer(req, res) {
@@ -207,6 +211,12 @@ async function answer(req, res) {
     res.writeHead(403, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" });
     return res.end(`Calendar doesn't answer to the name ${refused}.\n\nSign-in is off here, so Calendar only answers to its IP address, home network names and the names in its settings. ` +
       `If this is your server, add this to its settings and start it again:\n\n    ALLOWED_HOSTS=${refused}\n`);
+  }
+  // The accounts can't be read: said to whoever opens Calendar. (Not "signed out": devices would forget their sign-in.)
+  if (auth.damaged() && key !== "POST /api/calendar/feed") {
+    if (inApi) return send(res, 503, { error: "accounts-damaged" });
+    res.writeHead(503, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" });
+    return res.end(`Calendar can't read its accounts: the file users.json is damaged.\n\n${ACCOUNTS_HELP}\n`);
   }
   // Everything needs a signed-in person, except signing in itself, and apps sending events with their key.
   if (inApi) req.user = auth.who(req, url);

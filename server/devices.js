@@ -4,9 +4,9 @@
 // A device is the page's own id (src/core/server.js deviceId, sent as X-Calendar-Device). The page tells what it is
 // (POST /api/devices/me); the server notes when it was last used. Kept in devices.json, by person and device.
 // Nothing here names the person: a device's name is what the device says it is (or what they called it).
-import fs from "node:fs";
 import path from "node:path";
 import { bodyJson } from "./net.js";
+import { savedFile, isObject } from "./saved.js";
 
 const SAVE_EVERY = 10 * 60_000; // a device's last use is written at most this often (it's kept in memory meanwhile)
 const FORGET = 120 * 86_400_000; // a device not used in this long is dropped from the list (sign-in off)
@@ -15,13 +15,12 @@ const PLATFORMS = ["android", "ios", "windows", "mac", "linux", "chromeos", "oth
 
 // auth: the sign-in side (auth.js): sessionsOf, endSessions, devOf, off. reminders: forgetDevice and summary.
 export function createDevices(dir, { auth, reminders }) {
-  const file = path.join(dir, "devices.json");
-  let state;
-  try { state = JSON.parse(fs.readFileSync(file, "utf8")); if (typeof state?.users !== "object") throw 0; } catch { state = { users: {} }; }
+  const file = savedFile(path.join(dir, "devices.json"), { ok: (v) => isObject(v?.users) && Object.values(v.users).every((d) => isObject(d) && Object.values(d).every(isObject)) });
+  const state = file.read() ?? { users: {} };
   // By ids that devices choose: without a prototype, so "constructor" or "__proto__" is only ever a device's id.
   for (const [u, devs] of Object.entries(state.users)) state.users[u] = Object.assign(Object.create(null), devs);
   let saved = Date.now();
-  const save = () => { fs.writeFileSync(file + ".tmp", JSON.stringify(state), { mode: 0o600 }); fs.renameSync(file + ".tmp", file); saved = Date.now(); };
+  const save = () => { file.write(state); saved = Date.now(); };
   const mine = (u) => (state.users[u] ??= Object.create(null));
 
   // Every request that comes with a device's id: when it was last used (written now and then, not every time).
@@ -31,7 +30,7 @@ export function createDevices(dir, { auth, reminders }) {
     const me = mine(u), dev = (me[d] ??= { made: Date.now() });
     const was = dev.seen;
     dev.seen = Date.now();
-    if (!was || Date.now() - saved > SAVE_EVERY) save();
+    if (!was || Date.now() - saved > SAVE_EVERY) { file.tryWrite(state); saved = Date.now(); }
   }
 
   // What a browser's own description says it is, for a sign-in from before devices told the server themselves.

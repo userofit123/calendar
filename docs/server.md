@@ -190,7 +190,7 @@ docker compose up -d --build
 
 - **Keep the copy private.** It holds your account, your sign-ins and the addresses of your calendars.
 - **Saved passwords** (CalDAV passwords and Priore keys) are encrypted with `data/secret.key`, or with `CALENDAR_SECRET_KEY`
-  if you set it. Without that key you have to type them again. A `CALENDAR_SECRET_KEY` isn't in `data`: copy the file you
+  if you set it. Without that key they can't be used, but they stay saved and work again once it is back. A `CALENDAR_SECRET_KEY` isn't in `data`: copy the file you
   keep it in too, such as `docker-compose.override.yml`.
 - **Events in CalDAV calendars** live on your CalDAV server. Back that up too.
 

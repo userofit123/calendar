@@ -4,21 +4,25 @@
 // - GET /api/reminders: the ones going off between two times, for the apps to set alarms by (the page while it is
 //   open, the desktop app, the Android app while closed).
 // - Web Push: each browser or installed web app that turned them on gets them from here, also while it is closed.
-//   The server looks every minute for the ones that went off since its last look.
-// Kept in reminders.json: each person's settings, their browsers' push subscriptions, and the time of the last look.
-import fs from "node:fs";
+//   The server looks every minute for the ones that went off since its last look. One that couldn't be sent, or whose
+//   calendar couldn't be read, is tried again every minute until it is 15 minutes late.
+// Kept in reminders.json: each person's settings, their browsers' push subscriptions (each with the reminders it got
+// lately, so none comes twice, and the ones still to be sent), and the time of the last look.
 import path from "node:path";
 import crypto from "node:crypto";
 import { bodyJson, safeFetch } from "./net.js";
 import { toMoment } from "./ics.js";
 import { loadKeys, sendPush, endpointOk } from "./webpush.js";
+import { savedFile, isObject } from "./saved.js";
+import { complain } from "./log.js";
 
 export const TIMED_DEFAULT = [10];
 export const DAY_DEFAULT = [900]; // the day before at 9:00
 export const DAILY_DEFAULT = { on: true, at: 480 }; // the day's summary, at 8:00 on the device's clock
-const MAX_LEAD = 7 * 1440; // minutes: a reminder at most a week before
-const LOOK_MS = 60_000, LATE_MS = 15 * 60_000; // looked for every minute; one found more than 15 minutes late is dropped
+const MAX_LEAD = 4 * 7 * 1440; // minutes: a reminder at most 4 weeks before, as an event can have (calendar.js)
+const LOOK_MS = 60_000, LATE_MS = 15 * 60_000; // looked for every minute; one more than 15 minutes late is dropped
 const DAY = 86400_000;
+const AHEAD = MAX_LEAD * 60_000 + DAY; // how far ahead an event can be whose reminder goes off now (whole days: a day more)
 const ZONE = /^[A-Za-z]+(?:\/[A-Za-z0-9_+-]+){0,2}$/;
 
 const minutesList = (v, max = 5) => Array.isArray(v) && v.length <= max && v.every((m) => Number.isInteger(m) && m >= -1440 && m <= MAX_LEAD)
@@ -36,20 +40,20 @@ const dailyOk = (v) => v && typeof v === "object" && typeof v.on === "boolean" &
 export function firesOf(e, settings, tz) {
   const own = Array.isArray(e.alarms), cal = settings.cals?.[e.src] ?? {};
   const list = own ? e.alarms : e.allDay ? cal.allDay ?? settings.allDay : cal.timed ?? settings.timed;
-  let start = e.at;
-  if (e.allDay && e.day) { const [y, m, d] = e.day.split("-").map(Number); start = toMoment(y, m - 1, d, 0, 0, 0, tz || "UTC"); }
+  // A whole day's are clock times ("9:00 that day"), also on a day the clocks change.
+  const [y, m, d] = e.allDay && e.day ? e.day.split("-").map(Number) : [];
+  const before = (min) => (y ? toMoment(y, m - 1, d, 0, -min, 0, tz || "UTC") : e.at - min * 60_000), start = before(0);
   return list.filter((min) => min <= MAX_LEAD).map((min) => ({
     id: crypto.createHash("sha256").update(`${e.src}|${e.uid}|${e.rid ?? e.at}|${min}`).digest("base64url").slice(0, 22),
-    at: start - min * 60_000, start, min,
+    at: before(min), start, min,
   }));
 }
 
 export function createReminders(dir, { calendar, subject = process.env.PUSH_SUBJECT || "https://github.com/userofit123/calendar", fetcher = safeFetch, look = LOOK_MS,
   signedIn = () => true } = {}) { // signedIn (auth.js): whether a browser's subscription still belongs to a sign-in
-  const file = path.join(dir, "reminders.json");
-  let state;
-  try { state = JSON.parse(fs.readFileSync(file, "utf8")); if (typeof state?.users !== "object") throw 0; } catch { state = { users: {} }; }
-  const save = () => { fs.writeFileSync(file + ".tmp", JSON.stringify(state), { mode: 0o600 }); fs.renameSync(file + ".tmp", file); };
+  const file = savedFile(path.join(dir, "reminders.json"), { ok: (v) => isObject(v?.users) && Object.values(v.users).every((u) => isObject(u) && (u.subs === undefined || Array.isArray(u.subs))) });
+  const state = file.read() ?? { users: {} };
+  const save = () => file.write(state), trySave = () => file.tryWrite(state);
   const keys = loadKeys(dir);
   const userOf = (u) => (state.users[u] ??= { settings: { timed: TIMED_DEFAULT, allDay: DAY_DEFAULT, off: [], tz: "" }, subs: [] });
   // Each device has its own (Settings > Notifications, on that device): its usual reminders, its calendars that don't
@@ -58,12 +62,13 @@ export function createReminders(dir, { calendar, subject = process.env.PUSH_SUBJ
   const settingsOf = (u, dev) => ({ timed: TIMED_DEFAULT, allDay: DAY_DEFAULT, off: [], tz: "", cals: {}, daily: DAILY_DEFAULT, ...(state.users[u]?.settings ?? {}), ...((dev && state.users[u]?.devs?.[dev]) ?? {}) });
   const devOf = (req) => { const d = String(req.headers?.["x-calendar-device"] ?? ""); return /^[A-Za-z0-9-]{8,64}$/.test(d) ? d : null; };
 
-  // The reminders going off from `from` to `to` (ms), oldest first.
-  async function due(u, from, to, dev) {
+  // The reminders going off from `from` to `to` (ms), oldest first: { list, unread }. unread: the calendars that couldn't
+  // be read, or not yet (what they sent before is used meanwhile).
+  async function lookFor(u, from, to, dev) {
     const s = settingsOf(u, dev);
     // The events are asked for by whole days (the same days all day long), so what the calendars sent is reused.
     const day0 = Math.floor(from / DAY) * DAY - DAY;
-    const { events } = await calendar.events(u, day0, Math.max(day0 + 10 * DAY, Math.ceil(to / DAY) * DAY + 8 * DAY), { tz: s.tz, wait: 20_000 });
+    const { events, failed = [], pending = [] } = await calendar.events(u, day0, Math.ceil(to / DAY) * DAY + AHEAD, { tz: s.tz, wait: 20_000 });
     const out = summaries(u, s, events, from, to, dev);
     for (const e of events) {
       if (s.off.includes(e.src) || e.task) continue;
@@ -73,8 +78,9 @@ export function createReminders(dir, { calendar, subject = process.env.PUSH_SUBJ
           ...(e.day ? { day: e.day } : {}), where: e.where ?? null, src: e.src });
       }
     }
-    return out.sort((a, b) => a.at - b.at);
+    return { list: out.sort((a, b) => a.at - b.at), unread: [...failed.map((x) => x.id), ...pending] };
   }
+  const due = async (...a) => (await lookFor(...a)).list;
 
   // The day's summary (on by default, at the device's own time): what's on today, from the calendars that remind
   // on this device. A day with nothing on gets none.
@@ -87,7 +93,7 @@ export function createReminders(dir, { calendar, subject = process.env.PUSH_SUBJ
     for (const day of days) {
       const [y, m, dd] = day.split("-").map(Number);
       const start = toMoment(y, m - 1, dd, 0, 0, 0, s.tz || "UTC"), end = toMoment(y, m - 1, dd + 1, 0, 0, 0, s.tz || "UTC");
-      const at = start + d.at * 60_000;
+      const at = toMoment(y, m - 1, dd, 0, d.at, 0, s.tz || "UTC");
       if (at <= from || at > to) continue;
       const today = events.filter((e) => !s.off.includes(e.src) && !(e.task && e.done)
         && (e.allDay ? e.day <= day && (e.endDay ?? e.day) > day : e.at < end && (e.end ?? e.at) > start));
@@ -117,23 +123,32 @@ export function createReminders(dir, { calendar, subject = process.env.PUSH_SUBJ
     const me = state.users[u];
     if (!me?.subs?.length) return;
     const keep = me.subs.filter((x) => !all && !(dev && x.dev === dev) && signedIn(u, { session: x.session, dev: x.dev }));
-    if (keep.length !== me.subs.length) { me.subs = keep; save(); }
+    if (keep.length !== me.subs.length) { me.subs = keep; trySave(); }
   }
 
-  async function pushTo(u, data, subs) {
-    const me = state.users[u];
-    if (!me?.subs?.length) return 0;
-    let sent = 0, gone = false;
-    await Promise.all(subs.filter((x) => me.subs.includes(x)).map(async (sub) => {
-      const r = await sendPush(fetcher, keys, sub, data, { subject });
-      if (r === "ok") sent++;
-      if (r === "gone") { sub.gone = true; gone = true; }
-    }));
-    if (gone) { me.subs = me.subs.filter((x) => !x.gone); save(); }
-    return sent;
+  // One browser's reminders: the new ones, and the ones it is still waiting for. Each is noted as soon as it is sent.
+  const nameOf = (r) => `${r.id}.${r.at}`; // (an event moved to another time reminds again)
+  async function deliver(u, sub, list, since) {
+    const subscribed = (x) => x.endpoint === sub.endpoint;
+    for (const r of list) {
+      if (!state.users[u].subs.some(subscribed)) return; // signed out meanwhile
+      const k = nameOf(r);
+      if (sub.sent[k] || !(r.at > since(r) || sub.wait[k])) continue;
+      const how = await sendPush(fetcher, keys, sub, message(r, settingsOf(u, sub.dev ?? null).tz, state.users[u]?.clock ?? ""), { subject, topic: r.id });
+      if (how === "gone") {
+        state.users[u].subs = state.users[u].subs.filter((x) => !subscribed(x));
+        return trySave();
+      }
+      if (how === "ok") { sub.sent[k] = r.at; delete sub.wait[k]; }
+      else sub.wait[k] = r.at;
+      trySave();
+    }
   }
 
   // Every minute: the reminders that went off since the last look, to each person's browsers that asked for them.
+  // me.last: the last look. me.behind: for a calendar that couldn't be read since, the last look that did read it; ""
+  // for the day's summary, which is made of all of them.
+  const SAVE_LAST = 10 * 60_000; // (the time of the last look alone is written this often)
   let busy = false;
   async function tick(now = Date.now()) {
     if (busy) return;
@@ -142,22 +157,29 @@ export function createReminders(dir, { calendar, subject = process.env.PUSH_SUBJ
       for (const [u, me] of Object.entries(state.users)) {
         tidy(u);
         if (!me.subs?.length) continue;
-        const last = Math.max(me.last ?? now - look, now - LATE_MS);
+        const from = now - LATE_MS, last = me.last ?? now - look, was = me.behind ?? {}, behind = {};
+        const since = (src) => Math.max(was[src] ?? last, from);
+        for (const sub of me.subs) for (const kept of [(sub.sent ??= {}), (sub.wait ??= {})]) for (const k in kept) if (kept[k] <= from - LATE_MS) delete kept[k];
         // each device's browser gets its own device's reminders
         const byDev = new Map();
         for (const sub of me.subs) byDev.set(sub.dev ?? "", [...(byDev.get(sub.dev ?? "") ?? []), sub]);
         let ok = true;
         for (const [dev, subs] of byDev) {
-          let list;
-          try { list = await due(u, last, now, dev || null); } catch { ok = false; continue; }
-          for (const r of list) await pushTo(u, message(r, settingsOf(u, dev || null).tz, state.users[u]?.clock ?? ""), subs);
+          let got;
+          try { got = await lookFor(u, from, now, dev || null); }
+          catch (e) { ok = false; complain("reminders:" + e.message, "Calendar: reminders couldn't be worked out, tried again in a minute:", e); continue; }
+          for (const src of got.unread.length ? [...got.unread, ""] : []) behind[src] = since(src);
+          await Promise.all(subs.map((sub) => deliver(u, sub, got.list, (r) => since(r.src ?? ""))));
         }
+        const late = Object.keys(behind).filter((src) => src && !(src in was)).length;
+        if (late) complain("unread", `Calendar: ${late === 1 ? "a calendar" : late + " calendars"} couldn't be read, so new reminders from there wait until it can (Settings > Calendars says why).`);
+        me.behind = ok ? behind : { ...was, ...behind };
         if (ok) me.last = now;
+        if (Math.abs(now - (me.saved ?? 0)) >= SAVE_LAST || JSON.stringify(was) !== JSON.stringify(me.behind)) { me.saved = now; trySave(); }
       }
-      save();
     } finally { busy = false; }
   }
-  const timer = look > 0 ? setInterval(() => tick().catch(() => {}), look) : null;
+  const timer = look > 0 ? setInterval(() => tick().catch((e) => complain("tick:" + e.message, "Calendar: looking for reminders failed:", e)), look) : null;
   timer?.unref?.();
 
   const routes = {
@@ -191,10 +213,13 @@ export function createReminders(dir, { calendar, subject = process.env.PUSH_SUBJ
       const b = await bodyJson(req, 10_000), sub = b?.subscription;
       if (!endpointOk(sub?.endpoint) || typeof sub?.keys?.p256dh !== "string" || typeof sub?.keys?.auth !== "string" || sub.keys.p256dh.length > 200 || sub.keys.auth.length > 100)
         return json(res, 400, { error: "bad-request" });
+      keys.keep?.();
       const me = userOf(req.user.id);
       const dev = devOf(req);
-      me.subs = [...me.subs.filter((x) => x.endpoint !== sub.endpoint), { endpoint: sub.endpoint, keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth }, added: Date.now(), ...(dev ? { dev } : {}), ...(req.user.session ? { session: req.user.session } : {}) }].slice(-20);
-      me.last ??= Date.now();
+      // (the page sends it again at every start: what this browser already got stays noted)
+      const { sent, wait } = me.subs.find((x) => x.endpoint === sub.endpoint) ?? {};
+      if (!me.subs.length) me.last = Date.now(); // nobody was looked for until now
+      me.subs = [...me.subs.filter((x) => x.endpoint !== sub.endpoint), { endpoint: sub.endpoint, keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth }, added: Date.now(), ...(dev ? { dev } : {}), ...(req.user.session ? { session: req.user.session } : {}), sent: sent ?? {}, wait: wait ?? {} }].slice(-20);
       save();
       json(res, 200, { ok: true });
     },
