@@ -7,7 +7,7 @@ name: calendar-dev
 services:
   # The volumes start out as root's: hand them to the user the app runs as, then stop.
   volumes:
-    image: node:22-alpine
+    image: node:24-alpine
     command: chown 1000:1000 /app/node_modules /data
     network_mode: none
     volumes:
@@ -15,7 +15,7 @@ services:
       - data:/data
 
   web:
-    image: node:22-alpine
+    image: node:24-alpine
     container_name: calendar-dev   # the name the proxy forwards to
     user: "1000:1000"
     working_dir: /app

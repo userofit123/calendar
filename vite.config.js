@@ -40,13 +40,18 @@ const android = {
   transformIndexHtml: { order: "pre", handler: (html) => html.replace('src="/src/main.js"', 'src="/src/phone/main.js"') },
 };
 
+// What every build has in common. The browsers it is made for are named here, so that an update of Vite doesn't leave out an
+// older phone or tablet by itself. And esbuild makes the styles small: Vite's own tool puts a list of languages in place of
+// :dir(), which breaks right to left where it was chosen for another language (test/build.test.js).
+const build = { target: ["es2020", "chrome87", "edge88", "firefox78", "safari14"], cssMinify: "esbuild" };
+
 // Installable app: manifest + service worker (opens offline with the last page it loaded).
 export default defineConfig(({ mode }) => ({
   base: "./",
   define: { "import.meta.env.VITE_APP_VERSION": JSON.stringify(version) },
   // In development, /api goes to the server (npm start)
   server: { proxy: { "/api": "http://localhost:8080" } },
-  ...(mode === "demo" ? { build: { outDir: "dist-demo" } } : mode === "android" ? { build: { outDir: "dist-android" } } : {}),
+  build: { ...build, outDir: mode === "demo" ? "dist-demo" : mode === "android" ? "dist-android" : "dist" },
   plugins: mode === "demo" ? [demo, vue()] : mode === "android" ? [android, vue()] : [
     vue(),
     VitePWA({

@@ -17,11 +17,11 @@
     "dist:mac": "node prepare.mjs && electron-builder --mac --publish never"
   },
   "dependencies": {
-    "electron-updater": "6.8.11"
+    "electron-updater": "6.8.12"
   },
   "devDependencies": {
-    "electron": "^44.7.0",
-    "electron-builder": "^26.0.0"
+    "electron": "44.13.2",
+    "electron-builder": "26.18.1"
   },
   "overrides": {
     "electron-updater": {

@@ -11,10 +11,10 @@ import { fileURLToPath } from "node:url";
 const root = path.join(import.meta.dirname, "..");
 const json = (f) => JSON.parse(fs.readFileSync(path.join(root, f), "utf8"));
 
-// What ends up in the built web app: package.json also has the tools, which don't. The last four write small pieces of
-// their own into it (the service worker and the script that starts it, the loader, the component helper).
+// What ends up in the built web app: package.json also has the tools, which don't. The last five write small pieces
+// of their own into it (the service worker and the script that starts it, the loader, the component helper, the module helpers).
 export const WEB = ["vue", "@vue/runtime-dom", "@vue/runtime-core", "@vue/reactivity", "@vue/shared", "leaflet", "@fontsource-variable/inter",
-  "workbox-core", "workbox-precaching", "workbox-routing", "workbox-strategies", "vite-plugin-pwa", "vite", "@vitejs/plugin-vue"];
+  "workbox-core", "workbox-precaching", "workbox-routing", "workbox-strategies", "vite-plugin-pwa", "vite", "@vitejs/plugin-vue", "rolldown"];
 
 // A wrapper's packages: the ones it depends on, and theirs. → { name: its folder in node_modules }
 function needed(dir) {

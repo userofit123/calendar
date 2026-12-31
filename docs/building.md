@@ -4,7 +4,7 @@ Before changing anything, read [CONTRIBUTING.md](../CONTRIBUTING.md): it lists t
 
 ## Server and web app
 
-Needs Node 22.
+Needs Node 24 (22.13 or newer works too).
 
 ```sh
 npm install

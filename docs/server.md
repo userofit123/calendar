@@ -223,7 +223,7 @@ The same page saves one calendar as an `.ics` file, and adds the events of an `.
 
 ## Without Docker
 
-You need Node 22. The server itself has no other dependencies; building the web app does.
+You need Node 24 (22 works too). The server itself has no other dependencies; building the web app does.
 
 ```sh
 git clone https://github.com/userofit123/calendar.git

@@ -1,4 +1,4 @@
-FROM node:22-alpine AS build
+FROM node:24-alpine AS build
 WORKDIR /app
 COPY package*.json ./
 RUN npm ci --no-audit --no-fund
@@ -6,7 +6,7 @@ COPY . .
 RUN npm run build
 
 # The server has no npm dependencies: it needs only Node, the built app (dist) and its own files.
-FROM node:22-alpine
+FROM node:24-alpine
 WORKDIR /app
 # su-exec: the start script hands over from root to the "node" user once /data belongs to it
 RUN apk add --no-cache su-exec && mkdir -p /data && chown node:node /data
