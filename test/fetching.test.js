@@ -13,6 +13,7 @@ import { createCalendar, feedToIcs } from "../server/calendar.js";
 import { guard } from "../server/net.js";
 import { createGeo } from "../server/geo.js";
 import { makePrivate } from "../server/private.js";
+import { problemText } from "../src/lib/calendar.js";
 
 const DAY = 86400_000;
 const lookup = (h, o, cb) => cb(Object.assign(new Error("no"), { code: "ENOTFOUND" }));
@@ -285,7 +286,10 @@ test("a calendar with heavy repeat rules takes nothing from the others, and says
     assert.equal(r.events.filter((e) => e.title === "Dentist").length, 2);
     assert.deepEqual(r.failed.map((f) => [f.name, f.error]), [["Heavy", "too-big"]]);
     const list = (await call("GET /api/calendar/sources")).body.sources;
-    assert.deepEqual(list.map((x) => x.problem), ["too-big", undefined]);
+    assert.deepEqual(list.map((x) => [x.problem, x.part]), [["too-big", true], [undefined, undefined]]);
+    // said as it is, in the list of calendars and beside the calendar
+    for (const said of [problemText(r.failed[0], list[0]), problemText(list[0].problem, list[0])]) assert.equal(said.title, "Only part of it is shown");
+    assert.equal(problemText("too-big", {}).title, "Too big");
   });
 });
 

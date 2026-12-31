@@ -180,7 +180,9 @@ export function createCalendar(dir, opts = {}) {
   // What the browser sees of a calendar: never its address (only the host), password or key.
   // problem: why it couldn't be read the last time it was (see reason() below), so the calendars sheet can say.
   // skipped: how many of its events are left out because their times make no sense.
-  const shown = (x, u) => ({ id: x.id, kind: x.kind, name: x.name, color: x.color, hidden: !!x.hidden, problem: u ? problems.get(`${u}:${x.id}`) : undefined, skipped: (u && leftOut.get(`${u}:${x.id}`)) || undefined,
+  // (part: it was read, but has too much to show it all)
+  const problemOf = (p) => (p === "part" ? { problem: "too-big", part: true } : { problem: p });
+  const shown = (x, u) => ({ id: x.id, kind: x.kind, name: x.name, color: x.color, hidden: !!x.hidden, ...(u ? problemOf(problems.get(`${u}:${x.id}`)) : {}), skipped: (u && leftOut.get(`${u}:${x.id}`)) || undefined,
     host: x.kind === "holiday" || x.kind === "feed" || x.kind === "upload" ? undefined : host(x.url), holiday: x.holiday, server: x.dav?.server ?? (x.dav?.address ? `addr:${x.dav.address}` : undefined),
     writable: x.kind === "dav", hasKey: x.kind === "focus" ? !!x.key : undefined, received: x.kind === "feed" ? x.feed?.at ?? null : x.kind === "upload" ? x.at ?? null : undefined });
 
@@ -582,7 +584,7 @@ export function createCalendar(dir, opts = {}) {
     const failed = [], pending = [];
     let out = [];
     // a calendar some of whose events aren't in the answer, there being too many: said, and those there are shown
-    const partly = (src) => { problems.set(`${u}:${src.id}`, "too-big"); if (!failed.some((f) => f.id === src.id)) failed.push({ id: src.id, name: src.name, error: "too-big", part: true }); };
+    const partly = (src) => { problems.set(`${u}:${src.id}`, "part"); if (!failed.some((f) => f.id === src.id)) failed.push({ id: src.id, name: src.name, error: "too-big", part: true }); };
     // so: the calendar's place in the person's order (a day's whole-day events show in that order)
     const place = new Map(store.sources.map((s, i) => [s.id, i]));
     const until = Date.now() + Math.max(0, wait);

@@ -37,6 +37,23 @@ const raw = (port, line) => new Promise((ok, no) => {
 });
 const until = async (fn, what) => { for (let i = 0; i < 60; i++) { if (await fn()) return; await new Promise((r) => setTimeout(r, 50)); } assert.fail(what); };
 
+test("files an earlier version saved for everyone are put right as the server starts, and one that can't be never stops it", async (t) => {
+  const dir = tmp(), mode = (f) => (fs.statSync(path.join(dir, f)).mode & 0o777).toString(8);
+  const files = ["calendar.json", "geo.json", "calendar-feeds/me.a.ics", "wallpapers/a.jpg"];
+  for (const d of ["calendar-feeds", "wallpapers"]) { fs.mkdirSync(path.join(dir, d)); fs.chmodSync(path.join(dir, d), 0o755); }
+  for (const f of files) { fs.writeFileSync(path.join(dir, f), f === "calendar.json" ? '{"sources":[],"holidaysChosen":true}' : "{}"); fs.chmodSync(path.join(dir, f), 0o644); }
+  const s = await start(t, { AUTH: "off" }, dir);
+  assert.deepEqual([...files, "calendar-feeds", "wallpapers"].map(mode), ["600", "600", "600", "600", "700", "700"]);
+  assert.equal((await s.ask("/api/calendar/sources")).code, 200);
+  // a folder of someone else's, or one that can't be written to: every change is refused
+  const other = tmp(), no = path.join(other, "no.mjs");
+  fs.writeFileSync(path.join(other, "geo.json"), "{}"); fs.chmodSync(path.join(other, "geo.json"), 0o644);
+  fs.writeFileSync(no, 'import fs from "node:fs"; for (const f of ["chmodSync", "lstatSync"]) { const real = fs[f]; fs[f] = (p, ...a) => { if (f === "chmodSync" || /wallpapers$/.test(p)) throw Object.assign(new Error("EPERM"), { code: f === "chmodSync" ? "EPERM" : "EACCES" }); return real(p, ...a); }; }');
+  const s2 = await start(t, { AUTH: "off", NODE_OPTIONS: `--import ${no}` }, other);
+  assert.equal((await s2.ask("/api/auth/status")).code, 200);
+  await until(() => /couldn't make its saved files private \(E/.test(s2.log()), "it is said in the log");
+});
+
 test("an address that can't be read is refused, and the server goes on", async (t) => {
   const s = await start(t);
   for (const a of ["//", "http://["]) assert.match(await raw(s.port, `GET ${a} HTTP/1.1`), /^HTTP\/1\.1 400 /, a);

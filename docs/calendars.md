@@ -46,6 +46,8 @@ curl -X POST http://<server>:8080/api/calendar/feed \
 
 - `start` and the optional `end` are a day (`2027-01-01`) or a time (`2027-01-01T09:00:00Z`). `where` and `notes` are optional.
 - Send the whole list each time: it replaces what was sent before. The limits are 2000 events and 1 MB.
+- The answer says how many events were taken (`events`). `skipped` is there when some were left out: they have no title,
+  their day or time doesn't exist, or they come after the first 2000.
 - iCalendar text works too, with `Content-Type: text/calendar`.
 
 ## What goes out to the internet

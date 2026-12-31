@@ -116,9 +116,16 @@ for (const mode of Object.keys(BUILDS)) {
     }); };
     const one = http.createServer(answer), other = http.createServer(answer);
     for (const s of [one, other]) await new Promise((ok) => s.listen(0, "127.0.0.1", ok));
+    // (as CalendarHttpPlugin.java: it says when a redirect came from the home network, and with publicOnly doesn't go there)
+    const ips = { "public.test": "93.184.216.34", "nas.test": "192.168.1.5" };
+    const atHome = (u) => { const h = new URL(u).hostname; return net.privateIp(ips[h] ?? h); };
     globalThis.Capacitor = { Plugins: { CalendarHttp: { request: async (o) => {
+      if (o.publicOnly && atHome(o.url)) throw new Error("blocked");
+      const at = new URL(o.url), home = atHome(o.url);
+      if (ips[at.hostname]) at.hostname = "127.0.0.1";
+      o = { ...o, url: at.href };
       const r = await fetch(o.url, { method: o.method, headers: o.headers, body: o.body ?? undefined, redirect: "manual" });
-      return { status: r.status, url: o.url, headers: Object.fromEntries(r.headers), body: await r.text() };
+      return { status: r.status, url: o.url, headers: Object.fromEntries(r.headers), body: await r.text(), ...(r.status === 302 ? { home } : {}) };
     } } } };
     try {
       const base = `http://127.0.0.1:${one.address().port}`;
@@ -138,6 +145,18 @@ for (const mode of Object.keys(BUILDS)) {
         const real = await talk(net);
         assert.equal(real.asked.length, 12); // (each address was really asked)
         assert.deepEqual(await talk(net2), real);
+        // a redirect to a home address: followed from another home address, never from a public one
+        const real1 = http.request;
+        http.request = (u, o, cb) => real1(u, { ...o, agent: false, lookup: (h, oo, done) => o.lookup(h, oo, (e) => (e ? done(e) : oo.all ? done(null, [{ address: "127.0.0.1", family: 4 }]) : done(null, "127.0.0.1", 4))) }, cb);
+        try {
+          const lookup = (h, o, cb) => cb(null, [{ address: ips[h] ?? h, family: 4 }]);
+          for (const [host, want] of [["public.test", { failed: true, blocked: true, status: null }], ["nas.test", 200]]) for (const n of [net, net2]) {
+            asked.length = 0;
+            const r = await tell(() => n.guard({ dockerHost: "", lookup }).request(`http://${host}:${one.address().port}/on`));
+            assert.deepEqual(r.failed ? r : r.status, want, host);
+            assert.equal(asked.length, want === 200 ? 2 : 1, "nor asked");
+          }
+        } finally { http.request = real1; }
       } else {
         // the demo asks nothing: it refuses as a failed request does, and its pretend server shows a trusted certificate
         const { said, asked } = await talk(net2);

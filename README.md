@@ -72,7 +72,7 @@ docker compose up -d --build
 ```
 
 Open `http://<server>:8080` and make your account: the first one is the owner's, and the only one. Your settings are kept
-in `./data`.
+in `./data`. Only the user Calendar runs as can read the files there, so a backup needs that user or `sudo`.
 
 Use HTTPS for anything other than your own computer. Browsers need it for notifications and for installing the web app.
 The [server guide](docs/server.md) covers HTTPS, a setup code, sign-in through a login proxy, updates and backups.

@@ -86,9 +86,9 @@ export function netReason(detail = "") {
 }
 
 // Why a calendar couldn't be read (the server's reason code) in plain words: { title, fix }.
-// f: { error, status, stale } from /api/calendar/events, or a source's `problem`; s: the calendar ({ kind, host, skipped }).
+// f: { error, status, stale, part } from /api/calendar/events, or a source's `problem`; s: the calendar ({ kind, host, skipped }).
 export function problemText(f, s = {}) {
-  const code = typeof f === "string" ? f : f?.error, status = typeof f === "object" ? f?.status : null;
+  const said = typeof f === "string" ? f : f?.error, code = said === "too-big" && (f?.part || (typeof f === "string" && s.part)) ? "part" : said, status = typeof f === "object" ? f?.status : null;
   const where = s.host || "its server";
   const T = {
     login: s.kind === "ics"
@@ -107,6 +107,7 @@ export function problemText(f, s = {}) {
     "server-error": ["Its server had a problem", `${where} answered with an error${status ? ` (${status})` : ""}. Try again later.`],
     refused: ["Refused", `${where} answered ${status ?? "with an error"}. Check the address.`],
     "too-big": ["Too big", "The calendar is bigger than Calendar can read at once. Use a link to a smaller calendar."],
+    part: ["Only part of it is shown", "It has too many events to show them all. Split it into smaller calendars to see the rest."],
     // (the calendar was read; s.skipped of its events can't be shown)
     skipped: s.skipped === 1
       ? ["1 event left out", "Its date or length can't be read. Correct it in the app it was made in."]

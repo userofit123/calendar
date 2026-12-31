@@ -11,6 +11,8 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.net.InetAddress;
+import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
 import java.security.MessageDigest;
@@ -29,6 +31,7 @@ import javax.net.ssl.TrustManager;
 import javax.net.ssl.TrustManagerFactory;
 import javax.net.ssl.X509TrustManager;
 import javax.security.auth.x500.X500Principal;
+import okhttp3.Dns;
 import okhttp3.Handshake;
 import okhttp3.Headers;
 import okhttp3.MediaType;
@@ -44,7 +47,8 @@ import okhttp3.internal.tls.OkHostnameVerifier;
  * browser's cross-site rules), and CalDAV needs methods a page's fetch doesn't send (PROPFIND, REPORT). One request
  * at a time per call, redirects not followed (the page follows them, so each hop is seen), and the answer read up to
  * a size limit. With peer, the answer says which certificate the server showed and whether the phone trusts it, so
- * a home server's own certificate can be trusted by its fingerprint, as on the server (server/net.js).
+ * a home server's own certificate can be trusted by its fingerprint, as on the server (server/net.js). A redirect's answer says
+ * whether the address was on the home network (home); with publicOnly, one that is there isn't asked at all.
  */
 @CapacitorPlugin(name = "CalendarHttp")
 public class CalendarHttpPlugin extends Plugin {
@@ -79,6 +83,7 @@ public class CalendarHttpPlugin extends Plugin {
         boolean peer = Boolean.TRUE.equals(call.getBoolean("peer", false));
         boolean noBody = Boolean.TRUE.equals(call.getBoolean("noBody", false));
         long max = call.getInt("max", 10_000_000);
+        boolean publicOnly = Boolean.TRUE.equals(call.getBoolean("publicOnly", false));
 
         OkHttpClient.Builder b = BASE.newBuilder()
             .callTimeout(timeout, TimeUnit.MILLISECONDS)
@@ -94,9 +99,17 @@ public class CalendarHttpPlugin extends Plugin {
             b.sslSocketFactory(context(only).getSocketFactory(), only);
             if (anyName) b.hostnameVerifier((h, s) -> true);
         }
-        OkHttpClient client = b.build();
-
         Request.Builder rq = new Request.Builder().url(url);
+        if (publicOnly) {
+            // looked at before asking, and again as it connects (a name can lead elsewhere the second time)
+            if (anyAtHome(InetAddress.getAllByName(rq.build().url().host()))) throw new Exception("blocked");
+            b.dns(host -> {
+                List<InetAddress> found = Dns.SYSTEM.lookup(host);
+                if (anyAtHome(found.toArray(new InetAddress[0]))) throw new UnknownHostException("blocked");
+                return found;
+            });
+        }
+        OkHttpClient client = b.build();
         String type = "application/octet-stream";
         Iterator<String> keys = headers.keys();
         while (keys.hasNext()) {
@@ -123,6 +136,7 @@ public class CalendarHttpPlugin extends Plugin {
             for (String name : hs.names()) h.put(name.toLowerCase(Locale.ROOT), TextUtils.join(", ", hs.values(name)));
             out.put("headers", h);
             boolean redirect = r.code() >= 300 && r.code() < 400 && r.header("location") != null;
+            if (redirect) out.put("home", anyAtHome(InetAddress.getAllByName(r.request().url().host())));
             String text = "";
             ResponseBody rbody = r.body();
             if (!noBody && !redirect && !method.equals("HEAD") && rbody != null) {
@@ -149,6 +163,30 @@ public class CalendarHttpPlugin extends Plugin {
             }
             return out;
         }
+    }
+
+    // ---- Addresses on this phone or the home network, and other non-public ones (as privateIp in server/net.js) ----
+
+    static boolean anyAtHome(InetAddress[] all) {
+        for (InetAddress a : all) if (atHome(a.getAddress())) return true;
+        return false;
+    }
+
+    static boolean atHome(byte[] ip) {
+        int[] b = new int[ip.length];
+        for (int i = 0; i < b.length; i++) b[i] = ip[i] & 255;
+        if (b.length == 4) {
+            return b[0] == 0 || b[0] == 10 || b[0] == 127 || b[0] >= 224 || (b[0] == 100 && b[1] >= 64 && b[1] < 128) || (b[0] == 169 && b[1] == 254)
+                || (b[0] == 172 && b[1] >= 16 && b[1] < 32) || (b[0] == 192 && b[1] == 168) || (b[0] == 198 && (b[1] == 18 || b[1] == 19));
+        }
+        // an IPv4 address inside: 6to4, NAT64 (how some mobile networks reach every IPv4 address), mapped or the old compatible form
+        if (b[0] == 0x20 && b[1] == 0x02) return atHome(Arrays.copyOfRange(ip, 2, 6));
+        boolean nat64 = b[0] == 0 && b[1] == 0x64 && b[2] == 0xff && b[3] == 0x9b;
+        if (nat64 && b[4] == 0 && b[5] == 1) return true;
+        boolean zero = true;
+        for (int i = nat64 ? 4 : 0; i < (nat64 ? 12 : 10); i++) zero &= b[i] == 0;
+        if (zero && (nat64 || (b[10] == b[11] && (b[10] == 0 || b[10] == 255)))) return atHome(Arrays.copyOfRange(ip, 12, 16));
+        return (b[0] & 0xfe) == 0xfc || (b[0] == 0xfe && b[1] >= 0x80) || b[0] == 0xff;
     }
 
     // ---- Certificates ----

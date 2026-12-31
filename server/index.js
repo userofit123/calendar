@@ -16,6 +16,7 @@ import { createRelease } from "./release.js";
 import { createGeo } from "./geo.js";
 import { complain } from "./log.js";
 import { writeWhole } from "./saved.js";
+import { makePrivate } from "./private.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT ?? 8080);
@@ -25,6 +26,7 @@ const DATA = path.resolve(process.env.DATA_DIR ?? path.join(here, "..", "data"))
 // like http://socket-proxy:2375. Without it, CalDAV servers are added by their address.
 const DOCKER = process.env.DOCKER_HOST ?? "/var/run/docker.sock";
 fs.mkdirSync(DATA, { recursive: true });
+makePrivate(DATA);
 
 // Sign-ins, wrong passwords and account changes go to the server's log (docker compose logs calendar).
 const authLog = (e) => (e.level === "warn" ? console.warn : console.log)(`Calendar: ${e.what}${e.user ? ` (${e.user})` : ""}${e.ip ? ` from ${e.ip}` : ""}`);
@@ -150,7 +152,7 @@ const routes = {
     if (!kind) return send(res, 415, { error: "not-a-picture" });
     const name = crypto.createHash("sha1").update(buf).digest("hex").slice(0, 20) + "." + kind;
     const dir = path.join(DATA, "wallpapers");
-    fs.mkdirSync(dir, { recursive: true });
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     writeWhole(path.join(dir, name), buf);
     send(res, 200, { photo: "server:" + name });
     try {
