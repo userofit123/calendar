@@ -721,6 +721,8 @@ html.phone .set label.tog.cs-show > span, html.phone .cal label.tog.cs-show > sp
 .cs-embed code { display: block; padding: 6px 10px; border-radius: var(--r-sm); background: var(--s2); font-size: var(--fs-small); overflow-wrap: anywhere; user-select: all; }
 .cs-devices { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--ol); }
 .cs-keys { display: grid; gap: 8px; }
+.cs-devices > div { display: grid; gap: 4px; } /* a server's name with its address */
+.cs-devices code { border: 1px solid var(--ol); } /* (its fill alone doesn't show on a light card) */
 .cs-devices h5, .cw-src h5, .cs-keys h5, .cs-other h5 { margin: 0; display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--fs-label); text-transform: uppercase; letter-spacing: .06em; color: var(--tx2); font-weight: var(--fw-bold); }
 .cw-src { display: grid; gap: 8px; }
 .cw-src h5 small { margin-inline-start: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-transform: none; letter-spacing: 0; font-weight: var(--fw-regular); }

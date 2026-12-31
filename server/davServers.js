@@ -3,11 +3,12 @@
 // those found here come only from Docker, never from a request, so what a browser sends can't choose where a password goes.
 import { findServices } from "./services.js";
 import { probe } from "./caldav.js";
-import { KINDS } from "./calendarStore.js";
+import { complain } from "./log.js";
 
 // Why a server didn't answer, as the network said it (shown to the person, who chose the address)
 export const netWhy = (e) => String(e?.cause?.code ?? e?.code ?? e?.message ?? "").slice(0, 200);
 const LOCAL = { insecure: true };
+const LOOPBACK = /^(localhost|127\.[\d.]+|::1)$/i; // (reached only from this machine itself)
 // Why a server's calendars couldn't be listed. 422, not 401: a 401 would read as this person being signed out of Calendar.
 // It answered, but not as a calendar server does (a 405 or 502 from a proxy in front of it): its answer, not
 // "isn't answering"; it didn't answer: why not (refused, timed out, name not found, certificate)
@@ -54,7 +55,8 @@ export function createDavServers({ request, check, store, sourceMs, listContaine
   };
   async function servers(only) {
     let list = [];
-    try { list = findServices(await containers(), "caldav", hostName); } catch {}
+    try { list = findServices(await containers(), "caldav", hostName); }
+    catch (e) { complain("servers", "Calendar: the calendar servers here couldn't be looked for:", e); }
     if (only) list = list.filter((s) => s.id === only);
     return Promise.all(list.map(async (s) => {
       // All asked at once; the best address that answers wins. A better one that is slow to fail (a container's name
@@ -80,18 +82,25 @@ export function createDavServers({ request, check, store, sourceMs, listContaine
       } finally { stop.abort(); }
     }));
   }
-  // Where phones and computers reach the same calendars (DAVx⁵, GNOME, Thunderbird): the container's published port.
+  // Where other devices reach the calendar servers here (DAVx⁵, GNOME, Thunderbird): the port each one publishes, never the
+  // name or address it has only inside Docker, nor a port open only to this machine. host: null when only the page knows it.
+  // The port and path are those findServices picked to ask it at; anything else in a label's address (a login) stays here.
   async function devices() {
     try {
       return (await containers() ?? []).flatMap((c) => {
         const svc = findServices([c], "caldav", hostName)[0];
         if (!svc) return [];
-        // (KINDS holds the kinds of calendar here, not services.js's kinds of server, so this fails and none is listed)
-        const known = KINDS.caldav.find((k) => k.product === svc.product || k.name === svc.product);
-        const p = (c.Ports ?? []).find((x) => x.PublicPort && (!known || x.PrivatePort === known.port)) ?? (c.Ports ?? []).find((x) => x.PublicPort);
-        return p ? [{ product: svc.product, port: p.PublicPort, path: known?.path ?? "/", host: hostName || null }] : [];
+        const at = new URL(svc.addresses[0]), port = Number(at.port || (at.protocol === "https:" ? 443 : 80));
+        const nets = Object.values(c.NetworkSettings?.Networks ?? {}), inside = [svc.id.toLowerCase(), ...nets.map((n) => n?.IPAddress)].includes(at.hostname);
+        const open = (c.Ports ?? []).filter((x) => x.PublicPort && (inside ? x.PrivatePort : x.PublicPort) === port && (x.Type ?? "tcp") === "tcp"
+          && !LOOPBACK.test(x.IP ?? "") && !nets.some((n) => n?.Gateway && n.Gateway === x.IP));
+        const everywhere = (x) => !x.IP || x.IP === "0.0.0.0" || x.IP === "::";
+        const p = open.find(everywhere) ?? open[0];
+        if (!p) return [];
+        return [{ name: svc.name, product: svc.product, https: at.protocol === "https:" || p.PrivatePort === 443, port: p.PublicPort, path: at.pathname,
+          host: !everywhere(p) ? p.IP : hostName && !LOOPBACK.test(hostName) ? hostName : null }];
       });
-    } catch { return []; }
+    } catch (e) { complain("devices", "Calendar: the addresses for other devices couldn't be worked out:", e); return []; }
   }
 
   // ---- Signing in ----

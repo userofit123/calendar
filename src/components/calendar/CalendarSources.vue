@@ -240,7 +240,15 @@ watch(tab, () => (addErr.value = ""));
 const onPhone = !!window.calendarPhone && serverBase() === window.calendarPhone.url;
 const TABS = [{ id: "server", label: "Calendar server" }, { id: "holidays", label: "Holidays" }, { id: "link", label: "Web link" }, { id: "focus", label: "Priore" },
   ...(onPhone ? [] : [{ id: "apps", label: "Other apps" }])];
-const devices = computed(() => (data.value?.devices ?? []).map((d) => ({ ...d, url: `http://${d.host ?? location.hostname}:${d.port}${d.path}` })));
+// The calendar servers' addresses as other devices reach them: on the server's own name, or else the one this page reached
+// Calendar by. "localhost" is every device itself, so then the name is left open ("…") and the text says what goes there.
+const serverHost = new URL(api("calendar/sources"), location.href).hostname, nameless = !serverHost || /^(localhost|127\.[\d.]+|\[::1\])$/.test(serverHost);
+// (called: what it is, or its own name where that says nothing or two are the same)
+const devices = computed(() => (data.value?.devices ?? []).map((d, i, all) => {
+  const host = d.host ? (d.host.includes(":") ? `[${d.host}]` : d.host) : nameless ? null : serverHost;
+  const called = d.product === "CalDAV" || all.some((x) => x !== d && x.product === d.product) ? d.name : d.product;
+  return { called, https: d.https, open: !host, url: `${d.https ? "https" : "http"}://${host ?? "…"}:${d.port}${d.path}` };
+}));
 const sent = (t) => (t ? `last sent ${new Date(t).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", ...hourOpts })}` : "nothing sent yet");
 onMounted(() => { load(); loadServers(); loadKeys(); });
 </script>
@@ -333,12 +341,18 @@ onMounted(() => { load(); loadServers(); loadKeys(); });
           </form>
           <div v-if="devices.length" class="cs-devices">
             <h5><Icon name="sync" :size="14" />Use on your devices</h5>
-            <p class="cs-hint">Add the same calendars to your phone and computer, so they stay in step with this app:</p>
-            <code v-for="d in devices" :key="d.url">{{ d.url }}</code>
+            <p class="cs-hint">Other calendar apps can use the calendars on {{ devices.length > 1 ? "these servers" : devices[0].called }} too, and stay in step with this one. Give the app the address, then your user name and password there.</p>
+            <div v-for="d in devices" :key="d.url">
+              <b v-if="devices.length > 1" class="cs-hint" dir="auto">{{ d.called }}</b>
+              <code dir="ltr">{{ d.url }}</code>
+            </div>
+            <p v-if="devices.some((d) => d.open)" class="cs-hint">In place of “…”, put this server's name or address on your network.</p>
+            <p v-if="devices.some((d) => d.https)" class="cs-hint">If the server has a certificate of its own, the app asks whether you trust it.</p>
             <ul class="cs-hint">
-              <li><b>Android:</b> install DAVx⁵, add an account “with URL and user name”, and paste the address above.</li>
-              <li><b>Linux:</b> GNOME Calendar (Online Accounts → Calendar, Contacts and Files), Thunderbird (New calendar → On the network) or Evolution take the same address.</li>
-              <li><b>iPhone and Mac:</b> Settings → Calendar → Accounts → Add CalDAV account.</li>
+              <li><b>Android:</b> install DAVx⁵, add an account with “URL and user name”, and paste the address.</li>
+              <li><b>Linux and Windows:</b> Thunderbird (New Calendar → On the Network). On Linux also GNOME (Settings → Online Accounts → Calendar, Contacts and Files).</li>
+              <li><b>iPhone:</b> Settings → Apps → Calendar → Calendar Accounts → Add Account → Other → Add CalDAV Account.</li>
+              <li><b>Mac:</b> System Settings → Internet Accounts → Add Account → Add Other Account → CalDAV account.</li>
             </ul>
           </div>
         </div>

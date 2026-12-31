@@ -125,7 +125,7 @@ All are optional environment variables.
 | `AUTH` | `"off"` (with the quotes, in YAML) turns sign-in off. Only when something else already protects Calendar |
 | `ALLOWED_HOSTS` | With sign-in off: the names Calendar answers to, with commas, such as `calendar.example.com`. IP addresses and home network names (one word, or ending in `.local`, `.lan`, `.home`, `.home.arpa` or `.internal`) always work |
 | `DOCKER_HOST` | A Docker socket proxy, for [finding CalDAV servers](#find-caldav-servers-in-docker) |
-| `HOST_NAME` | This machine's name or address, tried too when looking for those CalDAV servers by their published port |
+| `HOST_NAME` | This machine's name or address, tried too when looking for those CalDAV servers by their published port, and shown in the addresses for your other devices |
 | `HOME_LINKS` | `all`: anyone who can sign in may add links on your home network. Unset: only the owner may |
 | `PUSH_SUBJECT` | The contact address given to browsers' push services, as `mailto:` or `https:`. Unset: this project's page |
 | `RELEASE_TOKEN` | A GitHub token for looking up new versions, needed only if the releases are in a private repository. A fine-grained one that can only read that repository's contents is enough |

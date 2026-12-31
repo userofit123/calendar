@@ -281,6 +281,54 @@ test("a calendar.caldav label is only used when its address is the container its
   assert.equal(first("https://myhost:15232/", "myhost"), "https://myhost:15232/");
 });
 
+// Settings lists where other devices reach the calendar servers here. The list was empty for a while with nothing said, as an
+// error in working it out was taken for "none": so an error in it is looked for in the log here.
+async function deviceList(t, containers, hostName = "") {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hd-cal-")), said = [], real = console.error;
+  console.error = (...a) => said.push(a.join(" "));
+  t.after(() => { console.error = real; fs.rmSync(dir, { recursive: true, force: true }); });
+  const routes = createCalendar(dir, { dockerHost: "", containers, hostName });
+  const r = await call(routes, "GET /api/calendar/sources", asked(null));
+  assert.equal(r.status, 200);
+  return { list: r.body.devices, said, text: JSON.stringify(r.body.devices) };
+}
+const net = { Networks: { n: { IPAddress: "172.18.0.4", Gateway: "172.18.0.1" } } };
+
+test("the addresses for other devices: each server's published port, path and scheme", async (t) => {
+  const port = (PrivatePort, PublicPort, IP = "0.0.0.0") => ({ PrivatePort, PublicPort, IP, Type: "tcp" });
+  const all = [
+    box("radicale", "tomsquest/docker-radicale", { Ports: [port(5232, 15232), port(5232, 15232, "::")], NetworkSettings: net }),
+    box("nextcloud", "nextcloud", { Ports: [port(9000, 9001), port(80, 8081)] }),
+    box("own-cert", "mine/dav", { Ports: [port(8443, 18443)], Labels: { "calendar.caldav": "https://name:secret@own-cert:8443/dav/?key=secret" } }),
+    box("baikal", "baikal", { Ports: [port(80, 8082, "192.168.1.5")] }),
+  ];
+  const { list, said, text } = await deviceList(t, async () => all);
+  assert.deepEqual(said, []);
+  assert.deepEqual(list.map((d) => [d.product, d.https, d.host, d.port, d.path]), [
+    ["Radicale", false, null, 15232, "/"], ["Nextcloud", false, null, 8081, "/remote.php/dav/"],
+    ["CalDAV", true, null, 18443, "/dav/"], ["Baïkal", false, "192.168.1.5", 8082, "/dav.php/"]]);
+  assert.doesNotMatch(text, /secret|172\.18/);
+  const named = await deviceList(t, async () => all.slice(0, 1), "myhost");
+  assert.equal(named.list[0].host, "myhost");
+  assert.equal((await deviceList(t, async () => all.slice(0, 1), "localhost")).list[0].host, null, "localhost is another machine there");
+});
+
+test("a calendar server other devices can't reach has no address for them", async (t) => {
+  const only = (...Ports) => [box("radicale", "radicale", { Ports, NetworkSettings: net })];
+  for (const [why, c] of [["not published", only({ PrivatePort: 5232, Type: "tcp" })], ["only another port is", only({ PrivatePort: 5232, Type: "tcp" }, { PrivatePort: 9, PublicPort: 9009, Type: "tcp" })],
+    ["only on this machine", only({ PrivatePort: 5232, PublicPort: 5232, IP: "127.0.0.1", Type: "tcp" })], ["only inside Docker", only({ PrivatePort: 5232, PublicPort: 5232, IP: "172.18.0.1", Type: "tcp" })],
+    ["no calendar server", [box("db", "postgres", { Ports: [{ PrivatePort: 5432, PublicPort: 5432 }] })]], ["no containers", []], ["no Docker", undefined]]) {
+    const { list, said } = await deviceList(t, async () => c);
+    assert.deepEqual([list, said], [[], []], why);
+  }
+});
+
+test("when the containers can't be looked at, the calendars still show and the log says why", async (t) => {
+  const { list, said } = await deviceList(t, async () => { throw new Error("no list"); });
+  assert.deepEqual(list, []);
+  assert.match(said.join(), /other devices.*no list/);
+});
+
 // The container's name answers on one server, its published port on HOST_NAME on another.
 async function twoWays(slowAnswer) {
   const slow = await davServer(slowAnswer);
