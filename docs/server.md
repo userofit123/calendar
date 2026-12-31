@@ -170,11 +170,12 @@ version, use its tag: `git checkout v0.4.37`, then build as above. `git checkout
 
 ### The whole server
 
-Copy the `data` folder while Calendar is stopped:
+Copy these while Calendar is stopped: the `data` folder and, if you have them, your `docker-compose.override.yml` and the
+`certs` folder. Leave out of the command what you don't have.
 
 ```sh
 docker compose stop calendar
-sudo tar czf calendar-data.tar.gz data
+sudo tar czf calendar-data.tar.gz data docker-compose.override.yml certs
 docker compose start calendar
 ```
 
@@ -188,8 +189,9 @@ docker compose up -d --build
 ```
 
 - **Keep the copy private.** It holds your account, your sign-ins and the addresses of your calendars.
-- **Saved passwords** (CalDAV passwords and Priore keys) are encrypted with `data/secret.key`, which is in the same folder.
-  Without that key you have to type them again. To keep the key apart from the data, set `CALENDAR_SECRET_KEY`.
+- **Saved passwords** (CalDAV passwords and Priore keys) are encrypted with `data/secret.key`, or with `CALENDAR_SECRET_KEY`
+  if you set it. Without that key you have to type them again. A `CALENDAR_SECRET_KEY` isn't in `data`: copy the file you
+  keep it in too, such as `docker-compose.override.yml`.
 - **Events in CalDAV calendars** live on your CalDAV server. Back that up too.
 
 ### From inside the app
@@ -199,10 +201,12 @@ lists. It leaves out passwords, keys and Priore tasks. CalDAV events go from 5 y
 
 To put it back:
 
-1. Add at least one CalDAV calendar in Settings → Calendars. Restored events need one to go into.
-2. In Settings → Backup, under **Add events from a file**, set **Where they go** to that calendar.
-3. Choose **Put a backup back**, pick the file, then press **Put back** for the settings and **Add its events** for each calendar.
-4. Add your links, Priore accounts and CalDAV servers again: the file has no passwords or addresses.
+1. In Settings → Backup, choose **Put a backup back** and pick the file.
+2. Press **Put back** to restore your usual reminders and holiday lists.
+3. Under **Where the events go**, keep **A calendar of its own**, or pick one of your CalDAV calendars. The choice shows
+   once you have added a CalDAV calendar in Settings → Calendars.
+4. Press **Add its events** for each calendar.
+5. Add your links, Priore accounts and CalDAV servers again: the file has no passwords or addresses.
 
 The same page saves one calendar as an `.ics` file, and adds the events of an `.ics` file.
 

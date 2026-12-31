@@ -16,7 +16,7 @@
 
 - **Views:** month, week, day and list, with a small month in the sidebar that marks the days that have events.
 - **On a phone:** a full-screen month with event names in each day. Tap a day and the month shrinks to show that day's
-  events. Swipe to change dates, swipe sheets down to close them, and Back closes things like an app.
+  events. The week view shows three days at a time and is called **3 days**. Swipe to change dates, swipe sheets down to close them, and Back closes things like an app.
 - **Events:** repeating events (change one time, the ones after, or all), guests, a link, a colour per event, time zones
   and reminders. Quick add takes plain words, such as "dentist tomorrow at 19:00 #family".
 - **Notifications:** reminders arrive in the browser, the installed web app, the desktop app and on Android.
@@ -81,15 +81,16 @@ The [server guide](docs/server.md) covers HTTPS, a setup code, sign-in through a
 
 Get them from the [latest release](https://github.com/userofit123/calendar/releases/latest); `x.y.z` is the version.
 
-| For | File | Good to know |
-|---|---|---|
-| [**Windows**](docs/apps.md#windows) 10 and 11 | `Calendar-Setup-x.y.z.exe` | Not signed: SmartScreen may ask first |
-| [**macOS**](docs/apps.md#macos), Apple silicon | `Calendar-x.y.z-arm64.dmg` | Not signed: you allow it once, and update it by hand |
-| [**Debian, Ubuntu**](docs/apps.md#linux) | `calendar-desktop_x.y.z_amd64.deb` | 64-bit Intel / AMD |
-| [**Fedora, openSUSE**](docs/apps.md#linux) | `calendar-desktop-x.y.z.x86_64.rpm` | 64-bit Intel / AMD |
-| [**Other Linux**](docs/apps.md#linux) | `Calendar-x.y.z.AppImage` | 64-bit Intel / AMD |
-| [**Android**](docs/apps.md#android) | `calendar-x.y.z.apk` | You allow installing from your browser once |
-| [**iPhone, iPad, any browser**](docs/apps.md#web-app) | none: open your server's address | Needs a server with HTTPS |
+- [**Windows**](docs/apps.md#windows) 10 and 11: `Calendar-Setup-x.y.z.exe`.
+  Not signed, so SmartScreen may ask first.
+- [**macOS**](docs/apps.md#macos), Apple silicon: `Calendar-x.y.z-arm64.dmg`.
+  Not signed: you allow it once, and update it by hand.
+- [**Debian, Ubuntu**](docs/apps.md#linux), 64-bit Intel / AMD: `calendar-desktop_x.y.z_amd64.deb`
+- [**Fedora, openSUSE**](docs/apps.md#linux), 64-bit Intel / AMD: `calendar-desktop-x.y.z.x86_64.rpm`
+- [**Other Linux**](docs/apps.md#linux), 64-bit Intel / AMD: `Calendar-x.y.z.AppImage`
+- [**Android**](docs/apps.md#android): `calendar-x.y.z.apk`. You allow installing from your browser once.
+- [**iPhone, iPad, any browser**](docs/apps.md#web-app): nothing to download. Open your server's address; it needs
+  HTTPS to install.
 
 ## Guides
 

@@ -13,17 +13,18 @@ yours to `ALLOWED_HOSTS`, as the page says. See [Settings](server.md#settings).
 
 **"This connection isn't encrypted".** You opened Calendar over plain http. See [HTTPS](server.md#https).
 
-**I forgot my password.** Nobody can read it back, but you can make the account again and keep your calendars. In the `calendar`
-folder:
+**I forgot my password.** Nobody can read it back, but you can make the account again and keep your calendars.
+
+This opens sign-up again. If others can reach the server, first set `CALENDAR_SETUP_CODE` in `docker-compose.override.yml`
+([how](server.md#install-with-docker)), so that only someone with the code can make the account. Then, in the `calendar` folder, run:
 
 ```sh
 docker compose stop calendar
 sudo rm data/users.json data/sessions.json
-docker compose start calendar
+docker compose up -d
 ```
 
-Open Calendar right away and make the account again: until you do, anyone who reaches the server can. Every device needs to
-sign in again.
+Open Calendar and make the account again. Every device needs to sign in again.
 
 **The login proxy's name is ignored.** Check that `TRUSTED_PROXIES` has the address the proxy comes from, and that the account wasn't
 made with a password. The log says which.
@@ -44,7 +45,8 @@ open it from there.
 
 **Windows or macOS won't open the app.** The apps aren't signed. See [Windows](apps.md#windows) or [macOS](apps.md#macos).
 
-**The AppImage doesn't start.** Install `libfuse2`, or use the .deb or .rpm.
+**The AppImage doesn't start.** Install the FUSE 2 library (`libfuse2t64` on Ubuntu 24.04 and later,
+`libfuse2` on older ones, `fuse-libs` on Fedora), or use the .deb or .rpm.
 
 **Android says the app wasn't installed.** It installs an update only over an app signed with the same key. A test build has
 another key: uninstall it first. If you keep a calendar on the phone, save a backup before that.
@@ -55,9 +57,6 @@ there is one.
 ## Calendars
 
 **An event can't be changed.** Links, holidays, uploaded files, Priore tasks and feeds are read only. CalDAV calendars can be edited.
-
-**"Couldn't add them" when putting a backup back.** Pick a CalDAV calendar under **Where they go** first. See
-[From inside the app](server.md#from-inside-the-app).
 
 ## Still stuck?
 

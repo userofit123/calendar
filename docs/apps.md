@@ -57,7 +57,8 @@ sudo dnf install ./calendar-desktop-x.y.z.x86_64.rpm
 sudo zypper install --allow-unsigned-rpm ./calendar-desktop-x.y.z.x86_64.rpm
 ```
 
-**Any other:** the AppImage runs without installing. Some systems need the FUSE 2 library for it (`libfuse2`).
+**Any other:** the AppImage runs without installing. Some systems need the FUSE 2 library for it: `libfuse2t64` on
+Ubuntu 24.04 and later, `libfuse2` on older ones, `fuse-libs` on Fedora.
 
 ```sh
 chmod +x Calendar-x.y.z.AppImage
@@ -144,5 +145,8 @@ file. On a computer you can also copy the app's `local` folder while Calendar is
 - Linux: `~/.config/Calendar/local`
 - Windows: `%APPDATA%\Calendar\local`
 - macOS: `~/Library/Application Support/Calendar/local`
+
+To restore from the file, follow [the steps for putting a backup back](server.md#from-inside-the-app). They are the same
+for a calendar kept on the device.
 
 On Android, uninstalling the app deletes the calendar kept on the phone.
