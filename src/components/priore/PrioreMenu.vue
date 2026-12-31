@@ -2,6 +2,7 @@
 import { ref, nextTick } from "vue";
 import Icon from "../Icon.vue";
 import { useBack } from "../../core/back.js";
+import { usePlace } from "../../core/popPlace.js";
 
 // A dropdown for a Priore task's status or priority: a button showing the current choice; pressed, a small list
 // opens under it (above when there's no room). options: [{ value, label, kind }], or load: an async function giving
@@ -15,15 +16,11 @@ const emit = defineEmits(["pick"]);
 const open = ref(false);
 const list = ref(null);
 const err = ref("");
-const pos = ref({});
 const btn = ref(null);
 const pop = ref(null);
+usePlace(pop, () => ({ anchor: btn.value, width: 200, key: list.value?.length }));
 async function toggle() {
   if (open.value) return (open.value = false);
-  const r = btn.value.getBoundingClientRect();
-  const H = 280, W = Math.max(200, r.width);
-  pos.value = { left: Math.max(8, Math.min(r.left, innerWidth - W - 8)) + "px", width: W + "px",
-    ...(r.bottom + 6 + H > innerHeight && r.top > H ? { bottom: innerHeight - r.top + 6 + "px" } : { top: r.bottom + 6 + "px" }) };
   open.value = true; err.value = "";
   list.value = props.options ?? null;
   if (!list.value && props.load) {
@@ -50,7 +47,7 @@ useBack(() => open.value, () => (open.value = false));
   </button>
   <Teleport to="body">
     <div v-if="open" class="pm-catch" @pointerdown.self="open = false" @click.stop>
-      <div ref="pop" class="pm-pop glass-pop" role="listbox" :aria-label="aria" :style="pos" @keydown="keys">
+      <div ref="pop" class="pm-pop pop-fit glass-pop" role="listbox" :aria-label="aria" @keydown="keys">
         <p v-if="!list" class="pm-wait"><i class="pm-spin" aria-hidden="true" />Loading…</p>
         <p v-else-if="err" class="pm-wait">{{ err }}</p>
         <button v-for="o in list ?? []" :key="String(o.value)" type="button" role="option" class="pm-it" :class="[o.kind, { on: isOn(o) }]" :aria-selected="isOn(o)" @click="pick(o)">
@@ -91,7 +88,8 @@ html.kbd .pm:focus-visible { box-shadow: inset 0 0 0 2px var(--acc); }
 @media (pointer: coarse) { .pm.pill { height: 26px; padding: 0 9px 0 11px; } .pm.field { height: 38px; } }
 
 .pm-catch { position: fixed; inset: 0; z-index: calc(var(--z-ask) + 1); }
-.pm-pop { position: fixed; max-height: 280px; overflow-y: auto; padding: 6px; border-radius: var(--r-md); display: grid; gap: 2px; }
+.pm-pop.pop-fit { max-height: min(280px, var(--fp-room, 280px)); }
+.pm-pop { position: fixed; padding: 6px; border-radius: var(--r-md); display: grid; gap: 2px; }
 .pm-it { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 0 10px; border-radius: var(--r-sm); cursor: pointer;
   font-size: var(--fs-body); color: var(--tx); }
 .pm-it span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

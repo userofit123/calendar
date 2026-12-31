@@ -92,5 +92,19 @@ export function useZone(zone, G = globalThis) {
   return true;
 }
 
-// at start (main.js, before anything else): the chosen zone, when it isn't the device's own
-export function startZone() { if (appZone !== deviceZone) useZone(appZone); }
+// Every date in words is in the calendar the grids are drawn in, the Gregorian one, also on a device whose language has
+// its own (Persian, Thai): else the title names another month or year than the days under it. The language stays the
+// device's. One that asks for a calendar (lib/hebrewDate.js) gets it. Returns false when it is Gregorian already.
+export function useGregorian(G = globalThis) {
+  const DTF = G.Intl.DateTimeFormat, P = G.Date.prototype;
+  if (new DTF().resolvedOptions().calendar === "gregory") return false;
+  const greg = (l, o) => (o?.calendar || /-u-(.+-)?ca-/.test(String(l ?? "")) ? o : { ...(o ?? {}), calendar: "gregory" });
+  for (const n of ["toLocaleString", "toLocaleDateString"]) { const real = P[n]; P[n] = function (l, o) { return real.call(this, l, greg(l, o)); }; }
+  function GDTF(l, o) { return new DTF(l, greg(l, o)); }
+  GDTF.prototype = DTF.prototype; GDTF.supportedLocalesOf = DTF.supportedLocalesOf.bind(DTF);
+  G.Intl.DateTimeFormat = GDTF;
+  return true;
+}
+
+// at start (main.js, before anything else): the chosen zone, when it isn't the device's own; and the calendar dates are named in
+export function startZone() { useGregorian(); if (appZone !== deviceZone) useZone(appZone); }

@@ -2,6 +2,8 @@
 import { onMounted, ref } from "vue";
 import Icon from "../Icon.vue";
 import { useBack } from "../../core/back.js";
+import { keepTab, useFocusBack } from "../../core/focus.js";
+import { usePlace } from "../../core/popPlace.js";
 import { theme } from "../../core/theme.js";
 import { showTasks, setShowTasks, showDone, setShowDone, doneBy, setDoneBy, dimPast, setDimPast, hebrewDays, setHebrewDays } from "../../core/viewPrefs.js";
 
@@ -11,18 +13,13 @@ import { showTasks, setShowTasks, showDone, setShowDone, doneBy, setDoneBy, dimP
 // anchor: the button it opens under (its end lines up with the button's end).
 const props = defineProps({ anchor: Object });
 const emit = defineEmits(["close", "settings"]);
-const pos = ref({});
 const pop = ref(null);
+usePlace(pop, () => ({ anchor: props.anchor, width: 300, exact: true, side: "end" }));
+useFocusBack(pop);
 const MODES = [["light", "Light", "sun"], ["dark", "Dark", "moon"], ["auto", "Like the device", "auto"], ["schedule", "By the clock", "clock"]];
 const HEB = [["", "Off"], ["en", "English"], ["he", "עברית"]];
 
 onMounted(() => {
-  const r = props.anchor?.getBoundingClientRect?.() ?? { left: innerWidth - 60, right: innerWidth - 16, bottom: 60 };
-  const W = Math.min(300, innerWidth - 16);
-  const rtl = document.dir === "rtl";
-  // under the button, its end at the button's end (its start, right to left), kept inside the window
-  const left = rtl ? r.left : r.right - W;
-  pos.value = { width: W + "px", top: r.bottom + 6 + "px", left: Math.max(8, Math.min(left, innerWidth - W - 8)) + "px" };
   pop.value?.querySelector("button, input")?.focus({ preventScroll: true });
 });
 useBack(() => true, () => emit("close"));
@@ -37,7 +34,7 @@ function keys(e) { if (e.key === "Escape") { e.preventDefault(); e.stopPropagati
 </script>
 <template>
   <div class="pm-catch pp-catch" @pointerdown.self="outside">
-    <div ref="pop" class="qs pp glass-pop" role="dialog" aria-label="Quick settings" :style="pos" @keydown="keys">
+    <div ref="pop" class="qs pp pop-fit glass-pop" role="dialog" aria-label="Quick settings" @keydown="keys" @keydown.tab="keepTab">
       <div class="qs-row">
         <span class="qs-l">Appearance</span>
         <div class="seg qs-modes" role="radiogroup" aria-label="Light or dark">
@@ -93,7 +90,8 @@ function keys(e) { if (e.key === "Escape") { e.preventDefault(); e.stopPropagati
 .qs-sub .qs-l { color: var(--tx2); font-size: var(--fs-small); }
 .qs-sub.off, .qs-tog.off { opacity: .45; }
 .qs-sub.off button, .qs-tog.off, .qs-tog.off .switch { cursor: default; }
-.qs-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--ol); }
+.qs-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--ol);
+  position: sticky; bottom: -8px; margin-bottom: -8px; padding-bottom: 8px; background: var(--s1); } /* (on a low window the rows scroll under it: it is always in sight) */
 .qs-note { font-size: var(--fs-small); color: var(--tx2); }
 .qs-foot > .btn { margin-inline-end: -8px; } /* (its words line up with the switches above, not its padding) */
 @media (pointer: coarse) { .qs-row { min-height: 44px; } .qs-row .seg > button { height: 32px; } }

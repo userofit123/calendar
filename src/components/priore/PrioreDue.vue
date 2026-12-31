@@ -4,6 +4,7 @@ import Icon from "../Icon.vue";
 import { dayWords, dayAt, dayText } from "../../lib/priore.js";
 import { addDays, addMonths, monthDays, startOfDay, startOfWeek, weekStart } from "../../lib/calendar.js";
 import { useBack } from "../../core/back.js";
+import { usePlace } from "../../core/popPlace.js";
 
 // A due date that is changed where it shows: the day in words; pressed, a small picker opens under it (as Priore's
 // own): quick choices (today, tomorrow, next week, in a week, in a month), then the month to pick any day.
@@ -20,19 +21,15 @@ const words = computed(() => {
 
 // ---- the picker
 const open = ref(false);
-const pos = ref({});
 const btn = ref(null);
 const pop = ref(null);
+usePlace(pop, () => ({ anchor: btn.value, width: 288, exact: true }));
 const month = ref(Date.now()); // any day of the month shown
 const focusDay = ref(null);
 const today = () => startOfDay(Date.now());
 async function toggle() {
   if (props.locked || props.busy) return;
   if (open.value) return (open.value = false);
-  const r = btn.value.getBoundingClientRect();
-  const W = 288, H = 380;
-  pos.value = { left: Math.max(8, Math.min(r.left, innerWidth - W - 8)) + "px", width: W + "px",
-    ...(r.bottom + 6 + H > innerHeight && r.top > H ? { bottom: innerHeight - r.top + 6 + "px" } : { top: Math.min(r.bottom + 6, Math.max(8, innerHeight - H - 8)) + "px" }) };
   const at = dayAt(props.value) ?? today();
   month.value = at; focusDay.value = at;
   open.value = true;
@@ -84,7 +81,7 @@ function keys(e) {
   </span>
   <Teleport to="body">
     <div v-if="open" class="pm-catch" @pointerdown.self="open = false" @click.stop>
-      <div ref="pop" class="pdp glass-pop" role="dialog" aria-label="Due date" :style="pos" @keydown="keys">
+      <div ref="pop" class="pdp pop-fit glass-pop" role="dialog" aria-label="Due date" @keydown="keys">
         <div class="pdp-quick">
           <button v-for="p in PRESETS" :key="p.label" type="button" class="pdp-chip" :class="{ on: p.v === value }" :title="p.hint" @click="pick(p.v)">{{ p.label }}</button>
           <button v-if="value" type="button" class="pdp-chip clear" @click="pick('')">No date</button>
@@ -96,10 +93,12 @@ function keys(e) {
         </div>
         <div class="pdp-grid" role="grid" :aria-label="title">
           <span v-for="(w, i) in weekNames" :key="'w' + i" class="pdp-wd" aria-hidden="true">{{ w }}</span>
-          <button v-for="d in days" :key="d" type="button" class="pdp-day" role="gridcell"
+          <div v-for="w in 6" :key="w" class="pdp-week" role="row">
+          <button v-for="d in days.slice(w * 7 - 7, w * 7)" :key="d" type="button" class="pdp-day" role="gridcell"
                   :class="{ out: !inMonth(d), today: d === today(), on: d === chosen, past: d < today(), focus: d === startOfDay(focusDay) }"
                   :tabindex="d === startOfDay(focusDay) ? 0 : -1" :aria-label="dayLabel(d)" :aria-selected="d === chosen"
                   @click="pick(dayText(new Date(d)))">{{ new Date(d).getDate() }}</button>
+          </div>
         </div>
       </div>
     </div>
@@ -134,6 +133,7 @@ html.kbd .pd:has(.pd-b:focus-visible) { box-shadow: inset 0 0 0 2px var(--acc); 
 .pdp-nav { all: unset; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; cursor: pointer; color: var(--tx2); }
 .pdp-nav:dir(rtl) .icon { scale: -1 1; }
 .pdp-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+.pdp-week { display: contents; } /* (a row for screen readers; the grid places its days) */
 .pdp-wd { display: grid; place-items: center; height: 24px; font-size: var(--fs-label); color: var(--tx3); }
 .pdp-day { all: unset; box-sizing: border-box; display: grid; place-items: center; aspect-ratio: 1; border-radius: 50%; cursor: pointer;
   font-size: var(--fs-small); font-variant-numeric: tabular-nums; color: var(--tx); transition: background-color var(--d-hover) ease; }

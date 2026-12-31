@@ -9,6 +9,22 @@ export function reloadForUpdate() {
   location.reload();
   return true;
 }
+// Refresh, once the server was updated (core/update.js): a page is served from the copy its service worker keeps, so the
+// new worker, with the new build's copy, is waited for first. Not for ever: a slow or failed download loads what is there.
+export async function reloadNew(wait = 15_000) {
+  const fresh = async () => {
+    const reg = await navigator.serviceWorker?.getRegistration();
+    await reg?.update();
+    const next = reg?.installing ?? reg?.waiting;
+    if (next) await new Promise((done) => {
+      const look = () => /activated|redundant/.test(next.state) && done();
+      next.addEventListener("statechange", look);
+      look();
+    });
+  };
+  await Promise.race([fresh().catch(() => {}), new Promise((r) => setTimeout(r, wait))]);
+  location.reload();
+}
 // Vite says so when a piece fails to load ahead of time.
 addEventListener("vite:preloadError", (e) => { if (reloadForUpdate()) e.preventDefault(); });
 // An app's screen, loaded when it's first opened.

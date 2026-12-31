@@ -11,6 +11,7 @@ import { startWebIncoming } from "./core/incoming.js";
 import { startReminders, stopReminders } from "./core/reminders.js";
 import { startUpdateCheck } from "./core/update.js";
 import { startTray } from "./core/tray.js";
+import { unfinished } from "./lib/createEvent.js";
 import { startSegGlide } from "./core/segGlide.js";
 import { refreshArea } from "./core/places.js";
 import SignIn from "./components/auth/SignIn.vue";
@@ -47,6 +48,8 @@ const restart = () => location.reload();
 function openSettings(tab = "") { settings.value = tab; }
 // Calendars may have changed in Settings: the calendar loads them again.
 function closeSettings() { settings.value = null; tellChanged("calendar"); }
+// "Open again" on a form that wasn't saved: the form is in the calendar, so Settings closes first
+watch(unfinished, (d) => { if (d && settings.value !== null) closeSettings(); });
 // Ctrl+, (Command+, on a Mac): Settings. Ctrl+N: a new event, typed in Quick add (N alone does it too; a browser may
 // keep Ctrl+N for a new window, the installed app doesn't).
 function down(e) {
@@ -78,7 +81,7 @@ onUnmounted(() => removeEventListener("keydown", down));
   <SignIn v-else-if="gated()" />
   <div v-else-if="session.status === 'unknown'" class="boot" aria-busy="true" aria-label="Loading your calendar"></div>
   <div v-else class="app">
-    <CalendarApp :win="win" @settings="openSettings" />
+    <CalendarApp :win="win" :inert="settings !== null" @settings="openSettings" />
     <div v-if="crash" class="crash glass-pop" role="alert">
       <b>The calendar couldn't show this page.</b>
       <code>{{ crash }}</code>

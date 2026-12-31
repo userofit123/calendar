@@ -3,6 +3,8 @@ import { computed, nextTick, onMounted, ref, watch } from "vue";
 import Icon from "../Icon.vue";
 import { addDays, addMonths, monthDays, startOfDay, weekStart } from "../../lib/calendar.js";
 import { useBack } from "../../core/back.js";
+import { keepTab } from "../../core/focus.js";
+import { usePlace } from "../../core/popPlace.js";
 
 // The period's name in the top bar, pressed: a picker under it to go anywhere at once. The year (‹ 2026 ›), its twelve
 // months, and the chosen month's days; Today to come back. A month goes there at once (the picker stays, to pick a day
@@ -15,12 +17,9 @@ const today = startOfDay(Date.now());
 const focusDay = ref(startOfDay(props.at ?? today));
 const month = ref(focusDay.value); // any day of the month on show in the picker
 const year = computed(() => new Date(month.value).getFullYear());
-const pos = ref({});
+usePlace(pop, () => ({ anchor: props.anchor, width: 320, exact: true, side: "center" }));
 
 onMounted(async () => {
-  const r = props.anchor?.getBoundingClientRect?.() ?? { left: innerWidth / 2, width: 0, bottom: 60 };
-  const W = Math.min(320, innerWidth - 16);
-  pos.value = { width: W + "px", top: r.bottom + 6 + "px", left: Math.max(8, Math.min(r.left + r.width / 2 - W / 2, innerWidth - W - 8)) + "px" };
   await nextTick();
   pop.value?.querySelector(".pdp-day.focus")?.focus();
 });
@@ -71,7 +70,7 @@ function keys(e) {
 
 <template>
     <div class="pm-catch pp-catch" @pointerdown.self="outside">
-      <div ref="pop" class="pdp pp glass-pop" role="dialog" aria-label="Go to a date" :style="pos" @keydown="keys">
+      <div ref="pop" class="pdp pp pop-fit glass-pop" role="dialog" aria-label="Go to a date" @keydown="keys" @keydown.tab="keepTab">
         <div class="pdp-head pp-year">
           <button type="button" class="pdp-nav" aria-label="Previous year" @click="setYear(-1)"><Icon name="chevronl" :size="14" /></button>
           <!-- the year can be typed: Enter or leaving it goes there, Esc puts it back, ↑ ↓ step a year -->
@@ -83,10 +82,12 @@ function keys(e) {
         </div>
         <div class="pdp-grid" role="grid" :aria-label="new Date(month).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })">
           <span v-for="(w, i) in weekNames" :key="'w' + i" class="pdp-wd" aria-hidden="true">{{ w }}</span>
-          <button v-for="d in days" :key="d" type="button" class="pdp-day" role="gridcell"
+          <div v-for="w in 6" :key="w" class="pdp-week" role="row">
+          <button v-for="d in days.slice(w * 7 - 7, w * 7)" :key="d" type="button" class="pdp-day" role="gridcell"
                   :class="{ out: !inMonth(d), today: d === today, on: d === chosen, focus: d === startOfDay(focusDay) }"
                   :tabindex="d === startOfDay(focusDay) ? 0 : -1" :aria-label="dayLabel(d)" :aria-selected="d === chosen"
                   @click="pickDay(d)">{{ new Date(d).getDate() }}</button>
+          </div>
         </div>
         <div class="pp-foot"><button type="button" class="pdp-chip" @click="pickDay(today)">Today</button></div>
       </div>

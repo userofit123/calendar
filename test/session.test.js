@@ -7,7 +7,9 @@ const def = (k, value) => Object.defineProperty(globalThis, k, { value, configur
 def("localStorage", { getItem: (k) => store[k] ?? null, setItem: (k, v) => (store[k] = String(v)), removeItem: (k) => delete store[k] });
 def("window", globalThis);
 def("document", { hidden: false, addEventListener() {}, createElement: () => ({}) });
-def("addEventListener", () => {});
+const heard = {};
+def("addEventListener", (what, fn) => (heard[what] = fn));
+def("dispatchEvent", (e) => heard[e.type]?.(e));
 def("location", { href: "http://calendar.local/", reload: () => did.push("reload") });
 const sub = { unsubscribe: async () => did.push("unsubscribed") };
 def("navigator", { serviceWorker: { getRegistration: async () => ({ pushManager: { getSubscription: async () => sub } }) } });
@@ -15,6 +17,8 @@ def("Capacitor", { Plugins: { CalendarNotify: { setup: async (o) => did.push("al
 let answer = async () => { throw new Error("no network"); };
 def("fetch", (...a) => answer(...a));
 const { signOut, checkSession } = await import("../src/core/session.js");
+const { call, session } = await import("../src/core/server.js");
+const { rememberPlace, placeOf, setArea, myArea, setAreaAuto, areaAuto } = await import("../src/core/places.js");
 const { notes, dismissToast } = await import("../src/stores/notes.js");
 
 test("signing out ends this device's notifications, also when the server can't be reached", async () => {
@@ -62,4 +66,44 @@ test("the desktop app's own server came back on another port: its key is still r
   answer = async (_url, o) => new Response(JSON.stringify(o.headers.authorization === "Bearer new" ? { user: { id: "1" } } : {}));
   assert.equal(await checkSession(), "in");
   assert.equal(store["calendar:token"], "new");
+});
+
+// what a device keeps of the calendar: the saved copy, the places looked up, the area. left(): which are still there
+const COPIES = ["calendar:offline", "calendar:places", "calendar:area", "calendar:area-auto"];
+function keepCopies() {
+  Object.assign(store, { "calendar:offline": "{}", "calendar:token": "k", "calendar:theme": "{}" });
+  setArea({ lat: 1, lon: 2, name: "Here" }); setAreaAuto(true); rememberPlace("Hall", { lat: 1, lon: 2 });
+}
+const left = () => COPIES.filter((k) => store[k] !== undefined);
+const json = (status, body) => async () => new Response(JSON.stringify(body), { status });
+
+test("the sign-in ended (signed out elsewhere, or not used for 90 days): the device's copy goes, its look stays", async () => {
+  for (const [how, ask] of [[json(401, { error: "sign-in" }), () => call("calendar/events").catch(() => {})], [json(200, { mode: "on", setup: false, user: null }), checkSession]]) {
+    keepCopies();
+    answer = how;
+    await ask();
+    assert.equal(session.status, "out");
+    assert.deepEqual(left(), []);
+    assert.deepEqual([myArea(), areaAuto.on, placeOf("Hall")], [null, false, undefined]);
+    assert.equal(store["calendar:theme"], "{}");
+  }
+});
+
+test("no answer, or one that isn't clear, leaves the device's copy", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const page = async () => new Response("<h1>Sign in to the network</h1>", { status: 401 });
+  for (const how of [async () => { throw new Error("no network"); }, page, json(401, { error: "proxy" }), json(403, { error: "host-not-allowed" }), json(503, { error: "accounts-damaged" }), json(200, {}), json(200, { mode: "on", setup: true, user: null })]) {
+    keepCopies();
+    answer = how;
+    await call("calendar/events").catch(() => {});
+    await checkSession();
+    assert.deepEqual(left(), COPIES);
+  }
+});
+
+test("signing out also takes the places looked up and the area", async () => {
+  keepCopies();
+  answer = json(200, {});
+  await signOut();
+  assert.deepEqual(left(), []);
 });

@@ -39,7 +39,7 @@ html:not(.kbd) :focus-visible { outline: none !important; }
   transition: background-color var(--d-hover) ease, color var(--d-hover) ease, transform var(--d-press) var(--ease-out); }
 /* press: a small give under the finger or the mouse, the same everywhere */
 .btn:active:not(:disabled), .ib:active:not(:disabled) { transform: scale(.97); }
-:is(.btn, .ib):disabled { cursor: default; opacity: .5; }
+:is(.btn, .ib):is(:disabled, [aria-disabled="true"]) { cursor: default; opacity: .5; }
 /* a link made to look like a button: its colour, not the browser's link blue and underline */
 a.btn { color: var(--tx); text-decoration: none; }
 .btn.filled { background: var(--acc); color: var(--on); }
@@ -87,7 +87,8 @@ body { overflow: hidden; height: 100dvh; }
 .glass-pop { background: var(--pop); -webkit-backdrop-filter: var(--pop-fx); backdrop-filter: var(--pop-fx);
   border: 1px solid var(--pop-bd);
   box-shadow: var(--pop-hl), 0 24px 60px -18px #0008, 0 2px 8px -2px #0003; }
-
+/* a popup that opens at something on the page: no taller than the room it has there (core/popPlace.js), the rest scrolls */
+.pop-fit { box-sizing: border-box; max-height: var(--fp-room, 100dvh); overflow-y: auto; overscroll-behavior: contain; }
 
 /* Sliding highlight under the chosen segment or tab (core/segGlide.js: every .seg, and v-seg-glide).
    The highlight is the row's ::before, behind the buttons (isolation keeps it inside the row). */

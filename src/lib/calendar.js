@@ -266,21 +266,22 @@ export const timesOn = (e, d) => { const { s, e: end } = span(e); return s < d |
 export const yearOf = (t, now = Date.now()) => (new Date(t).getFullYear() === new Date(now).getFullYear() ? undefined : "numeric");
 // The period's name in the top bar: a month, a day, or a range of days (a range within one month is named as its month).
 // form: 0 the whole of it (Wednesday, September 30; Sep 28 – Oct 4, 2026), 1 shorter (Wed, Sep 30; Sep 28 – Oct 4),
-// 2 the shorter one on two lines, for the narrowest bars. CalendarApp.vue (fitBar) picks the first that fits.
+// 2 the shorter one on two lines, for the narrowest bars, 3 that with its days in numbers (12/30 –, 1/5/2028), where a
+// language's short months are long. CalendarApp.vue (fitBar) picks the first that fits.
 export function periodName(view, from, days = 1, form = 0, now = Date.now()) {
   const last = addDays(from, days - 1), say = (t, o) => new Date(t).toLocaleDateString(undefined, o);
-  const length = form ? "short" : "long", other = yearOf(from, now);
+  const length = form ? "short" : "long", other = yearOf(from, now), two = form > 1, month = form === 3 ? "numeric" : "short";
   if (view === "day") {
     // (on two lines a day of another year has its year in the weekday's place: the day's own heading has the weekday)
-    if (form === 2) return [other ? "" : say(from, { weekday: "short" }), say(from, { month: "short", day: "numeric" }), other ? say(from, { year: "numeric" }) : ""].filter(Boolean).join("\n");
+    if (two) return [other ? "" : say(from, { weekday: "short" }), say(from, { month, day: "numeric" }), other ? say(from, { year: "numeric" }) : ""].filter(Boolean).join("\n");
     return say(from, { weekday: length, month: length, day: "numeric", year: other });
   }
   if (view === "month" || new Date(from).getMonth() === new Date(last).getMonth()) {
-    return form === 2 ? `${say(from, { month: "short" })}\n${say(from, { year: "numeric" })}` : say(from, { month: length, year: "numeric" });
+    return two ? `${say(from, { month: "short" })}\n${say(from, { year: "numeric" })}` : say(from, { month: length, year: "numeric" });
   }
   // (a range's year always in its whole name; in the shorter ones only when none of it is in this year)
-  const day = { month: "short", day: "numeric" }, end = say(last, { ...day, year: !form || (other && yearOf(last, now)) ? "numeric" : undefined });
-  return `${say(from, day)} –${form === 2 ? "\n" : " "}${end}`;
+  const day = { month, day: "numeric" }, end = say(last, { ...day, year: !form || (other && yearOf(last, now)) ? "numeric" : undefined });
+  return `${say(from, day)} –${two ? "\n" : " "}${end}`;
 }
 
 // What New event says when no calendar can take it: none read yet (sources null), none at all, or none that can be written to.

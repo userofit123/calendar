@@ -1,16 +1,18 @@
 import { api, call, token, setToken, session, setServerBase, serverBase, noServer, setup, whyNot } from "./server.js";
 import { toast } from "../stores/notes.js";
+import { forgetPlaces } from "./places.js";
 
 // Signing in and out. A device remembers who used it last: when someone else signs in,
 // the previous person's setup is cleared from this device first.
 const LAST = "calendar:user";
 // Kept on this device per person; cleared when another person signs in, and on sign-out.
-const PERSONAL = ["calendar:theme", "calendar:view", "calendar:cal-side", "calendar:offline"];
+const COPY = "calendar:offline"; // last month to next month, for when the server can't be reached (CalendarApp.vue)
+const PERSONAL = ["calendar:theme", "calendar:view", "calendar:cal-side", COPY];
 const WIPE = "calendar:wipe";
 // What one account (core/accounts.js) keeps apart from the others: the personal keys, plus where its server is,
 // this device's key for it, and who used it last.
 export const ACCOUNT_KEYS = [...PERSONAL, "calendar:server", "calendar:token", LAST];
-const wipe = () => PERSONAL.forEach((k) => localStorage.removeItem(k));
+const wipe = () => { PERSONAL.forEach((k) => localStorage.removeItem(k)); forgetPlaces(); };
 
 // Runs before any store reads this device's copy (this module is imported first): a sign-out or a change
 // of person asked for a clean start, and anything a closing page wrote back afterwards is dropped here.
@@ -25,14 +27,21 @@ function startOver(why = "1") {
   location.reload();
 }
 
+// The server says this device's sign-in has ended (signed out from another device, or not used for 90 days): what this
+// device keeps of the calendar goes too, as whoever holds it may not be its person. How it looks stays. Only on
+// Calendar's own clear answer: no answer, or one from something in between, changes nothing.
+const ended = () => { if (!ownServer()) { localStorage.removeItem(COPY); forgetPlaces(); } };
+addEventListener("calendar:sign-in-ended", ended);
+
+// The desktop app's own server is the one asked: its person belongs to the app, which signs them in by itself.
+const ownServer = () => { const h = window.calendarApp; return !!(h?.desktop && h.localSignIn && serverBase() && serverBase() === h.localUrl()); };
 // The desktop app's local account (core/accounts.js) whose key stopped working: the app signs its person in again.
 // (Not imported from accounts.js: that module needs this one loaded first.)
 let healed = false;
 async function healLocal() {
-  const h = window.calendarApp;
-  if (healed || !h?.desktop || !h.localSignIn || !serverBase() || serverBase() !== h.localUrl()) return false;
+  if (healed || !ownServer()) return false;
   healed = true;
-  const fresh = await h.localSignIn().catch(() => null);
+  const fresh = await window.calendarApp.localSignIn().catch(() => null);
   if (!fresh?.token) return false;
   setToken(fresh.token);
   return true;
@@ -68,7 +77,7 @@ export async function checkSession() {
       localStorage.setItem(LAST, s.user.id);
       Object.assign(session, { status: "in", user: s.user });
     } else if (!s.setup && (await healLocal())) return checkSession();
-    else { session.status = s.setup ? "setup" : "out"; setup.needed = !!s.code; }
+    else { if (s.mode === "on" && !s.setup) ended(); session.status = s.setup ? "setup" : "out"; setup.needed = !!s.code; }
   } catch {
     // No server answers (offline, or the preview): work with what this device already has,
     // and keep asking, so everything comes back by itself when the server does.

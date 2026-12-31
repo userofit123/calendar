@@ -6,7 +6,7 @@ const now = atTime("2026-12-31", "10:00"), day = (k) => fromKey(k);
 const say = (t, o) => new Date(t).toLocaleDateString(undefined, o);
 
 test("the bar's name of a day has its year when it isn't this one, in every form", () => {
-  for (const f of [0, 1, 2]) {
+  for (const f of [0, 1, 2, 3]) {
     assert.match(periodName("day", day("2028-01-01"), 1, f, now), /2028/);
     assert.doesNotMatch(periodName("day", day("2026-01-01"), 1, f, now), /2026/);
   }
@@ -19,6 +19,13 @@ test("no form of the bar's name is longer than the one before, and the last is s
     assert.ok(longest(a) >= longest(b) && longest(b) > longest(c), `${a} | ${b} | ${c}`);
     assert.equal(c.split("\n").length, 2);
   }
+});
+
+test("where short months are long, the narrowest name says its days in numbers, the year still there", () => {
+  const n = { month: "numeric", day: "numeric" };
+  assert.equal(periodName("week", day("2027-12-30"), 7, 3, now), `${say(day("2027-12-30"), n)} –\n${say(day("2028-01-05"), { ...n, year: "numeric" })}`);
+  assert.equal(periodName("day", day("2028-01-01"), 1, 3, now), `${say(day("2028-01-01"), n)}\n2028`);
+  assert.equal(periodName("month", day("2026-09-01"), 1, 3, now), periodName("month", day("2026-09-01"), 1, 2, now));
 });
 
 test("a range within one month is named as its month, one across two with both days", () => {

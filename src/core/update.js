@@ -8,6 +8,7 @@ import { guard } from "../phone/net.js";
 // this app (the desktop or Android app's own version) and with the server itself. Settings → About shows it,
 // and the desktop and Android apps say so once per new version.
 import { newerVersion, updateStep } from "../lib/updateStep.js";
+import { reloadNew } from "./stale.js";
 
 export const update = reactive({ app: import.meta.env.VITE_APP_VERSION ?? "", server: "", latest: "", url: "", error: null, token: false, canSetToken: false, busy: false });
 const isApp = () => !!(window.calendarApp?.desktop || window.calendarApp?.android);
@@ -137,7 +138,7 @@ export async function refreshUpdate() {
   if (self.state === "ready") return installUpdate();
   await lookForUpdate(true);
   if (!isApp()) {
-    if (update.server && update.app && newer(update.server, update.app)) location.reload();
+    if (update.server && update.app && newer(update.server, update.app)) await reloadNew();
     return;
   }
   if (!self.can || !appBehind()) return;

@@ -79,6 +79,8 @@ async function ask(p, opts) {
     const err = new Error(`server said ${res.status}`);
     err.status = res.status;
     err.data = await res.json().catch(() => ({}));
+    // Calendar's own answer, not one of a proxy in front of it: the sign-in has ended (core/session.js clears the copy)
+    if (res.status === 401 && err.data?.error === "sign-in") dispatchEvent(new Event("calendar:sign-in-ended"));
     throw err;
   }
   return res.json();

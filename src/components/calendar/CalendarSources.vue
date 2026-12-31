@@ -2,7 +2,7 @@
 import { defaultCal, setDefaultCal } from "../../core/defaultCal.js";
 import SelectBox from "../fields/SelectBox.vue";
 import { candlesUrl, CANDLE_MINUTES } from "../../lib/candles.js";
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { call, api, serverBase, noAnswer, whyNot } from "../../core/server.js";
 import Icon from "../Icon.vue";
 import { prioreKeys, forgetPrioreKeys, keyLabel, keyProblem } from "../../lib/prioreKeys.js";
@@ -38,13 +38,14 @@ function rename(s, box) {
   box.value = name || s.name;
   if (name && name !== s.name) patch(s, { name });
 }
-// Remove asks by turning into a bin that the next press uses. It turns back by itself after a few seconds, when the
-// focus leaves it, and when something else is pressed.
+// Remove asks by turning into a bin that the next press uses. It turns back by itself after a while (long
+// enough to hear it said by a screen reader, sureText), when the focus leaves it, and when something else is pressed.
 const sure = ref(null);
 let sureT = 0;
 const pressedElsewhere = (e) => { if (!e.target.closest?.(".cs-sure")) unsure(); };
 function unsure() { sure.value = null; clearTimeout(sureT); removeEventListener("pointerdown", pressedElsewhere, true); }
-function askSure(id) { unsure(); sure.value = id; sureT = setTimeout(unsure, 4000); addEventListener("pointerdown", pressedElsewhere, true); }
+function askSure(id) { unsure(); sure.value = id; sureT = setTimeout(unsure, 12_000); addEventListener("pointerdown", pressedElsewhere, true); }
+const sureText = computed(() => { const s = list.value.find((x) => x.id === sure.value); return s ? `Remove ${s.name}? Press the button again to remove it.` : ""; });
 onBeforeUnmount(unsure);
 async function remove(s) {
   // an uploaded file's calendar: asked in a window, since its events go with it and can't come back but by the file
@@ -135,10 +136,12 @@ function trustCert(s) {
   const b = browse[s.id], x = list.value.find((c) => c.server === s.id && c.problem === "cert-changed");
   b.trust = b.cert.fingerprint;
   showCalendars(s);
+  nextTick(() => boxes[s.id]?.focus({ preventScroll: true })); // (the question is gone: the focus stays with its server, whose calendars come next)
   if (x) newCert(x, b.trust, false);
 }
 // A calendar whose server has another certificate now: first the question, then (trust: the fingerprint seen) the new one
 // is kept, for every calendar of that server. Its list of calendars below is asked for again with it.
+const boxes = {}; // a server's or a calendar's id → its element
 const certs = reactive({}); // calendar id → { cert, busy, err }
 async function newCert(s, trust, below = true) {
   certs[s.id] ??= { cert: null, busy: false, err: "" };
@@ -149,6 +152,8 @@ async function newCert(s, trust, below = true) {
     const { ids } = await call(`calendar/sources/cert?id=${encodeURIComponent(s.id)}`, { method: "POST", body: { trust } });
     for (const x of list.value) if (ids.includes(x.id)) { delete x.problem; delete certs[x.id]; }
     const server = below && allServers.value?.find((x) => x.id === s.server);
+    // (the question is gone: the focus goes to its calendar's switch)
+    if (below) nextTick(() => { if (document.activeElement === document.body) boxes[s.id]?.querySelector(".switch")?.focus({ preventScroll: true }); });
     if (server) { if (browse[server.id]) browse[server.id].trust = trust; showCalendars(server); }
   } catch (e) {
     if (e.data?.error === "cert") c.cert = e.data;
@@ -247,11 +252,12 @@ onMounted(() => { load(); loadServers(); loadKeys(); });
       <p v-if="err" class="srv-err" role="alert">{{ err }}</p>
       <section class="cs-sec" aria-labelledby="cs-yours">
         <h3 id="cs-yours">Your calendars</h3>
+        <p class="sr-only" role="status">{{ sureText }}</p>
         <p class="cs-hint">Every calendar here shows on all your devices.</p>
         <div v-if="!data && !err" class="w-loading"><i class="sk" /><i class="sk" /></div>
         <p v-else-if="!list.length" class="cs-hint">None yet. Add one below.</p>
 
-        <div v-for="s in list" :key="s.id" class="cs-row">
+        <div v-for="s in list" :key="s.id" :ref="(el) => (boxes[s.id] = el)" class="cs-row">
           <button class="cs-color" :style="{ '--c': colorOf(s.color) }" :aria-label="`Colour of ${s.name}`" :aria-expanded="swatch === s.id" @click="swatch = swatch === s.id ? null : s.id"></button>
           <span class="cs-name">
             <input :value="s.name" :aria-label="`Name of ${s.name}`" maxlength="60" dir="auto" @change="rename(s, $event.target)" />
@@ -264,7 +270,7 @@ onMounted(() => { load(); loadServers(); loadKeys(); });
           <p v-if="(s.problem || s.skipped) && !s.hidden" class="cs-problem" role="note"><Icon name="info" :size="15" /><span><b>{{ problemText(s.problem ?? "skipped", s).title }}.</b> {{ problemText(s.problem ?? "skipped", s).fix }}</span></p>
           <template v-if="s.problem === 'cert-changed' && !s.hidden">
             <CertQuestion v-if="certs[s.id]?.cert" changed :name="s.host || s.name" :cert="certs[s.id].cert" :busy="certs[s.id].busy" @trust="newCert(s, certs[s.id].cert.fingerprint)" />
-            <button v-else class="btn tonal sm cs-newcert" :disabled="certs[s.id]?.busy" @click="newCert(s)">See the new certificate</button>
+            <button v-else class="btn tonal sm cs-newcert" :aria-disabled="certs[s.id]?.busy || null" @click="newCert(s)">See the new certificate</button>
             <p v-if="certs[s.id]?.err" class="srv-err cs-newcert" role="alert">{{ certs[s.id].err }}</p>
           </template>
           <div v-if="swatch === s.id" class="cs-swatches" role="radiogroup" :aria-label="`Colour of ${s.name}`">
@@ -293,7 +299,7 @@ onMounted(() => { load(); loadServers(); loadKeys(); });
         <div v-if="tab === 'server'" class="cs-pane">
           <div v-if="!servers" class="w-loading"><i class="sk" /><i class="sk" /></div>
           <p v-else-if="!servers.length" class="cs-hint">No calendar server is running on this server. Radicale, Baïkal, Nextcloud and other CalDAV servers running in Docker show up here by themselves; one somewhere else can be added by its address, below.</p>
-          <div v-for="s in allServers ?? []" :key="s.id" class="cw-src">
+          <div v-for="s in allServers ?? []" :key="s.id" :ref="(el) => (boxes[s.id] = el)" class="cw-src" role="group" tabindex="-1" :aria-label="s.name === s.product ? s.product : `${s.product}, ${s.name}`">
             <h5><Icon name="server" :size="14" />{{ s.product }}<small v-if="s.name !== s.product">{{ s.name }}</small></h5>
             <div v-if="browse[s.id]?.state === 'unreachable' || (s.state === 'unreachable' && !browse[s.id])" class="cw-retry">
               <p class="cs-hint">{{ browse[s.id]?.why || `${s.product} isn't answering.` }}</p>

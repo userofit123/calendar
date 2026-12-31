@@ -15,6 +15,7 @@ onMounted(() => { if (props.changed) el.value.focus({ preventScroll: true }); })
     <p v-if="changed" class="cs-hint"><b>{{ name }} has a new certificate</b><template v-if="cert.name"> ({{ cert.name }})</template>. Trust it only if you renewed it and this is the fingerprint your server shows:</p>
     <p v-else class="cs-hint"><b>{{ name }} uses its own certificate</b><template v-if="cert.name"> ({{ cert.name }})</template>, so it can't be checked the usual way. Trust it only if this is the fingerprint your server shows:</p>
     <code>{{ cert.fingerprint }}</code>
-    <button class="btn tonal sm" :disabled="busy" @click="$emit('trust')">Trust this certificate</button>
+    <!-- (not `disabled`: the focus would leave it while it waits, and be lost when the server says no) -->
+    <button class="btn tonal sm" :aria-disabled="busy || null" @click="busy || $emit('trust')">Trust this certificate</button>
   </div>
 </template>

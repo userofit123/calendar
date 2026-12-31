@@ -1,6 +1,7 @@
 <script setup>
 import { ref, computed, onMounted, onBeforeUnmount, nextTick, watch } from "vue";
 import { useBack, useBackTrail } from "../../core/back.js";
+import { keepTab, useFocusBack } from "../../core/focus.js";
 import Icon from "../Icon.vue";
 import { useSheetSwipe } from "../../lib/sheetSwipe.js";
 import { phone } from "../../core/device.js";
@@ -75,6 +76,7 @@ useBack(() => true, () => emit("close"));
 // Back goes to the tab you were on before, then closes Settings.
 useBackTrail(() => tab.value, () => tab.value, (t) => pick(t));
 const box = ref(null), body = ref(null);
+useFocusBack(box);
 // On a phone this is a sheet from the bottom: a drag down closes it, from its title bar always, from anywhere else
 // while the tab under the finger is scrolled to its top
 const swipe = useSheetSwipe(() => (phone.value ? box.value : null), () => emit("close"), { handle: ".set-head" });
@@ -101,7 +103,7 @@ function navKey(e) {
 
 <template>
   <div class="set-catch" @pointerdown.self="emit('close')">
-    <section ref="box" class="set set-wide glass-pop" role="dialog" aria-modal="true" aria-labelledby="set-t" tabindex="-1" @keydown.esc.stop="emit('close')" @touchstart="swipe.onStart" @touchmove="swipe.onMove" @touchend="swipe.onEnd" @touchcancel="swipe.onEnd">
+    <section ref="box" class="set set-wide glass-pop" role="dialog" aria-modal="true" aria-labelledby="set-t" tabindex="-1" @keydown.esc.stop="emit('close')" @keydown.tab="keepTab" @touchstart="swipe.onStart" @touchmove="swipe.onMove" @touchend="swipe.onEnd" @touchcancel="swipe.onEnd">
       <header class="set-head">
         <h2 id="set-t">Settings</h2>
         <button class="ib sm" aria-label="Close settings" @click="emit('close')"><Icon name="close" :size="18" /></button>

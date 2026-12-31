@@ -19,6 +19,11 @@ export function placeOf(q, now = Date.now()) {
   if (!k) return undefined;
   return { found: k.p ?? null, fresh: now - k.t < (k.p ? 30 : 1) * DAY };
 }
+// Signed out (core/session.js): the places looked up and the area go from this device
+export function forgetPlaces() {
+  kept = null; area.v = null; areaAuto.on = false;
+  for (const k of [KEY, AREA, AUTO, AUTO_AT]) try { localStorage.removeItem(k); } catch {}
+}
 export function rememberPlace(q, found, now = Date.now()) {
   const m = all(), k = placeKey(q);
   if (!k || k.length > 200) return;
