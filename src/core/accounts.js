@@ -1,6 +1,6 @@
 import { reactive } from "vue";
 import { ACCOUNT_KEYS, refusedText } from "./session.js";
-import { serverAddress, startState, baseFor, addServerTo, removeFrom, blockedMixed, cleanName, ownName } from "./serverList.js";
+import { serverAddress, startState, baseFor, addServerTo, removeFrom, blockedMixed } from "./serverList.js";
 
 // Accounts, in the apps (desktop and Android): the app can hold several side by side and switch between them.
 //  - local: everything stays on this device. In the desktop app that's the app's own server running inside the
@@ -114,18 +114,6 @@ export async function addServer(input) {
   accounts.chosen = true;
   save();
   switchTo(list[list.length - 1].id);
-}
-
-export function renameAccount(id, name) {
-  const acc = accounts.list.find((a) => a.id === id);
-  if (!acc || !cleanName(name)) return;
-  acc.name = cleanName(name);
-  save();
-}
-// The server's own name, once known, for an account nobody named (core/servers.js).
-export function noteOwnName(name, host) {
-  const next = ownName(accounts.list, accounts.active, name, host);
-  if (next !== accounts.list) { accounts.list = next; save(); }
 }
 
 // Takes it off this device. A server account's things stay on its server; the local account's data stays in the

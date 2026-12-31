@@ -24,47 +24,30 @@
   /* type: one scale, the same on a phone and a computer. Body text, fields, menus and buttons are --fs-body;
      a field's label, sub-lines and meta --fs-small; tags and uppercase section heads --fs-label (nothing under 12px).
      --fs-row (500) for the title of a list or switch row, --fs-title for a section or card title, --fs-h2 for a sheet's or window's heading, --fs-h1 for a page title (26px on a phone),
-     --fs-xl for an article's title on a computer and big figures, --fs-display for the clock; --fs-read for reading. */
-  --fs-display: 36px; --fs-xl: 30px; --fs-h1: 30px; --fs-h2: 17px; --fs-title: 16px; --fs-read: 16px;
+     --fs-display for the clock. */
+  --fs-display: 36px; --fs-h1: 30px; --fs-h2: 17px; --fs-title: 16px;
   --fs-row: 15px; --fs-body: 14px; --fs-small: 12.5px; --fs-label: 12px;
   --fw-light: 300; --fw-regular: 450; --fw-row: 500; --fw-medium: 600; --fw-bold: 650;
   /* status: up (answering, ok), soon (a warning), down (not answering, an error). The plain colour is for dots,
      rings and fills; the -fg one is for text on --bg/--s1 (4.5:1, darker in light mode, lighter in dark). */
   --up: #30a46c; --soon: #e5a23d; --down: #e5484d;
   --up-fg: #1d7a4c; --soon-fg: #a35d00; --down-fg: #c4262c;
-  --ok: var(--up); --warn: var(--soon); --danger: var(--down);
-  --ok-fg: var(--up-fg); --warn-fg: var(--soon-fg); --danger-fg: var(--down-fg);
-  /* the dim layer behind dialogs and folders */
+  --warn-fg: var(--soon-fg);
+  /* the dim layer behind dialogs */
   --scrim: color-mix(in srgb, #000 38%, transparent);
   /* keyboard focus: a ring in the accent, with a soft halo under it so it reads on any wallpaper */
   --focus-ring: 2px solid var(--acc);
   --focus-halo: 0 0 0 4px color-mix(in srgb, var(--bg) 70%, transparent);
-  /* What sits over what, lowest first. Windows stay inside their own band (each window adds its place, 1..n,
-     to --z-win and never goes past --z-win-top), so the taskbar, menus, dialogs and the lock screen are always above them. */
-  --z-win: 100; --z-win-top: 1099;
-  --z-phone-split: 1100; /* the line between two apps on a phone */
-  --z-phone-nav: 1150;   /* the bar on a phone, on every screen but home (Back, the dock's apps, Home, open apps) */
-  --z-pill: 1200;        /* the desktop's name, shown for a moment */
-  --z-folder: 1300;
-  --z-phone-switch: 4000; --z-phone-notes: 4500;
-  --z-phone-nav-over: 4600; /* that bar over all apps, the open apps or notifications */
-  --z-phone-quick: 4650; /* quick settings, pulled down over everything on the phone, that bar too */
-  --z-mini: 4700; --z-snap: 4800; --z-launcher: 4900; --z-notes: 4900;
-  --z-taskbar: 5000;
-  --z-offline: 7900; --z-toast: 8000; --z-menu: 9000; --z-ask: 9200; --z-gate: 9500; --z-lock: 9600; --z-winbar: 9700; /* the desktop app's window buttons and drag strip, over everything (app.css) */
-  /* motion. Enter and exit use --ease-out (exit ~30% shorter); things moving across the screen use --ease-in-out;
-     sheets and pushes --ease-drawer; --ease-settle (a ~3% overshoot) ONLY for a drop settling and the badge bump.
+  /* what sits over what, lowest first */
+  --z-toast: 8000; --z-menu: 9000; --z-ask: 9200; --z-gate: 9500; --z-winbar: 9700; /* the desktop app's window buttons and drag strip, over everything (app.css) */
+  /* motion. Enter and exit use --ease-out (exit ~30% shorter); sheets and pushes --ease-drawer; --ease-settle (a ~3% overshoot) ONLY for a drop settling and the badge bump.
      Hover and colour changes: plain `ease` at --d-hover. Nothing on screen uses ease-in; never `transition: all`. */
   --ease-out: cubic-bezier(.23, 1, .32, 1);
-  --ease-in-out: cubic-bezier(.77, 0, .175, 1);
   --ease-drawer: cubic-bezier(.32, .72, 0, 1);
   --ease-settle: cubic-bezier(.34, 1.18, .64, 1);
-  --ease: var(--ease-out);     /* old name, kept working */
-  --spring: var(--ease-settle); /* old name, softened: no more 40% overshoot */
   /* the --d-* names follow Settings → Appearance → Animations too (--motion-scale, set below) */
-  --d-press: calc(120ms * var(--motion-scale)); --d-hover: calc(120ms * var(--motion-scale)); --d-xs: calc(100ms * var(--motion-scale));
-  --d-s: calc(160ms * var(--motion-scale)); --d-m: calc(220ms * var(--motion-scale)); --d-l: calc(320ms * var(--motion-scale));
-  --d-toast: calc(400ms * var(--motion-scale));
+  --d-press: calc(120ms * var(--motion-scale)); --d-hover: calc(120ms * var(--motion-scale));
+  --d-s: calc(160ms * var(--motion-scale));
   /* hover: one ink wash for every row, tile and icon button under the pointer */
   --hover: color-mix(in srgb, var(--tx) 8%, transparent);
   /* static: dark specks and light specks, each see-through by how far the noise strays from its middle */
@@ -79,8 +62,7 @@ html[data-mode="dark"] {
   --scrim: color-mix(in srgb, #000 55%, transparent);
 }
 
-/* the page backdrop. --wall is the picture itself, so the phone's frosted glass can draw a blurred copy of it
-   (.wall-frost, base.css) */
+/* the page backdrop: --wall is the picture itself */
 html { --wall: var(--bg-glow); }
 html[data-bg="mesh"] { --wall: var(--bg-mesh); }
 html[data-bg="diagonal"] { --wall: var(--bg-diagonal); }
@@ -94,7 +76,7 @@ html[data-bg="flat"] { --wall: var(--bg-flat); }
 html::before { content: ""; position: fixed; inset: 0; z-index: -3; pointer-events: none; background: var(--wall); transition: background .4s; }
 
 /* texture over the backdrop. --tsc is its density (1 = default, more = finer), --toa its strength (1 = default, 2 at most);
-   both come from theme.js. The phone's Appearance preview (.lp-tex) draws the same layer. */
+   both come from theme.js. */
 :root { --tsc: 1; --toa: 1; }
 body::before { content: ""; position: fixed; inset: 0; z-index: -2; pointer-events: none; display: none; }
 html[data-tex="dots"] { --texi: radial-gradient(color-mix(in srgb,var(--tx) calc(14% * var(--toa)),transparent) 1.2px,transparent 1.8px); --texs: calc(22px / var(--tsc)) calc(22px / var(--tsc)); }
@@ -102,12 +84,11 @@ html[data-tex="stripes"] { --texi: repeating-linear-gradient(135deg,color-mix(in
 html[data-tex="grid"] { --texi: linear-gradient(color-mix(in srgb,var(--tx) calc(6% * var(--toa)),transparent) 1px,transparent 1px), linear-gradient(90deg,color-mix(in srgb,var(--tx) calc(6% * var(--toa)),transparent) 1px,transparent 1px);
   --texs: calc(28px / var(--tsc)) calc(28px / var(--tsc)); }
 html[data-tex="static"] { --texi: var(--noise); --texs: calc(160px / var(--tsc)) calc(160px / var(--tsc)); }
-html:is([data-tex="dots"],[data-tex="stripes"],[data-tex="grid"],[data-tex="static"]) body::before,
-html:is([data-tex="dots"],[data-tex="stripes"],[data-tex="grid"],[data-tex="static"]) .lp-tex { display: block; background-image: var(--texi); background-size: var(--texs); background-position: 0 0; }
+html:is([data-tex="dots"],[data-tex="stripes"],[data-tex="grid"],[data-tex="static"]) body::before { display: block; background-image: var(--texi); background-size: var(--texs); background-position: 0 0; }
 /* the static texture: dark and light specks laid on as they are (no blending), so the same strength is the same grain
    in light and dark mode: on a light wallpaper the dark specks show, on a dark one the light specks.
    Its strength is the layer's opacity. */
-html[data-tex="static"] body::before, html[data-tex="static"] .lp-tex { opacity: min(1, calc(var(--grain) * var(--toa))); }
+html[data-tex="static"] body::before { opacity: min(1, calc(var(--grain) * var(--toa))); }
 /* the same grain reads much bolder as light specks on a dark wallpaper than as dark specks on a light one, so dark mode
    lays on a little over half as much: to the eye, a strength looks the same in both */
 html { --grain: .12; }
@@ -126,33 +107,18 @@ html[data-mode="dark"] { --grain: .07; }
   --panel-fx: none;
   --pop: color-mix(in srgb,var(--bg) 92%,transparent);
   --pop-fx: blur(24px) saturate(1.6);
-  /* open apps and pages: frosted, so the wallpaper shows through softly */
-  --app-bg: color-mix(in srgb,var(--bg) 74%,transparent);
-  --app-fx: blur(34px) saturate(1.7);
-  /* sticky bars inside apps (News list and post headers, the Settings preview): what scrolls under them blurs */
-  --bar-bg: color-mix(in srgb,var(--bg) 70%,transparent);
-  --bar-fx: blur(20px) saturate(1.5);
-  /* one-off frosts: the lock screen, the phone's open-apps switcher, folder icons, scrims, a dragged tile, the video play button */
-  --lock-fx: blur(40px) saturate(1.2);
-  --switch-fx: blur(20px);
-  --folder-fx: blur(14px);
-  --ghost-fx: blur(8px);
-  --scrim-fx: blur(6px);
   --pop-bd: color-mix(in srgb, var(--tx) 12%, transparent); /* the floating surfaces' edge */
 }
-/* phones: one lighter frost, so stacked blurs stay smooth on small GPUs */
 /* a page title on a phone is smaller (30px on a computer, 26px on a phone) */
 html.phone { --fs-h1: 26px; }
-html.phone { --app-fx: blur(24px) saturate(1.5); --bar-fx: blur(16px) saturate(1.4); }
 /* the floating material's light inner line along the top (.glass-pop, base.css, and windows) is off: drawn just inside
-   the 1px border it read as a second, lighter border along the top edge only, on a phone (the dock, dialogs,
-   menus) and the same on a computer's 2x screen (taskbar, menus, windows). The border is the one edge. A transparent
+   the 1px border it read as a second, lighter border along the top edge only, on a phone (dialogs,
+   menus) and the same on a computer's 2x screen (menus, windows). The border is the one edge. A transparent
    shadow, so the lists of shadows that start with it stay valid. */
 :root { --pop-hl: 0 0 #0000; }
 /* asked for less see-through: solid ground instead of frost */
 @media (prefers-reduced-transparency: reduce) {
-  html:root, html.phone { --pop: var(--bg); --pop-fx: none; --app-bg: var(--bg); --app-fx: none; --bar-bg: var(--bg); --bar-fx: none;
-    --lock-fx: none; --switch-fx: none; --folder-fx: none; --ghost-fx: none; --scrim-fx: none; }
+  html:root, html.phone { --pop: var(--bg); --pop-fx: none; }
 }
 html[data-surf="outline"] { --card: transparent; --card-bd: 1.5px solid color-mix(in srgb,var(--tx) 18%,transparent); --card-sh: none;
   --panel: transparent; --panel-line: color-mix(in srgb,var(--tx) 18%,transparent); }
@@ -189,6 +155,6 @@ html[data-bg="photo"][data-mode="dark"] { --wall: linear-gradient(rgb(0 0 0 / ca
 html[data-motion="lively"] { --motion-scale: 1.15; --move: 16px; --zoom: .94; }
 html[data-motion="calm"] { --motion-scale: .6; --move: 4px; --zoom: .99; }
 html[data-motion="off"] { --motion-scale: 0; --move: 0px; --zoom: 1;
-  --d-press: 0ms; --d-hover: 0ms; --d-xs: 0ms; --d-s: 0ms; --d-m: 0ms; --d-l: 0ms; --d-toast: 0ms; }
+  --d-press: 0ms; --d-hover: 0ms; --d-s: 0ms; }
 html[data-motion="off"] *, html[data-motion="off"] *::before, html[data-motion="off"] *::after {
   transition-duration: 0s !important; transition-delay: 0s !important; animation-duration: 0s !important; animation-delay: 0s !important; }

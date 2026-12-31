@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { serverAddress, safeAddress, blockedMixed, cleanList, startState, baseFor, addServerTo, removeFrom, ownName, HERE_NAME, MAX } from "../src/core/serverList.js";
+import { serverAddress, safeAddress, blockedMixed, cleanList, startState, baseFor, addServerTo, removeFrom, HERE_NAME, MAX } from "../src/core/serverList.js";
 
 let n = 0;
 const newId = () => "id" + ++n;
@@ -69,39 +69,4 @@ test("add and remove: no repeats; a browser's own server stays; removing the ope
   assert.equal(removeFrom(list, "h", "h").list, list, "the page's own server can't be removed");
   assert.deepEqual(removeFrom(list, id, id), { list: [list[0]], open: "h" });
   assert.deepEqual(removeFrom(list, id, "h"), { list: [list[0]], open: null });
-});
-
-test("the server's own name replaces one nobody chose, never the person's", () => {
-  const list = [{ id: "h", kind: "here", name: HERE_NAME }, { id: "s", kind: "server", name: "b.lan", url: "http://b.lan" }, { id: "m", kind: "server", name: "Mine", url: "http://c.lan" }];
-  assert.equal(ownName(list, "h", "Home server")[0].name, "Home server");
-  assert.equal(ownName(list, "s", "  Backup   box ")[1].name, "Backup box");
-  assert.equal(ownName(list, "m", "Theirs")[2].name, "Mine");
-  assert.equal(ownName(list, "s", ""), list);
-});
-
-test("a name given on the server later still reaches the account", async () => {
-  const { ownName, cleanList } = await import("../src/core/serverList.js");
-  // first heard: only its host name; then an admin names it "Server", then "Attic"
-  let list = ownName([{ id: "h", kind: "here", name: HERE_NAME }], "h", "laptop", "laptop");
-  assert.deepEqual(list[0], { id: "h", kind: "here", name: "laptop", own: "laptop" });
-  list = ownName(list, "h", "Server", "laptop");
-  assert.equal(list[0].name, "Server");
-  list = ownName(list, "h", "Attic", "laptop");
-  assert.equal(list[0].name, "Attic");
-  // kept when read back
-  assert.equal(cleanList(list)[0].own, "Attic");
-  // an account from before `own` that holds the host name
-  assert.equal(ownName([{ id: "s", kind: "server", name: "laptop", url: "http://a.lan" }], "s", "Server", "laptop")[0].name, "Server");
-  // a name chosen on this device stays
-  const mine = [{ id: "s", kind: "server", name: "Mine", url: "http://a.lan", own: "laptop" }];
-  assert.equal(ownName(mine, "s", "Server", "laptop")[0].name, "Mine");
-});
-
-test("the switcher's short name", async () => {
-  const { shortName } = await import("../src/core/serverList.js");
-  assert.equal(shortName("Server", "http://192.0.2.10:8080"), "Server");
-  assert.equal(shortName("Calendar", "https://calendar.example"), "Calendar");
-  assert.equal(shortName(HERE_NAME, "https://home.example"), "home.example");
-  assert.equal(shortName(HERE_NAME, null), HERE_NAME);
-  assert.equal(shortName("Home server", "http://a.lan"), "Home server");
 });

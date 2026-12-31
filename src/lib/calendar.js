@@ -182,7 +182,7 @@ export function span(e) {
   return { s: e.at, e: Math.max(e.end ?? e.at, e.at) };
 }
 // Does it show on the day that starts at `d`? (A timed event that ends at midnight doesn't spill onto the next day.)
-export const onDay = (ev, d) => { const { s, e } = span(ev); const n = addDays(d, 1); return s < n && (e > d || (s === e && s >= d)); };
+const onDay = (ev, d) => { const { s, e } = span(ev); const n = addDays(d, 1); return s < n && (e > d || (s === e && s >= d)); };
 // Whole-day, or long enough to be shown across the top of the week like one.
 export const isLong = (ev) => ev.allDay || span(ev).e - span(ev).s >= DAY;
 

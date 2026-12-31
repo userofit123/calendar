@@ -159,15 +159,6 @@ function pick(e) { close(); emit("open", e); } // (closed first: the event, clos
 </template>
 
 <style>
-/* the week's first day's note */
-.wr-note { position: fixed; inset-inline-end: 16px; bottom: calc(var(--sb, 0px) + 16px); z-index: calc(var(--z-toast) - 1); max-width: calc(100vw - 24px);
-  display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 14px; border-radius: var(--r-lg); color: var(--acc); }
-.wr-note p { margin: 0; color: var(--tx2); font-size: var(--fs-small); }
-.wr-note p b { color: var(--tx); font-weight: var(--fw-medium); }
-html.phone .wr-note { inset-inline: 10px; bottom: calc(var(--sb, 0px) + 10px); }
-.wr-note-enter-active, .wr-note-leave-active { transition: opacity var(--dur-2) var(--ease-out), transform var(--dur-2) var(--ease-out); }
-.wr-note-enter-from, .wr-note-leave-to { opacity: 0; transform: translateY(12px); }
-
 /* the review: in the middle, over a dimmed app */
 .wr-scrim { position: fixed; inset: 0; z-index: calc(var(--z-ask) + 1); display: grid; place-items: center; padding: 24px; background: var(--scrim); -webkit-app-region: no-drag; }
 html.frameless .wr-scrim { padding-top: 56px; }

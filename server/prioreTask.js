@@ -38,7 +38,7 @@ export function descriptionRich(html) {
 }
 
 // Plain text typed in Calendar, as the rich text Priore keeps: each line a paragraph, escaped.
-export function textHtml(text) {
+function textHtml(text) {
   const t = typeof text === "string" ? text.replace(/\r\n?/g, "\n").trim().slice(0, 20_000) : "";
   const esc = (x) => x.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   return t ? t.split("\n").map((l) => (l.trim() ? `<p>${esc(l)}</p>` : "<p></p>")).join("") : null;
@@ -65,7 +65,6 @@ export async function prioreChoices(ask, listId) {
   if (statuses) return { statuses: statuses.filter((s) => ID_RE.test(String(s?.id ?? ""))).map(statusOf), priorities, partial: false };
   return { statuses: await gathered(ask, listId), priorities, partial: true };
 }
-export const prioreStatuses = async (ask, listId) => (await prioreChoices(ask, listId)).statuses;
 async function gathered(ask, listId) {
   const [own, open, done] = await Promise.all([
     ask(`/api/v1/projects/${listId}/tasks`),

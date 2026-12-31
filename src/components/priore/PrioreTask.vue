@@ -269,14 +269,9 @@ html.kbd .pt-subs button:focus-visible { box-shadow: inset 0 0 0 2px var(--acc);
 .pt-f > .pm, .pt-f > .pd { justify-self: start; }
 /* status, priority and due side by side, each as wide as it needs */
 .pt-row3 { display: flex; flex-wrap: wrap; gap: 12px 20px; }
-.pt-edit :is(input, textarea):not(.pd-in) { font: inherit; font-size: var(--fs-body); color: var(--tx); color-scheme: light dark; padding: 9px 11px; border-radius: var(--r-sm);
+.pt .pt-edit :is(input, textarea) { font: inherit; font-size: var(--fs-body); color: var(--tx); color-scheme: light dark; padding: 9px 11px; border-radius: var(--r-sm);
   border: 1px solid color-mix(in srgb, var(--tx) 16%, transparent); background: color-mix(in srgb, var(--tx) 4%, transparent); }
 .pt-edit textarea { resize: vertical; min-height: 140px; max-height: 45vh; line-height: 1.4; }
-.pt-edit :is(input, textarea):not(.pd-in):focus-visible { outline: none; border-color: var(--acc); }
+.pt .pt-edit :is(input, textarea):focus-visible { outline: none; border-color: var(--acc); }
 .pt-warn { margin: -8px 0 0; display: flex; gap: 6px; align-items: flex-start; font-size: var(--fs-small); color: var(--soon); }
-
-/* a popup: room to read, not the whole screen */
-.ask.pt-pop { width: min(720px, 100%); padding: 24px 28px 18px; position: relative; }
-.pt-pop > .pt-x { position: absolute; top: 14px; inset-inline-end: 14px; }
-.pt-pop .pt-where, .pt-pop .pt-h { padding-inline-end: 40px; }
 </style>

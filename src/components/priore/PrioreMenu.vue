@@ -5,13 +5,12 @@ import { useBack } from "../../core/back.js";
 import { usePlace } from "../../core/popPlace.js";
 
 // A dropdown for a Priore task's status or priority: a button showing the current choice; pressed, a small list
-// opens under it (above when there's no room). options: [{ value, label, kind }], or load: an async function giving
-// them (the statuses, read when first opened). variant: "pill" (a task row), "field" (the popup and forms).
-const props = defineProps({ value: { default: undefined }, label: String, kind: String, options: Array, load: Function, variant: { type: String, default: "field" },
-  icon: String, busy: Boolean, aria: String, placeholder: String, byLabel: Boolean, note: String, color: String, locked: Boolean });
+// opens under it (above when there's no room). load: an async function giving the choices,
+// [{ value, label, kind }], read when it opens.
+const props = defineProps({ value: { default: undefined }, label: String, kind: String, load: Function,
+  busy: Boolean, aria: String, note: String, color: String, locked: Boolean });
 // color: the choice's own colour (Priore's), shown as a dot. locked: the key can't change it, so it only shows.
-// byLabel: the current choice is known only by its name (a task row: Priore's task list gives the status's name, not its id)
-const isOn = (o) => (props.byLabel ? (o.value === null ? props.value == null : o.label === props.value) : o.value === props.value);
+const isOn = (o) => o.value === props.value;
 const emit = defineEmits(["pick"]);
 const open = ref(false);
 const list = ref(null);
@@ -22,8 +21,8 @@ usePlace(pop, () => ({ anchor: btn.value, width: 200, key: list.value?.length })
 async function toggle() {
   if (open.value) return (open.value = false);
   open.value = true; err.value = "";
-  list.value = props.options ?? null;
-  if (!list.value && props.load) {
+  list.value = null;
+  if (props.load) {
     try { list.value = await props.load(); } catch { err.value = "Couldn't read the choices."; list.value = []; }
   }
   await nextTick();
@@ -41,9 +40,9 @@ useBack(() => open.value, () => (open.value = false));
 </script>
 
 <template>
-  <button ref="btn" type="button" class="pm" :class="[variant, color ? null : kind, { busy, locked, empty: value == null }]" :aria-label="aria ? `${aria}: ${label}` : undefined" :aria-haspopup="locked ? undefined : 'listbox'" :aria-expanded="locked ? undefined : open"
+  <button ref="btn" type="button" class="pm" :class="[color ? null : kind, { busy, locked, empty: value == null }]" :aria-label="aria ? `${aria}: ${label}` : undefined" :aria-haspopup="locked ? undefined : 'listbox'" :aria-expanded="locked ? undefined : open"
           :disabled="busy || locked" @click.prevent.stop="toggle" @pointerdown.stop @touchstart.stop>
-    <i v-if="color" class="pm-own" :style="{ background: color }" aria-hidden="true" /><Icon v-if="icon" :name="icon" :size="variant === 'pill' ? 11 : 14" class="pm-i" /><span class="pm-l" dir="auto">{{ label || placeholder }}</span><Icon v-if="!locked" name="chevron" :size="variant === 'pill' ? 10 : 12" class="pm-chev" />
+    <i v-if="color" class="pm-own" :style="{ background: color }" aria-hidden="true" /><span class="pm-l" dir="auto">{{ label }}</span><Icon v-if="!locked" name="chevron" :size="12" class="pm-chev" />
   </button>
   <Teleport to="body">
     <div v-if="open" class="pm-catch" @pointerdown.self="open = false" @click.stop>
@@ -67,25 +66,18 @@ useBack(() => open.value, () => (open.value = false));
 html.kbd .pm:focus-visible { box-shadow: inset 0 0 0 2px var(--acc); }
 .pm.busy { opacity: .6; cursor: progress; }
 .pm.locked { cursor: default; }
-.pm.pill.locked { padding-inline-end: 8px; }
-.pm-own { flex: none; width: 7px; height: 7px; border-radius: 50%; }
-.pm.field .pm-own { width: 8px; height: 8px; }
-/* in a task row: a small pill */
-.pm.pill { height: 19px; padding: 0 6px 0 8px; gap: 3px; border-radius: 999px; font-size: var(--fs-label); font-weight: var(--fw-medium);
-  background: color-mix(in srgb, var(--tx) 9%, transparent); color: var(--tx2); }
-.pm.pill.empty { background: none; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tx) 16%, transparent); color: var(--tx3); }
-/* in the popup and forms: a field-sized button */
-.pm.field { height: 32px; padding: 0 10px; border-radius: var(--r-sm); font-size: var(--fs-small); font-weight: var(--fw-medium);
+.pm-own { flex: none; width: 8px; height: 8px; border-radius: 50%; }
+.pm { height: 32px; padding: 0 10px; border-radius: var(--r-sm); font-size: var(--fs-small); font-weight: var(--fw-medium);
   background: color-mix(in srgb, var(--tx) 7%, transparent); color: var(--tx); }
-.pm.field.empty { color: var(--tx2); font-weight: var(--fw-regular); }
+.pm.empty { color: var(--tx2); font-weight: var(--fw-regular); }
 @media (hover: hover) and (pointer: fine) { .pm:not(:disabled):hover { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tx) 28%, transparent); } }
-/* colour by kind (statuses, priorities), when Priore gave no colour of its own; with one, the pill stays plain and its dot
+/* colour by kind (statuses, priorities), when Priore gave no colour of its own; with one, the button stays plain and its dot
    carries the colour, readable in light and dark */
 .pm.in_progress { background: color-mix(in srgb, var(--acc) 18%, transparent); color: var(--acc); }
 .pm.done { background: color-mix(in srgb, var(--up) 18%, transparent); color: var(--up); }
 .pm.urgent { background: color-mix(in srgb, var(--down) 16%, transparent); color: var(--down-fg); }
 .pm.high { background: color-mix(in srgb, var(--soon) 18%, transparent); color: var(--soon); }
-@media (pointer: coarse) { .pm.pill { height: 26px; padding: 0 9px 0 11px; } .pm.field { height: 38px; } }
+@media (pointer: coarse) { .pm { height: 38px; } }
 
 .pm-catch { position: fixed; inset: 0; z-index: calc(var(--z-ask) + 1); }
 .pm-pop.pop-fit { max-height: min(280px, var(--fp-room, 280px)); }

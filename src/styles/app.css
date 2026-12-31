@@ -66,7 +66,7 @@ html.phone .set-head::before { content: ""; position: absolute; top: 8px; left: 
 .set-aname b, .set-aname small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .set-aname small { color: var(--tx2); font-size: var(--fs-small); }
 .set-open { font-size: var(--fs-small); color: var(--acc); padding-inline: 12px; }
-.set-note, .set-ver { font-size: var(--fs-small); }
+.set-note { font-size: var(--fs-small); }
 /* one Settings page: the tabs down the side on a wide window, a row of tabs across the top on a narrow one */
 /* (R: roomier on a computer, growing with the window: wider and clearly taller, never past it) */
 .set-wide { width: min(1180px, max(940px, 76vw), 100%); height: min(980px, max(760px, 88vh), 100%); }

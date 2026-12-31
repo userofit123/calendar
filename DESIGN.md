@@ -128,7 +128,7 @@ pills. Icons are thin 24px line drawings in `Icon.vue`; add new ones there.
 - **Fields**: 42px, a hairline edge; on a computer an accent edge and a 3px ring when focused, on a phone only a darker edge.
   Dates, times, colours and lists use the app's own pickers in `components/fields/`.
 - **Events**: in the month a 7px dot, the time and the name; all-day ones and tasks a filled bar. In the week, a tinted block.
-- **Questions**: `ask()` and `askText()` (`core/ask.js`), never the browser's own windows.
+- **Questions**: `ask()` (`core/ask.js`), never the browser's own windows.
 - **Pop-up notes** (`Toasts.vue`): top corner on a computer, bottom on a phone. **Tooltips**: `data-tip`.
 - **Motion**: `--dur-1` to `--dur-4` (120, 200, 320, 480ms) and `--ease-out`; `--ease-drawer` for sheets and drawers. All follow
   the person's motion setting; animations made in code use `motionMs()` and `moves()` (`core/motion.js`). A press shrinks
@@ -143,6 +143,4 @@ pills. Icons are thin 24px line drawings in `Icon.vue`; add new ones there.
 - **Don't** give a floating thing its own blur, border or shadow: use `.glass-pop`.
 - **Don't** add a second filled button to a screen.
 
-Some code is not there yet: a few warnings in `WeekReview.vue` have a colour of their own as a fallback, and
-`tokens.css` and `shared.css` still carry parts from the app these styles came from (taskbar, dock, launcher) that nothing
-here uses.
+Some code is not there yet: a few warnings in `WeekReview.vue` have a colour of their own as a fallback.

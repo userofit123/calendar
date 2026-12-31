@@ -35,7 +35,7 @@ const DIM = "calendar:dim-past";
 export const dimPast = ref(localStorage.getItem(DIM) === "on");
 export function setDimPast(on) { dimPast.value = !!on; localStorage.setItem(DIM, on ? "on" : "off"); }
 // the time, a minute at a time, so what has just ended dims without a reload
-export const nowMin = ref(Date.now());
+const nowMin = ref(Date.now());
 setInterval(() => (nowMin.value = Date.now()), 60_000);
 // has e ended (dimmed when that is turned on)? end: when it ends (ms)
 export const dimmed = (end) => dimPast.value && end <= nowMin.value;

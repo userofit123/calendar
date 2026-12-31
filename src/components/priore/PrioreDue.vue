@@ -10,15 +10,10 @@ import { usePlace } from "../../core/popPlace.js";
 // A due date that is changed where it shows: the day in words; pressed, a small picker opens under it (as Priore's
 // own): quick choices (today, tomorrow, next week, in a week, in a month), then the month to pick any day.
 // value: "YYYY-MM-DD" or "". clearable: an × on the chip, and "No date" in the picker. locked: it only shows.
-const props = defineProps({ value: String, variant: { type: String, default: "field" }, clearable: Boolean, busy: Boolean, done: Boolean, prefix: String,
-  empty: { type: String, default: "No due date" }, locked: Boolean });
+const props = defineProps({ value: String, clearable: Boolean, busy: Boolean, done: Boolean, locked: Boolean });
 const emit = defineEmits(["pick"]);
 const late = computed(() => !props.done && props.value && dayAt(props.value) < new Date().setHours(0, 0, 0, 0));
-const words = computed(() => {
-  if (!props.value) return props.empty;
-  const w = dayWords(props.value);
-  return props.prefix ? `${props.prefix} ${/^(Today|Tomorrow|Yesterday)$/.test(w) ? w.toLowerCase() : w}` : w;
-});
+const words = computed(() => dayWords(props.value));
 
 // ---- the picker
 const open = ref(false);
@@ -75,9 +70,9 @@ function keys(e) {
 </script>
 
 <template>
-  <span class="pd" :class="[variant, { late, busy, locked, empty: !value, open }]" @pointerdown.stop @touchstart.stop @click.stop>
+  <span class="pd" :class="{ late, busy, locked, empty: !value, open }" @pointerdown.stop @touchstart.stop @click.stop>
     <button ref="btn" type="button" class="pd-b" :disabled="busy || locked" :aria-label="`Due date: ${value ? dayWords(value) : 'none'}`" aria-haspopup="dialog" :aria-expanded="open" @click.prevent.stop="toggle">
-      <Icon name="calendar" :size="variant === 'pill' ? 11 : 14" class="pd-i" /><span class="pd-l">{{ words }}</span>
+      <Icon name="calendar" :size="14" class="pd-i" /><span class="pd-l">{{ words }}</span>
     </button>
     <button v-if="clearable && value && !locked" type="button" class="pd-x" aria-label="No due date" data-tip="No due date" :disabled="busy" @click.stop.prevent="emit('pick', '')"><Icon name="close" :size="11" /></button>
   </span>
@@ -115,13 +110,11 @@ function keys(e) {
 html.kbd .pd:has(.pd-b:focus-visible) { box-shadow: inset 0 0 0 2px var(--acc); }
 .pd.busy { opacity: .6; }
 .pd.locked .pd-b { cursor: default; }
-.pd.pill { height: 19px; padding: 0 8px; border-radius: 999px; font-size: var(--fs-label); font-weight: var(--fw-medium); background: color-mix(in srgb, var(--tx) 9%, transparent); color: var(--tx); }
-.pd.pill .pd-b { gap: 4px; }
-.pd.field { height: 32px; padding: 0 10px; border-radius: var(--r-sm); font-size: var(--fs-small); font-weight: var(--fw-medium); background: color-mix(in srgb, var(--tx) 7%, transparent); color: var(--tx); }
+.pd { height: 32px; padding: 0 10px; border-radius: var(--r-sm); font-size: var(--fs-small); font-weight: var(--fw-medium); background: color-mix(in srgb, var(--tx) 7%, transparent); color: var(--tx); }
 .pd.empty { color: var(--tx2); font-weight: var(--fw-regular); }
 .pd.late { background: color-mix(in srgb, var(--down) 16%, transparent); color: var(--down-fg); }
 .pd-i { flex: none; opacity: .8; }
-@media (pointer: coarse) { .pd.pill { height: 26px; padding: 0 10px; } .pd.field { height: 38px; } .pd-x { width: 28px; height: 28px; } }
+@media (pointer: coarse) { .pd { height: 38px; } .pd-x { width: 28px; height: 28px; } }
 
 /* the picker: quick choices, then the month */
 .pdp { position: fixed; padding: 10px; border-radius: var(--r-md); display: grid; gap: 10px; }

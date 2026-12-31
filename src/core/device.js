@@ -7,9 +7,6 @@ const mq = matchMedia("(max-width: 640px), (pointer: coarse) and (hover: none) a
 const land = matchMedia("(orientation: landscape)");
 export const phone = ref(mq.matches);
 export const landscape = ref(land.matches);
-// The window's size, for things sized by hand.
-export const vw = ref(innerWidth);
-export const vh = ref(innerHeight);
 function mark() {
   const h = document.documentElement;
   h.classList.toggle("phone", phone.value);
@@ -17,5 +14,4 @@ function mark() {
 }
 mq.addEventListener("change", (e) => { phone.value = e.matches; mark(); });
 land.addEventListener("change", (e) => { landscape.value = e.matches; mark(); });
-addEventListener("resize", () => { vw.value = innerWidth; vh.value = innerHeight; }, { passive: true });
 mark();

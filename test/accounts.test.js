@@ -72,15 +72,6 @@ test("an address without a Calendar server isn't added, and it says why", async 
   assert.deepEqual([a.accounts.list.length, reloads, ...inUse()], [1, 0, null, "home-key"]);
 });
 
-test("a name given to an account stays, and an empty one isn't taken", async () => {
-  store = {};
-  let a = await open();
-  a.renameAccount(a.accounts.active, "  Attic ");
-  a.renameAccount(a.accounts.active, "  ");
-  a = await open();
-  assert.equal(a.activeAccount().name, "Attic");
-});
-
 test("the desktop app: this computer's own account follows its server to a new address, and is dropped from use when it didn't start", async (t) => {
   t.after(() => delete globalThis.calendarApp);
   store = {};

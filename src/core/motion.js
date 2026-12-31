@@ -5,7 +5,6 @@ import { motionLevel } from "./theme.js";
 // moves(): may things travel and grow, or only fade? (false for calm and off).
 // level(): "lively", "normal", "calm" or "off".
 const SCALE = { lively: 1.15, normal: 1, calm: 0.6, off: 0 };
-export const level = () => motionLevel();
 export const motionMs = (ms) => Math.round(ms * (SCALE[motionLevel()] ?? 1));
 export const moves = () => { const l = motionLevel(); return l === "normal" || l === "lively"; };
 // How far things travel, px (the --move token), and the curves (tokens.css), for element.animate().

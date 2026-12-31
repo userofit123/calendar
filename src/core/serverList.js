@@ -28,10 +28,8 @@ export function safeAddress(s) {
   return (u.origin + u.pathname).replace(/\/+$/, "");
 }
 
-export const hostOf = (url) => { try { return new URL(url).host; } catch { return String(url ?? ""); } };
-export const cleanName = (n) => String(n ?? "").replace(/\s+/g, " ").trim().slice(0, NAME_MAX);
-// The own name an account last heard from its server (ownName), kept as read back.
-const ownOf = (a) => (cleanName(a.own) ? { own: cleanName(a.own) } : {});
+const hostOf = (url) => { try { return new URL(url).host; } catch { return String(url ?? ""); } };
+const cleanName = (n) => String(n ?? "").replace(/\s+/g, " ").trim().slice(0, NAME_MAX);
 
 // A page on https can't ask an http server anything (the browser blocks it as mixed content), except one on this
 // computer itself. pageProtocol: "https:", "http:", "file:"… (the apps' pages: their own rules, never blocked here).
@@ -48,10 +46,10 @@ export function cleanList(list) {
     if (a.kind === "server") {
       const url = safeAddress(a.url);
       if (!url || out.some((x) => x.url === url)) continue;
-      out.push({ id: a.id, kind: "server", name: cleanName(a.name) || hostOf(url), url, ...ownOf(a) });
+      out.push({ id: a.id, kind: "server", name: cleanName(a.name) || hostOf(url), url });
     } else if (a.kind === "local" || a.kind === "here") {
       if (out.some((x) => x.kind === a.kind)) continue;
-      out.push({ id: a.id, kind: a.kind, name: cleanName(a.name) || (a.kind === "here" ? HERE_NAME : "This device"), ...ownOf(a) });
+      out.push({ id: a.id, kind: a.kind, name: cleanName(a.name) || (a.kind === "here" ? HERE_NAME : "This device") });
     }
     if (out.length >= MAX) break;
   }
@@ -94,18 +92,3 @@ export function removeFrom(list, id, active) {
   const left = list.filter((x) => x.id !== id);
   return { list: left, open: id === active ? (left.find((x) => x.kind === "here") ?? left[0]).id : null };
 }
-
-// The server's own name (own: the last one heard), once known, replaces one nobody chose here:
-// the address, "This server", or an own name heard before, so a name given on the server later still comes through
-//. host: the server's host name, the own name it had before it was given one (accounts from before `own`).
-export function ownName(list, id, name, host = "") {
-  const n = cleanName(name);
-  const a = list.find((x) => x.id === id);
-  if (!n || !a || a.kind === "local" || (a.name === n && a.own === n)) return list;
-  const untouched = a.name === a.own || (!!host && a.name === cleanName(host)) || (a.kind === "here" ? a.name === HERE_NAME : a.name === hostOf(a.url));
-  return list.map((x) => (x.id === id ? { ...x, own: n, ...(untouched && { name: n }) } : x));
-}
-
-// What the switcher's button calls a server: its name; "This server" (nobody named it, and its own name isn't known
-// yet) tells nobody which one is open, so where it is (its host) instead.
-export const shortName = (name, url) => (name === HERE_NAME && url ? hostOf(url) : String(name ?? ""));

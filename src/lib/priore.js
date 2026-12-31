@@ -24,7 +24,6 @@ export async function doneStatus(from, list) {
   if (!list) return null;
   return (await statusOptions(from, list)).find((o) => o.done) ?? null;
 }
-export const forgetStatuses = () => kept.clear();
 
 export const PRIORITIES = [
   { value: "urgent", label: "Urgent", kind: "urgent" },
@@ -55,11 +54,5 @@ export function dayWords(v, empty = "No due date") {
   return n === 0 ? "Today" : n === 1 ? "Tomorrow" : n === -1 ? "Yesterday" : day.toLocaleDateString(undefined, { weekday: n > 1 && n < 7 ? "short" : undefined, month: "short", day: "numeric", year: day.getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
 }
 
-// A calendar event that is a Priore task: its task (for the task popup), else null. sources: the calendars' list.
-export function prioreTaskOf(ev, sources) {
-  const id = ev?.task && /^focus-(.+)$/.exec(ev.uid ?? "")?.[1];
-  if (!id || !sources?.some((s) => s.id === ev.src && s.kind === "focus")) return null;
-  return { id, title: ev.title, url: ev.link, src: ev.src };
-}
 // A calendar event that is a Priore task (its mark shows before it).
 export const isPrioreEvent = (e) => !!e?.task && /^focus-/.test(e?.uid ?? "");

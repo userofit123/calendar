@@ -9,7 +9,6 @@ body { margin: 0; min-height: 100dvh; }
 html { color-scheme: light; }
 html[data-mode="dark"] { color-scheme: dark; }
 html.dragging, html.dragging * { user-select: none; cursor: grabbing !important; }
-html.dragging iframe { pointer-events: none; }
 button, input, select, textarea { font: inherit; color: inherit; }
 /* what's typed in a field is body text wherever the field sits */
 input, select, textarea { font-size: var(--fs-body); }
@@ -52,7 +51,6 @@ a.btn { color: var(--tx); text-decoration: none; }
 .ib { display: inline-grid; place-items: center; width: 40px; height: 40px; border-radius: 999px; border: 0; background: transparent;
   cursor: pointer; color: inherit; transition: background-color var(--d-hover) ease, color var(--d-hover) ease, transform var(--d-press) var(--ease-out); }
 .ib.sm { width: 36px; height: 36px; }
-.ib.tonal { background: var(--accc); color: var(--onc); }
 input:not([type=range]) { width: 100%; height: var(--field-h); padding: 0 14px; border-radius: var(--r-sm); border: 1px solid var(--ol);
   background: var(--s1); outline: none; transition: border-color var(--d-hover) ease, box-shadow var(--d-hover) ease; }
 input:not([type=range], [type=checkbox], [type=radio]):focus { border-color: var(--acc); box-shadow: 0 0 0 3px color-mix(in srgb, var(--acc) 22%, transparent); }
@@ -99,32 +97,24 @@ body { overflow: hidden; height: 100dvh; }
   box-shadow: var(--glide-sh, 0 1px 3px color-mix(in srgb, #000 14%, transparent)); }
 .glide.glide-ready::before { transition: translate var(--dur-2) var(--ease-out), width var(--dur-2) var(--ease-out),
   height var(--dur-2) var(--ease-out), opacity var(--dur-1) ease; }
-/* the pill is the chosen button's background now */
-.glide:not(.glide-line) > :is(button.on, [aria-selected="true"]) { background: transparent; box-shadow: none; }
-/* line: a 2px accent underline that slides */
-.glide-line::before { top: auto; bottom: 0; height: 2px; translate: var(--glide-x, 0) 0; border-radius: 2px; background: var(--glide-line, var(--acc)); box-shadow: none; }
-.glide-line.glide-ready::before { transition: translate var(--dur-2) var(--ease-out), width var(--dur-2) var(--ease-out), opacity var(--dur-1) ease; }
-/* A row of tabs too long for its room (core/segGlide.js: fitRow): the tabs that aren't open show only their icon, a
-   count as a dot on it; the open one keeps its words. Still too long, it scrolls, faded at the side with more. */
+/* the highlight is the chosen button's background now (.glide twice: it has to win from .seg button.on) */
+.glide.glide > :is(button.on, [aria-selected="true"]) { background: transparent; box-shadow: none; }
+/* A row of tabs too long for its room (core/segGlide.js: fitRow): the tabs that aren't open show only their icon; the
+   open one keeps its words. Still too long, it scrolls, faded at the side with more. */
 .seg.seg-icons > button:not(.on, [aria-selected="true"]) { position: relative; gap: 0; padding-inline: 10px; font-size: 0; }
-.seg.seg-icons > button:not(.on, [aria-selected="true"]) .n { position: absolute; top: 5px; inset-inline-end: 5px; min-width: 0; width: 8px; height: 8px; padding: 0; font-size: 0; }
 .fade-l { -webkit-mask-image: linear-gradient(to right, transparent, #000 28px); mask-image: linear-gradient(to right, transparent, #000 28px); } /* fixed side: the side that scrolls on, in screen terms */
 .fade-r { -webkit-mask-image: linear-gradient(to left, transparent, #000 28px); mask-image: linear-gradient(to left, transparent, #000 28px); } /* fixed side: as above */
 .fade-l.fade-r { -webkit-mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent);
   mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent); }
-.fade-t { -webkit-mask-image: linear-gradient(to bottom, transparent, #000 28px); mask-image: linear-gradient(to bottom, transparent, #000 28px); } /* a column: more above (phone dock, landscape) */
-.fade-b { -webkit-mask-image: linear-gradient(to top, transparent, #000 28px); mask-image: linear-gradient(to top, transparent, #000 28px); } /* a column: more below */
-.fade-t.fade-b { -webkit-mask-image: linear-gradient(to bottom, transparent, #000 28px, #000 calc(100% - 28px), transparent);
-  mask-image: linear-gradient(to bottom, transparent, #000 28px, #000 calc(100% - 28px), transparent); }
 /* a field inside a search pill: the pill shows the focus, the field itself none (no second outline inside it) */
 /* a field's hint in the same quiet grey as other secondary text (the browser's own is too faint to read) */
 ::placeholder { color: var(--tx2); opacity: 1; }
-:is(.cal-q, .lg-q, .srv-find, .s-search, .lsearch, .keys-find, .n-find, .n-search) input:focus { border-color: transparent; box-shadow: none; outline: none; }
+.cal-q input:focus { border-color: transparent; box-shadow: none; outline: none; }
 /* On a phone a field that has the focus shows no ring and no outline, anywhere: the caret and the keyboard say
    where you type, as in the phone's own apps. A field with an
    edge of its own darkens that edge a little (in ink, not the accent); a search pill stays as it is; a field marked
    wrong keeps its red edge. Stronger than every field's own focus rule (hence !important), checkboxes and sliders aside. */
 html.phone :is(input:not([type=range], [type=checkbox], [type=radio]), textarea):is(:focus, :focus-visible),
-html.phone :is(.cal-q, .lg-q, .srv-find, .s-search, .lsearch, .keys-find, .n-find, .n-search, .qw-field, .pw-add):focus-within { outline: none !important; box-shadow: none !important; }
-html.phone :is(input:not([type=range], [type=checkbox], [type=radio]), textarea):focus:not([aria-invalid="true"], :is(.cal-q, .lg-q, .srv-find, .s-search, .lsearch, .keys-find, .n-find, .n-search, .qw-field, .pw-add) *) {
+html.phone .cal-q:focus-within { outline: none !important; box-shadow: none !important; }
+html.phone :is(input:not([type=range], [type=checkbox], [type=radio]), textarea):focus:not([aria-invalid="true"], .cal-q *) {
   border-color: color-mix(in srgb, var(--tx) 28%, transparent) !important; }

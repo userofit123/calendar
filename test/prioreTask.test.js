@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { descriptionText, prioreTask, prioreStatuses, prioreChoices, keyCan, editBody, descriptionRich } from "../server/prioreTask.js";
+import { descriptionText, prioreTask, prioreChoices, keyCan, editBody, descriptionRich } from "../server/prioreTask.js";
 
 test("a description's rich text becomes plain lines: paragraphs, bullets, checklists, no HTML", () => {
   const html = `<p>Call <b>Casey</b> &amp; ask</p><ul><li><p>one</p></li><li><p>two</p></li></ul>
@@ -41,9 +41,9 @@ test("a list's statuses, gathered from its tasks: id from the list, name and kin
     if (p === "/api/v1/tasks" && q.completed === "false") return { data: [{ id: "a", status: "To Do", status_category: "not_started" }] };
     if (p === "/api/v1/tasks" && q.completed === "true") return { data: [{ id: "b", status: "Done", status_category: "done" }] };
   };
-  assert.deepEqual(await prioreStatuses(ask, "L1"), [{ id: "s1", name: "To Do", kind: "not_started", color: null, done: false }, { id: "s2", name: "Done", kind: "done", color: null, done: true }]);
+  assert.deepEqual((await prioreChoices(ask, "L1")).statuses, [{ id: "s1", name: "To Do", kind: "not_started", color: null, done: false }, { id: "s2", name: "Done", kind: "done", color: null, done: true }]);
   assert.equal((await prioreChoices(ask, "L1")).partial, true);
-  await assert.rejects(prioreStatuses(ask, "../x"));
+  await assert.rejects(prioreChoices(ask, "../x"));
   assert.deepEqual(editBody({ statusId: "s2" }), { project_status_id: "s2" });
   assert.equal(editBody({ statusId: "a/b" }), null);
   assert.deepEqual(editBody({ statusId: null, priority: "high" }), { project_status_id: null, priority: "high" });

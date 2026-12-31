@@ -6,10 +6,9 @@
 //   import { vSegGlide } from "../../core/segGlide.js";
 //   <nav class="my-tabs" v-seg-glide>                  the chosen one is button.on or [aria-selected="true"]
 //   <nav v-seg-glide="{ active: '.tab.current' }">     another way to tell the chosen one
-//   <nav v-seg-glide="{ line: true }">                 an underline that slides, instead of a pill
-// The highlight is the container's ::before (no extra element). Pill: --glide-bg, --glide-sh to colour it
-// (default: the .seg look, ground with a hairline shadow). Line: --glide-line (default the accent).
-// While a pill is on, the chosen button's own background is turned off (shell.css: .glide), so the pill shows.
+// The highlight is the container's ::before (no extra element). --glide-bg, --glide-sh to colour it
+// (default: the .seg look, ground with a hairline shadow).
+// The chosen button's own background is turned off (base.css: .glide), so the highlight shows.
 
 const DEFAULT = "button.on, [aria-selected='true']";
 const opts = new WeakMap(); // container → { active }
@@ -104,11 +103,10 @@ function soon(el) {
   queued.add(el);
 }
 
-export function glide(el, { active = DEFAULT, line = false } = {}) {
+export function glide(el, { active = DEFAULT } = {}) {
   if (!el) return;
   opts.set(el, { ...opts.get(el), active });
   el.classList.add("glide");
-  el.classList.toggle("glide-line", !!line);
   if (!tracked.has(el)) {
     tracked.add(el);
     ro ??= new ResizeObserver((list) => list.forEach((e) => (bars.has(e.target) ? fitRow(bars.get(e.target)) : soon(e.target))));
@@ -158,7 +156,7 @@ export function startSegGlide(root = document.body) {
   // (the classes set here, on a row or its bar: a change of only those is this file's own doing, not news. Taking it
   // as news measured the row again, which set them again, every frame for as long as the page was open: on a phone,
   // whose Light or dark row is tight, that weighed on every glide, R: choppy)
-  const OURS = /(^|\s)(seg-tight|seg-icons|glide|glide-ready|glide-line|fade-l|fade-r)(?=\s|$)/g;
+  const OURS = /(^|\s)(seg-tight|seg-icons|glide|glide-ready|fade-l|fade-r)(?=\s|$)/g;
   const strip = (c) => (c || "").replace(OURS, " ").split(/\s+/).filter(Boolean).sort().join(" ");
   new MutationObserver((list) => {
     for (const m of list) {
@@ -171,7 +169,7 @@ export function startSegGlide(root = document.body) {
       }
       m.addedNodes.forEach(add);
       const host = m.target.closest?.(".glide");
-      if (host) { glide(host, { active: opts.get(host)?.active, line: host.classList.contains("glide-line") }); }
+      if (host) { glide(host, { active: opts.get(host)?.active }); }
       m.removedNodes.forEach((n) => { if (n.nodeType === 1) { if (tracked.has(n)) forget(n); n.querySelectorAll?.(".glide").forEach(forget); } });
     }
   }).observe(root, { subtree: true, childList: true, attributes: true, attributeOldValue: true, attributeFilter: ["class", "aria-selected"] });
