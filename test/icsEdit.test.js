@@ -128,3 +128,167 @@ test("a line break of any kind in any text of an event stays text: it never star
   }
   assert.equal(parseIcs(newEvent("u", { ...base, notes: "a\tb\0c" })).events[0].notes, "a\tbc", "a tab stays, other control characters go");
 });
+
+// ---- Nothing is lost by a change ----
+const file = (...ls) => ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Other//App//EN", ...ls, "END:VCALENDAR", ""].join("\r\n");
+const Z = (s) => Date.parse(`${s}:00Z`);
+const daily = (rule = "FREQ=DAILY;COUNT=10", ...more) => file("BEGIN:VEVENT", "UID:u1", "DTSTAMP:20270101T000000Z", "DTSTART:20270104T090000Z", "DTEND:20270104T100000Z", "SUMMARY:S", `RRULE:${rule}`, ...more, "END:VEVENT");
+const timed = (s, e, more = {}) => ({ allDay: false, at: Z(s), end: Z(e), ...more }); // only its times: a drag
+const shown = (text, from = "2027-01-01T00:00:00Z", to = "2027-06-01T00:00:00Z") => times(text, from, to).map((x) => (x.day ?? new Date(x.at).toISOString().slice(0, 16)));
+const days = (text, ...r) => shown(text, ...r).map((x) => x.slice(5, 10));
+const change = (text, rid, scope, e, more = {}) => changeEvent(text, { uid: "u1", rid: typeof rid === "string" && rid.length > 10 ? Z(rid) : rid, scope, e, repeat: "keep", tz: "UTC", ...more });
+
+test("a deleted day stays deleted when the whole series moves, and a day changed on its own moves along", () => {
+  const t = daily(undefined, "EXDATE:20270106T090000Z", "END:VEVENT", "BEGIN:VEVENT", "UID:u1", "RECURRENCE-ID:20270110T090000Z", "DTSTART:20270110T150000Z", "DTEND:20270110T170000Z", "SUMMARY:Own", "DESCRIPTION:own notes");
+  const { text } = change(t, "2027-01-05T09:00", "all", timed("2027-01-05T09:30", "2027-01-05T10:30"));
+  const l = times(text, "2027-01-01T00:00:00Z", "2027-03-01T00:00:00Z");
+  assert.equal(l.length, 9);
+  assert.ok(!l.some((x) => x.at === Z("2027-01-06T09:30")));
+  const own = l.find((x) => x.title === "Own");
+  assert.deepEqual([own.at, own.end, own.notes, own.rid], [Z("2027-01-10T15:30"), Z("2027-01-10T17:30"), "own notes", Z("2027-01-10T09:30")]);
+  assert.ok(!l.some((x) => x.at === Z("2027-01-10T09:30")), "not at the usual time as well");
+  // made whole-day, and on another zone's clock: the same days
+  assert.deepEqual(days(change(t, "2027-01-05T09:00", "all", { allDay: true, day: "2027-01-05", endDay: "2027-01-06" }).text), days(t));
+  const zoned = change(t, "2027-01-05T09:00", "all", timed("2027-01-05T14:00", "2027-01-05T15:00", { zone: "America/New_York" })).text;
+  assert.deepEqual(days(zoned), days(t));
+});
+
+test("opened at a time changed on its own, a change of every time moves nothing it didn't say", () => {
+  const t = daily(undefined, "END:VEVENT", "BEGIN:VEVENT", "UID:u1", "RECURRENCE-ID:20270110T090000Z", "DTSTART:20270110T150000Z", "DTEND:20270110T170000Z", "SUMMARY:Own");
+  const { text } = change(t, "2027-01-10T09:00", "all", timed("2027-01-10T15:00", "2027-01-10T17:00", { title: "New" }));
+  assert.deepEqual(shown(text), shown(t));
+  assert.ok(times(text, "2027-01-01T00:00:00Z", "2027-02-01T00:00:00Z").every((x) => x.title === "New"));
+});
+
+test("this and following: deleted days and days changed on their own go on in the new series", () => {
+  const t = daily(undefined, "EXDATE:20270105T090000Z,20270111T090000Z", "END:VEVENT", "BEGIN:VEVENT", "UID:u1", "RECURRENCE-ID:20270110T090000Z", "DTSTART:20270110T150000Z", "DTEND:20270110T160000Z", "SUMMARY:Own");
+  const out = change(t, "2027-01-08T09:00", "following", timed("2027-01-08T09:00", "2027-01-08T10:00", { title: "New" }));
+  assert.deepEqual([...shown(out.text), ...shown(out.next.text)], shown(t));
+  assert.deepEqual(times(out.next.text, "2027-01-01T00:00:00Z", "2027-02-01T00:00:00Z").map((x) => x.title), ["New", "New", "Own", "New", "New"]);
+  assert.ok(parseIcs(out.next.text).events.every((x) => x.uid === out.next.uid));
+  // the same change of the same file is the same new series (tried again after a failure)
+  assert.equal(change(t, "2027-01-08T09:00", "following", timed("2027-01-08T09:00", "2027-01-08T10:00")).next.uid, out.next.uid);
+});
+
+test("a day changed on its own that no longer fits the new pattern stays, at its own time", () => {
+  const t = daily("FREQ=DAILY", "END:VEVENT", "BEGIN:VEVENT", "UID:u1", "RECURRENCE-ID:20270106T090000Z", "DTSTART:20270106T150000Z", "DTEND:20270106T160000Z", "SUMMARY:Own");
+  const { text } = change(t, "2027-01-04T09:00", "all", timed("2027-01-04T09:00", "2027-01-04T10:00"), { repeat: "weekly" });
+  assert.deepEqual(shown(text, "2027-01-01T00:00:00Z", "2027-01-20T00:00:00Z"), ["2027-01-04T09:00", "2027-01-06T15:00", "2027-01-11T09:00", "2027-01-18T09:00"]);
+  assert.match(text, /RDATE:20270106T090000Z/, "and it is one of the series' days for every other app");
+  // a monthly series moved over the end of a month: the deleted and changed times are the series' own next ones
+  const m = file("BEGIN:VEVENT", "UID:u1", "DTSTART:20270130T090000Z", "DTEND:20270130T100000Z", "RRULE:FREQ=MONTHLY", "EXDATE:20270430T090000Z", "END:VEVENT",
+    "BEGIN:VEVENT", "UID:u1", "RECURRENCE-ID:20270630T090000Z", "DTSTART:20270630T120000Z", "DTEND:20270630T130000Z", "END:VEVENT");
+  assert.deepEqual(shown(change(m, "2027-01-30T09:00", "all", timed("2027-02-01T09:00", "2027-02-01T10:00")).text, "2027-01-01T00:00:00Z", "2027-08-02T00:00:00Z"),
+    ["2027-02-01T09:00", "2027-03-01T09:00", "2027-04-01T09:00", "2027-06-01T09:00", "2027-07-01T12:00", "2027-08-01T09:00"]);
+});
+
+test("this and following of a rule from another app: the times that are left, and its reminders once", () => {
+  const t = daily("FREQ=WEEKLY;BYDAY=MO,WE;COUNT=6", "BEGIN:VALARM", "ACTION:DISPLAY", "TRIGGER:-PT15M", "END:VALARM");
+  const out = change(t, "2027-01-13T09:00", "following", timed("2027-01-13T09:00", "2027-01-13T10:00"));
+  assert.deepEqual([shown(out.text).length, shown(out.next.text).length], [3, 3]);
+  assert.deepEqual(out.next.text.match(/TRIGGER.*/g).map((x) => x.trim()), ["TRIGGER:-PT15M"]);
+  const set = change(t, "2027-01-13T09:00", "following", timed("2027-01-13T09:00", "2027-01-13T10:00", { alarms: [30] }));
+  assert.deepEqual(set.next.text.match(/TRIGGER.*/g).map((x) => x.trim()), ["TRIGGER:-PT30M"]);
+});
+
+test("a series with an end keeps its last time when it moves, or becomes whole-day", () => {
+  assert.equal(shown(change(daily("FREQ=DAILY;UNTIL=20270108T090000Z"), "2027-01-04T09:00", "all", timed("2027-01-04T10:00", "2027-01-04T11:00")).text).length, 5);
+  assert.equal(shown(change(daily("FREQ=DAILY;UNTIL=20270108T090000Z"), "2027-01-04T09:00", "all", timed("2027-01-04T07:00", "2027-01-04T08:00")).text).length, 5);
+  for (const [hour, until] of [["090000", "20270107T200000Z"], ["150000", "20270108T020000Z"], ["150000", "20270108T105959Z"]]) {
+    const t = file("BEGIN:VEVENT", "UID:u1", `DTSTART;TZID=Pacific/Auckland:20270104T${hour}`, "DURATION:PT1H", `RRULE:FREQ=DAILY;UNTIL=${until}`, "END:VEVENT");
+    assert.equal(shown(t).length, 5);
+    const rid = times(t, "2027-01-01T00:00:00Z", "2027-02-01T00:00:00Z")[0].rid;
+    assert.deepEqual(shown(changeEvent(t, { uid: "u1", rid, scope: "all", e: { allDay: true, day: "2027-01-04", endDay: "2027-01-05" }, repeat: "keep", tz: "Pacific/Auckland" }).text),
+      ["2027-01-04", "2027-01-05", "2027-01-06", "2027-01-07", "2027-01-08"], `${hour} ${until}`);
+  }
+});
+
+test("moving a series by a day moves every weekday it is on; a rule whose days can't move is refused", () => {
+  const two = (...r) => days(...r);
+  assert.deepEqual(two(change(daily("FREQ=WEEKLY;BYDAY=MO,WE;COUNT=5"), "2027-01-04T09:00", "all", timed("2027-01-05T09:00", "2027-01-05T10:00")).text), ["01-05", "01-07", "01-12", "01-14", "01-19"]);
+  // from its second day, back over the weekend, every two weeks: each time a day (or four) earlier
+  const odd = daily("FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE,SU;COUNT=7"), back = (n) => days(odd).map((d) => new Date(Date.parse(`2027-${d}`) - n * 86400_000).toISOString().slice(5, 10));
+  assert.deepEqual(two(change(odd, "2027-01-06T09:00", "all", timed("2027-01-05T09:00", "2027-01-05T10:00")).text, "2026-12-01T00:00:00Z"), back(1));
+  assert.deepEqual(two(change(odd, "2027-01-06T09:00", "all", timed("2027-01-02T09:00", "2027-01-02T10:00")).text, "2026-12-01T00:00:00Z"), back(4));
+  // a plain monthly one follows its start, and so do set days of the month
+  assert.deepEqual(two(change(daily("FREQ=MONTHLY;COUNT=2"), "2027-01-04T09:00", "all", timed("2027-01-06T09:00", "2027-01-06T10:00")).text), ["01-06", "02-06"]);
+  assert.deepEqual(two(change(daily("FREQ=MONTHLY;BYMONTHDAY=4,15;COUNT=3"), "2027-01-04T09:00", "all", timed("2027-01-05T09:00", "2027-01-05T10:00")).text), ["01-05", "01-16", "02-05"]);
+  const first = daily("FREQ=MONTHLY;BYDAY=1MO");
+  for (const scope of ["all", "following"]) assert.throws(() => change(first, "2027-02-01T09:00", scope, timed("2027-02-02T09:00", "2027-02-02T10:00")), (e) => e.bad && e.say === "repeats");
+  assert.deepEqual(two(change(first, "2027-01-04T09:00", "all", timed("2027-01-04T11:00", "2027-01-04T12:00")).text, "2027-01-01T00:00:00Z", "2027-02-15T00:00:00Z"), ["01-04", "02-01"], "another hour is fine");
+});
+
+test("this and following with separately added dates: they leave the old series, and go on in the new one", () => {
+  const t = daily(undefined, "RDATE:20270106T120000Z,20270120T090000Z", "RDATE:20270125T090000Z"), rid = Z("2027-01-08T09:00");
+  const gone = removeEvent(t, { uid: "u1", rid, scope: "following" }).text;
+  assert.deepEqual(days(gone), ["01-04", "01-05", "01-06", "01-06", "01-07"]);
+  const out = change(t, "2027-01-08T09:00", "following", timed("2027-01-08T10:00", "2027-01-08T11:00"));
+  assert.deepEqual(days(out.text), days(gone));
+  assert.deepEqual(shown(out.next.text).slice(-3), ["2027-01-13T10:00", "2027-01-20T10:00", "2027-01-25T10:00"]);
+  const only = file("BEGIN:VEVENT", "UID:u1", "DTSTART:20270104T090000Z", "DTEND:20270104T100000Z", "RDATE:20270105T090000Z,20270106T090000Z", "END:VEVENT");
+  assert.deepEqual(days(removeEvent(only, { uid: "u1", rid: Z("2027-01-05T09:00"), scope: "following" }).text), ["01-04"]);
+  const o = change(only, "2027-01-05T09:00", "following", timed("2027-01-05T09:00", "2027-01-05T10:00", { title: "x" }));
+  assert.deepEqual([days(o.text), days(o.next.text)], [["01-04"], ["01-05", "01-06"]]);
+});
+
+// An event as other apps write them, with everything Calendar doesn't show.
+const LONG = "word ".repeat(1500) + "THE-END";
+const ZONE = ["BEGIN:VTIMEZONE", "TZID:Office", "X-LIC-LOCATION:Europe/Helsinki", "BEGIN:STANDARD", "DTSTART:19701025T040000", "TZOFFSETFROM:+0300", "TZOFFSETTO:+0200", "END:STANDARD", "END:VTIMEZONE"];
+const EXTRA = ["CLASS:PRIVATE", "TRANSP:TRANSPARENT", "CATEGORIES:one,two", "GEO:60.1;24.9", "X-OTHER;Y=1:kept", "ORGANIZER;CN=Bo:mailto:bo@x.test",
+  "ATTENDEE;RSVP=TRUE;CUTYPE=INDIVIDUAL;CN=\"A, B\";PARTSTAT=ACCEPTED:mailto:a@x.test", "ATTENDEE;PARTSTAT=DECLINED;X-N=2:mailto:c@x.test", "ATTACH;FMTTYPE=application/pdf:https://x.test/a.pdf", "URL:https://x.test/e"];
+const ALARM = ["BEGIN:VALARM", "ACTION:EMAIL", "ATTENDEE:mailto:q@x.test", "SUMMARY:al", "DESCRIPTION:d", "TRIGGER:-PT5M", "X-A:1", "END:VALARM"];
+const WORDS = ["SUMMARY;LANGUAGE=en:A name", `LOCATION:${"far ".repeat(1200)}`, `DESCRIPTION;ALTREP="cid:1":${LONG}`];
+const full = () => file(...ZONE, "BEGIN:VEVENT", "UID:u1", "DTSTAMP:20270101T000000Z", "CREATED:20260101T000000Z", "SEQUENCE:4", "DTSTART;TZID=Office:20270104T090000", "DURATION:PT1H",
+  "RRULE:FREQ=WEEKLY;BYDAY=MO,WE;WKST=SU", "EXDATE;TZID=Office:20270106T090000,20270118T090000", ...WORDS, ...EXTRA, ...ALARM, "END:VEVENT",
+  "BEGIN:VEVENT", "UID:u1", "RECURRENCE-ID;TZID=Office:20270120T090000", "DTSTART;TZID=Office:20270120T120000", "DTEND;TZID=Office:20270120T130000", "SUMMARY:Own", "DESCRIPTION:MY OWN", "X-OWN:1", ...EXTRA, ...ALARM, "END:VEVENT");
+// a file's events, each as its own lines without the ones a change is allowed to touch
+const parts = (text) => { const ls = text.replace(/\r\n[ \t]/g, "").split("\r\n"), out = [];
+  for (const l of ls) { if (l === "BEGIN:VEVENT") out.push([]); else if (l === "END:VEVENT") out.at(-1).done = true; else if (out.length && !out.at(-1).done) out.at(-1).push(l); } return out; };
+const without = (ls, re) => ls.filter((l) => !re.test(l)).sort();
+
+test("after every kind of change, everything it didn't say is as it was, line by line", () => {
+  const t = full(), [series, own] = parts(t), at9 = "2027-01-11T07:00", FREE = /^(DTSTAMP|LAST-MODIFIED|SEQUENCE|DTSTART|DTEND|DURATION|RRULE|EXDATE|RECURRENCE-ID|UID)[:;]/;
+  const zone = (x) => assert.ok(x.replace(/\r\n[ \t]/g, "").includes(ZONE.join("\r\n")), "its zone");
+  const later = (h) => timed(at9, "2027-01-11T08:00", { at: Z(at9) + h * 3600_000, end: Z(at9) + (h + 1) * 3600_000 });
+  // what an earlier version of the app sends: every text, as far as it was shown it
+  const sent = times(t).find((x) => x.rid === Z(at9)), old = { title: sent.title, where: sent.where.trim(), notes: sent.notes };
+  assert.deepEqual([sent.notes.length, sent.cut], [4000, ["where", "notes"]]);
+  for (const texts of [{}, old]) {
+    for (const [name, e] of [["dragged", later(3)], ["resized", timed(at9, "2027-01-11T10:00")], ["saved as it is", later(0)]]) {
+      const one = change(t, at9, "one", { ...e, ...texts }).text, all = change(t, at9, "all", { ...e, ...texts }).text, fol = change(t, at9, "following", { ...e, ...texts });
+      assert.deepEqual(without(parts(one)[0], /^$/), without(series, /^$/), `${name}, one: the series`);
+      for (const [w, p] of [["one", parts(one)[1]], ["all", parts(all)[0]], ["following, before", parts(fol.text)[0]], ["following, after", parts(fol.next.text)[0]]]) assert.deepEqual(without(p, FREE), without(series, FREE), `${name}, ${w}`);
+      for (const [w, p] of [["one", parts(one)[2]], ["all", parts(all)[1]], ["following", parts(fol.next.text)[1]]]) assert.deepEqual(without(p, FREE), without(own, FREE), `${name}, ${w}: the time changed on its own`);
+      for (const x of [one, all, fol.text, fol.next.text]) zone(x);
+      if (name === "saved as it is") assert.deepEqual(without(parts(all)[0], /^(DTSTAMP|LAST-MODIFIED|SEQUENCE)/), without(series, /^(DTSTAMP|LAST-MODIFIED|SEQUENCE)/), "its times and rule too");
+    }
+  }
+  // the time changed on its own, dragged: its own texts stay
+  const mine = change(t, "2027-01-20T07:00", "one", { ...timed("2027-01-20T12:00", "2027-01-20T13:00"), title: "Own", where: "", notes: "MY OWN" }).text;
+  assert.deepEqual([without(parts(mine)[0], /^$/), without(parts(mine)[1], FREE)], [without(series, /^$/), without(own, FREE)]);
+  // only the name changed, or a guest added: only those lines
+  const named = change(t, at9, "all", { ...later(0), ...old, title: "New" }).text;
+  assert.deepEqual(without(parts(named)[0], /^(SUMMARY|DTSTAMP|LAST-MODIFIED|SEQUENCE)[:;]/).concat("SUMMARY:New").sort(), without([...series.filter((l) => !/^(SUMMARY[;:]A?|DTSTAMP|SEQUENCE)/.test(l) && !/^SUMMARY;LANG/.test(l)), "SUMMARY:New"], /^(SUMMARY:al)$/).sort());
+  const asked = change(t, at9, "all", { ...later(0), guests: [...sent.guests.map((g) => ({ ...g })), { email: "new@x.test", name: null, status: "needs-action" }] }).text;
+  for (const l of EXTRA) assert.ok(parts(asked)[0].includes(l), l);
+  assert.match(asked, /new@x\.test/);
+  // one of its days deleted: only that is added
+  assert.deepEqual(without(parts(removeEvent(t, { uid: "u1", rid: Z(at9), scope: "one" }).text)[0], /^(DTSTAMP|LAST-MODIFIED|SEQUENCE|EXDATE;TZID=Office:20270111T090000$)/), without(series, /^(DTSTAMP|SEQUENCE)/));
+});
+
+test("a text Calendar only shows the beginning of can't be written over", () => {
+  const e = timed("2027-01-11T07:00", "2027-01-11T08:00", { notes: "word ".repeat(700) });
+  for (const scope of ["one", "following", "all"]) assert.throws(() => change(full(), "2027-01-11T07:00", scope, e), (x) => x.bad && x.say === "too-long");
+});
+
+test("a time changed on its own whose long notes differ only near the end keeps them when the series' notes change", () => {
+  const t = daily(undefined, `DESCRIPTION:${LONG}`, "END:VEVENT", "BEGIN:VEVENT", "UID:u1", "RECURRENCE-ID:20270106T090000Z", "DTSTART:20270106T150000Z", "DTEND:20270106T160000Z", "SUMMARY:S", `DESCRIPTION:${LONG} (its own)`,
+    "END:VEVENT", "BEGIN:VEVENT", "UID:u1", "RECURRENCE-ID:20270108T090000Z", "DTSTART:20270108T150000Z", "DTEND:20270108T160000Z", "SUMMARY:S", "DESCRIPTION:short");
+  const { text } = change(t, "2027-01-08T09:00", "all", timed("2027-01-08T15:00", "2027-01-08T16:00", { notes: "for everyone" }));
+  assert.deepEqual(parseIcs(text, Infinity).events.map((e) => e.notes), ["for everyone", `${LONG} (its own)`, "for everyone"]);
+});
+
+test("a name with quotes in it keeps its spaces", () => {
+  const t = newEvent("q", { ...ev("x", "2026-12-10T10:00:00Z", "2026-12-10T11:00:00Z"), guests: [{ email: "a@x.test", name: 'Ann "Bob" Lee' }, { email: "b@x.test", name: "Cy\tDee" }] });
+  assert.deepEqual(parseIcs(t).events[0].guests.map((g) => g.name), ["Ann Bob Lee", "Cy Dee"]);
+});

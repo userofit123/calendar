@@ -566,3 +566,10 @@ test("one entry that can't be read doesn't take the others with it: an impossibl
   assert.equal(list[0].data, "BEGIN:VEVENT &#x110000; &#99999999; 🎉");
   assert.deepEqual(calendarsIn(parseMultistatus(xml), "http://x/").map((c) => c.name), ["a.ics", "%E0%A4%A.ics"]);
 });
+
+test("a text block that has the start of another in its text is whole, and a calendar's kinds are read whatever their prefix", () => {
+  const [r] = parseMultistatus(`<d:multistatus xmlns:d="DAV:"><d:response><d:href>/a/</d:href><d:propstat><d:prop><d:resourcetype><C:calendar/></d:resourcetype>` +
+    `<C:supported-calendar-component-set><C:comp C:name="VEVENT"/></C:supported-calendar-component-set><C:calendar-data><![CDATA[BEGIN one <![CDATA[ two]]><![CDATA[ three]]></C:calendar-data></d:prop></d:propstat></d:response></d:multistatus>`);
+  assert.equal(r.data, "BEGIN one <![CDATA[ two three");
+  assert.deepEqual(calendarsIn([r], "http://x/").map((c) => c.url), ["http://x/a/"]);
+});

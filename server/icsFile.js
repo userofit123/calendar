@@ -4,8 +4,9 @@ import crypto from "node:crypto";
 import { lines } from "./ics.js";
 import { esc, fold } from "./icsEdit.js";
 
+// (body: lines already folded)
 const wrap = (body, name) => ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Calendar//Calendar//EN", "CALSCALE:GREGORIAN",
-  ...(name ? [`X-WR-CALNAME:${esc(name)}`] : []), ...body, "END:VCALENDAR"].map(fold).join("\r\n") + "\r\n";
+  ...(name ? [`X-WR-CALNAME:${esc(name)}`] : []), ].map(fold).concat(body, "END:VCALENDAR").join("\r\n") + "\r\n";
 
 // The parts of one or more calendar files: each time zone (by its TZID, once) and each event (by its UID; a series
 // and its changed times share one), in the order they came.
@@ -45,13 +46,14 @@ const zonesOf = (blocks, zones) => [...new Set(blocks.flat().flatMap((l) => [...
 export function joinCalendar(texts, name) {
   const { zones, events } = partsOf(texts);
   const all = [...events.values()].flatMap((e) => e.blocks);
-  return wrap([...zonesOf(all, zones), ...all.flat()], name);
+  return wrap([...zonesOf(all, zones), ...all.flat()].map(fold), name);
 }
 
 // A file to import: each event (a series with its changed times) as a file of its own, as a CalDAV server keeps them.
 // An event without a UID gets one. At most `max`.
 export function splitForImport(text, max = 2000) {
   const { zones, events } = partsOf(text);
+  for (const [id, block] of zones) zones.set(id, block.map(fold)); // (once, not again for every event that names it)
   const out = [];
   for (const e of events.values()) {
     if (out.length >= max) break;
@@ -62,7 +64,7 @@ export function splitForImport(text, max = 2000) {
       blocks = blocks.map((b) => [b[0], `UID:${uid}`, ...b.slice(1).filter((l) => !/^UID[:;]/i.test(l))]);
     }
     // METHOD (an invitation's REQUEST) doesn't belong in a calendar's own file
-    out.push({ uid, text: wrap([...zonesOf(blocks, zones), ...blocks.flat()]) });
+    out.push({ uid, text: wrap([...zonesOf(blocks, zones), ...blocks.flat().map(fold)]) });
   }
   return { list: out, total: events.size };
 }

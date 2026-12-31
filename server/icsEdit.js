@@ -3,9 +3,11 @@
 //   one        the time gets its own copy (RECURRENCE-ID), or its own copy is changed; deleting it adds an EXDATE
 //   following  the series ends before that time (UNTIL) and a new series starts there (in its own file)
 //   all        the series itself; the change is applied from the time it was made on (moved a day on: every time moves)
+// Only what a change really changes is written again; every other line stays as it was, also one Calendar can't show whole.
+// When a series moves, its deleted days, its extra dates and the times changed on their own move along with it.
 // Times keep the zone they were written in (TZID), so a weekly 09:00 stays at 09:00 after a clock change.
 import crypto from "node:crypto";
-import { lines as unfold, prop, parseIcs, upcoming, wallOf, toMoment, resolveZone } from "./ics.js";
+import { lines as unfold, prop, parseIcs, parseDate, cutText, MAX_TEXT, upcoming, lengthOf, wallOf, toMoment, resolveZone } from "./ics.js";
 
 const DAY = 86400_000;
 // Text as a calendar file holds it. Every kind of line break becomes the written "\n", so text can never start a line
@@ -14,6 +16,7 @@ export const esc = (s) => String(s).replace(/\\/g, "\\\\").replace(/;/g, "\\;").
   .replace(/\r\n|[\n\v\f\r\x85\u2028\u2029]/g, "\\n").replace(/(?!\t)\p{Cc}/gu, "");
 // Lines longer than 75 bytes are folded (a space at the start of the next line), without splitting a character.
 export function fold(line) {
+  if (Buffer.byteLength(line) <= 75) return line;
   const out = [];
   let cur = "", len = 0;
   for (const ch of line) {
@@ -34,7 +37,7 @@ const dayNum = (s) => Math.floor(Date.parse(s) / DAY);
 const wallMs = (w) => Date.UTC(...w);
 const fromWallMs = (ms) => { const d = new Date(ms); return [d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), d.getUTCHours(), d.getUTCMinutes(), d.getUTCSeconds()]; };
 const wrapLines = (ls) => ls.map(fold).join("\r\n") + "\r\n";
-const bad = (what) => Object.assign(new Error(what), { status: 400, bad: true });
+const bad = (what, say) => Object.assign(new Error(what), { status: 400, bad: true, say });
 export const notFound = () => Object.assign(new Error("not-found"), { status: 404, notFound: true });
 
 // ---- How a time is written ----
@@ -45,7 +48,7 @@ function formOf(p, parsed) {
   if (p.params.TZID) return { kind: "tz", tzid: p.params.TZID, zone: parsed?.tz ?? null };
   return { kind: "float", zone: parsed?.tz ?? null };
 }
-const quoteParam = (v) => { const s = v.replace(/[\p{Cc}\u2028\u2029"]+/gu, " "); return /[:;,]/.test(s) ? `"${s}"` : s; };
+const quoteParam = (v) => { const s = v.replace(/"/g, "").replace(/[\p{Cc}\u2028\u2029]+/gu, " "); return /[:;,]/.test(s) ? `"${s}"` : s; };
 // x: a day ("YYYY-MM-DD") for a date form, a moment (ms) for the others
 function timeProp(name, form, x) {
   if (form.kind === "date") return `${name};VALUE=DATE:${ymd(typeof x === "string" ? x : isoDay(Math.floor(x / DAY)))}`;
@@ -84,15 +87,8 @@ export function repeatOf(ev) {
   }
 }
 const FREQ = { daily: "DAILY", weekly: "WEEKLY", weekdays: "WEEKLY", monthly: "MONTHLY", yearly: "YEARLY" };
-// end: { until?: parsed date, count? } kept from the rule it replaces; form: how the start is written (UNTIL must match it)
-function ruleLine(kind, every, end, form) {
-  const parts = [`FREQ=${FREQ[kind]}`];
-  if (every > 1 && kind !== "weekdays") parts.push(`INTERVAL=${every}`);
-  if (kind === "weekdays") parts.push(`BYDAY=${WEEKDAYS}`);
-  if (end?.count) parts.push(`COUNT=${end.count}`);
-  else if (end?.until) parts.push(`UNTIL=${form.kind === "date" ? ymd(end.until.day ?? isoDay(Math.floor(end.until.at / DAY))) : stamp(end.until.allDay ? end.until.at + DAY - 1000 : end.until.at)}`);
-  return `RRULE:${parts.join(";")}`;
-}
+// end: "COUNT=..." or "UNTIL=...", kept from the rule it replaces
+const ruleLine = (kind, end) => `RRULE:${[`FREQ=${FREQ[kind]}`, ...(kind === "weekdays" ? [`BYDAY=${WEEKDAYS}`] : []), ...(end ? [end] : [])].join(";")}`;
 
 // ---- The file's events ----
 // Each VEVENT: its first and last line, its UID, and what parseIcs read from it (in the same order).
@@ -115,8 +111,10 @@ function blocks(ls, parsed) {
   out.forEach((b, i) => { b.ev = parsed[i]; });
   return out;
 }
-const OWN = new Set(["DTSTART", "DTEND", "DURATION", "SUMMARY", "LOCATION", "DESCRIPTION", "DTSTAMP", "LAST-MODIFIED", "SEQUENCE"]);
 const SERIES = new Set(["RRULE", "RDATE", "EXDATE", "EXRULE"]);
+const STAMPS = new Set(["DTSTAMP", "LAST-MODIFIED", "SEQUENCE"]);
+const WHEN = new Set(["DTSTART", "DTEND", "DURATION"]);
+const TEXTS = { title: "SUMMARY", where: "LOCATION", notes: "DESCRIPTION" };
 // The lines of one event, without the properties named in drop (only its own ones: a reminder's are kept), and
 // without its reminders (VALARM blocks) when noAlarms.
 function body(ls, b, drop, noAlarms = false) {
@@ -135,35 +133,46 @@ function body(ls, b, drop, noAlarms = false) {
   }
   return { lines: out, seq };
 }
-// What a change writes again: the times, name, place and notes always; a link, colour, guests and reminders only when
-// it says them (left out, they stay as they are, as written by another app).
-const owned = (e) => (n) => OWN.has(n) || (e.url !== undefined && n === "URL") || (e.color !== undefined && n === "COLOR") || (e.guests !== undefined && n === "ATTENDEE");
+// An event's lines put together again: its own properties, then the blocks inside it (its reminders).
+function vevent(rest, props, inner = []) {
+  const i = rest.findIndex((l) => /^BEGIN:/i.test(l)), at = i < 0 ? rest.length : i;
+  return ["BEGIN:VEVENT", ...rest.slice(0, at), ...props, ...rest.slice(at), ...inner, "END:VEVENT"];
+}
+// What a change says of an event besides its times: only that is written again (left out, a line stays as it is).
+const says = (e) => {
+  const names = new Set(Object.keys(TEXTS).filter((k) => e[k] !== undefined).map((k) => TEXTS[k]));
+  if (e.url !== undefined) names.add("URL");
+  if (e.color !== undefined) names.add("COLOR");
+  if (e.guests !== undefined) names.add("ATTENDEE");
+  return (n) => names.has(n);
+};
 const noAlarms = (e) => e.alarms !== undefined;
-const own = (e, form, endForm = form) => [
-  form.kind === "date" ? timeProp("DTSTART", form, e.day) : timeProp("DTSTART", form, e.at),
-  endForm.kind === "date" ? timeProp("DTEND", endForm, e.endDay) : timeProp("DTEND", endForm, e.end),
-  `SUMMARY:${esc(e.title)}`,
-  ...(e.where ? [`LOCATION:${esc(e.where)}`] : []),
-  ...(e.notes ? [`DESCRIPTION:${esc(e.notes)}`] : []),
-  ...extras(e),
-];
-// A link, a colour, the guests (listed: nobody is emailed from here) and the reminders, when the change says them.
-// No reminders at all is written as one that does nothing (ACTION:NONE, RFC 9074), so the calendar's usual ones
-// don't apply to it either.
-const NO_ALARM = ["BEGIN:VALARM", "ACTION:NONE", "TRIGGER;VALUE=DATE-TIME:19760401T005545Z", "END:VALARM"];
-const triggerOf = (min) => { const m = Math.abs(min), d = Math.floor(m / 1440), h = Math.floor((m % 1440) / 60), mi = m % 60;
-  return `${min > 0 ? "-" : ""}P${d ? d + "D" : ""}${h || mi || !d ? "T" : ""}${h ? h + "H" : ""}${mi || (!d && !h) ? mi + "M" : ""}`; };
-function extras(e) {
-  const out = [];
+const timeLines = (e, form) => (form.kind === "date" ? [timeProp("DTSTART", form, e.day), timeProp("DTEND", form, e.endDay)] : [timeProp("DTSTART", form, e.at), timeProp("DTEND", form, e.end)]);
+const textLines = (e) => Object.entries(TEXTS).filter(([k]) => e[k] || (k === "title" && e.title !== undefined)).map(([k, n]) => `${n}:${esc(e[k])}`);
+// The name, place, notes, link, colour and guests a change says. was: the event's guests as they are written, so one
+// who is still asked, with the same answer, keeps their own line (and so do those past the 100 Calendar reads).
+const MAX_GUESTS = 100;
+const guestKey = (email, status) => `${email.toLowerCase()} ${status.toUpperCase()}`;
+function wordLines(e, was = []) {
+  const out = textLines(e);
   if (e.url) out.push(`URL:${e.url}`);
   if (e.color) out.push(`COLOR:${e.color}`);
-  for (const g of e.guests ?? []) out.push(`ATTENDEE;${g.name ? `CN=${quoteParam(g.name)};` : ""}ROLE=REQ-PARTICIPANT;PARTSTAT=${(g.status ?? "needs-action").toUpperCase()}:mailto:${g.email}`);
-  if (e.alarms) {
-    if (!e.alarms.length) out.push(...NO_ALARM);
-    for (const m of e.alarms) out.push("BEGIN:VALARM", "ACTION:DISPLAY", `DESCRIPTION:${esc(e.title || "Reminder")}`, `TRIGGER:${triggerOf(m)}`, "END:VALARM");
+  if (e.guests) {
+    const have = new Map(was.map((l) => { const p = prop(l); return [guestKey(p.value.replace(/^mailto:/i, ""), p.params.PARTSTAT ?? "NEEDS-ACTION"), l]; }));
+    for (const g of e.guests) out.push(have.get(guestKey(g.email, g.status ?? "needs-action"))
+      ?? `ATTENDEE;${g.name ? `CN=${quoteParam(g.name)};` : ""}ROLE=REQ-PARTICIPANT;PARTSTAT=${(g.status ?? "needs-action").toUpperCase()}:mailto:${g.email}`);
+    out.push(...was.slice(MAX_GUESTS));
   }
   return out;
 }
+const guestLines = (ls, b) => body(ls, b, (n) => n !== "ATTENDEE", true).lines.filter((l) => prop(l)?.name === "ATTENDEE");
+// The reminders, when the change says them. No reminders at all is written as one that does nothing (ACTION:NONE,
+// RFC 9074), so the calendar's usual ones don't apply to it either.
+const NO_ALARM = ["BEGIN:VALARM", "ACTION:NONE", "TRIGGER;VALUE=DATE-TIME:19760401T005545Z", "END:VALARM"];
+const triggerOf = (min) => { const m = Math.abs(min), d = Math.floor(m / 1440), h = Math.floor((m % 1440) / 60), mi = m % 60;
+  return `${min > 0 ? "-" : ""}P${d ? d + "D" : ""}${h || mi || !d ? "T" : ""}${h ? h + "H" : ""}${mi || (!d && !h) ? mi + "M" : ""}`; };
+const alarmLines = (e, title = e.title) => (!e.alarms ? [] : !e.alarms.length ? NO_ALARM
+  : e.alarms.flatMap((m) => ["BEGIN:VALARM", "ACTION:DISPLAY", `DESCRIPTION:${esc(title || "Reminder")}`, `TRIGGER:${triggerOf(m)}`, "END:VALARM"]));
 const stamps = (now, seq) => [`DTSTAMP:${stamp(now)}`, `LAST-MODIFIED:${stamp(now)}`, `SEQUENCE:${seq + 1}`];
 // The form a changed event is written in: whole days as dates; a time keeps the event's own zone, or takes the person's.
 // An event given its own zone (e.zone) is written in that zone.
@@ -178,17 +187,19 @@ const vtimezones = (ls) => {
   }
   return out;
 };
+// what a new file made of some of this one's events needs from it: the clocks they are written on
+const clocksOf = (ls) => [...ls.filter((l) => /^X-WR-TIMEZONE[:;]/i.test(l)), ...vtimezones(ls)];
 const calendar = (events, zones = []) => wrapLines(["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Calendar//Calendar//EN", ...zones, ...events.flat(), "END:VCALENDAR"]);
 
 // A new event. repeat: one of REPEATS; tz: the person's zone, for a timed one.
 export function newEvent(uid, e, { repeat = "none", tz = null, now = Date.now() } = {}) {
   const form = e.allDay ? { kind: "date" } : e.zone ? ownForm(e.zone) : repeat !== "none" ? ownForm(tz) : { kind: "utc", zone: "UTC" };
-  const rule = FREQ[repeat] ? [ruleLine(repeat, 1, null, form)] : [];
-  return calendar([["BEGIN:VEVENT", `UID:${esc(uid)}`, `DTSTAMP:${stamp(now)}`, ...own(e, form), ...rule, "END:VEVENT"]]);
+  const rule = FREQ[repeat] ? [ruleLine(repeat)] : [];
+  return calendar([vevent([`UID:${esc(uid)}`, `DTSTAMP:${stamp(now)}`], [...timeLines(e, form), ...wordLines({ ...e, title: e.title ?? "" }), ...rule], alarmLines(e))]);
 }
 
 function load(text, uid) {
-  const ls = unfold(text), all = blocks(ls, parseIcs(text).events);
+  const ls = unfold(text), all = blocks(ls, parseIcs(text, Infinity).events); // (its texts whole, however long)
   const id = uid ?? all[0]?.uid;
   const mine = all.filter((b) => b.uid === id);
   if (!mine.length) throw notFound();
@@ -210,103 +221,267 @@ function rebuild(ls, put, after = new Map()) {
   }
   return out;
 }
-// How many times a series came before a time (for a COUNT carried over to the series that goes on from there).
-const before = (ev, ridAt) => upcoming([{ ...ev, exdates: [] }], ev.start.at - 1, ridAt, { left: 200_000, until: Date.now() + 1000 }).filter((o) => o.at < ridAt).length;
+// Whether two files say the same, whoever wrote them down last (a server may order the lines its own way).
+export const sameText = (a, b) => {
+  const of = (t) => unfold(t).filter((l) => !/^(PRODID|DTSTAMP|LAST-MODIFIED|CREATED|SEQUENCE)[:;]/i.test(l)).sort().join("\n");
+  return of(a) === of(b);
+};
+const BUDGET = () => ({ left: 200_000, until: Date.now() + 1000 });
+// How many times a series' rule came before a time (for a COUNT carried over to the series that goes on from there).
+const before = (ev, at) => upcoming([{ ...ev, recurrenceId: null, exdates: [], rdates: [] }], ev.start.at - 1, at, BUDGET()).filter((o) => o.at < at).length;
+// The times a series has between two moments, deleted ones too, as RECURRENCE-ID would name them.
+const keysOf = (ev, from, to) => upcoming([{ ...ev, recurrenceId: null, exdates: [] }], from, to, BUDGET()).map((o) => o.rid);
+
+// The dates on an EXDATE or RDATE line: each as written, and as read (a PERIOD by its start).
+function datesOn(l, form) {
+  const p = prop(l), zone = p.params.TZID && p.params.TZID !== form.tzid ? resolveZone(p.params.TZID) ?? form.zone : form.zone;
+  const read = (v) => parseDate(v, { VALUE: p.params.VALUE }, zone ?? null);
+  return { head: l.slice(0, l.length - p.value.length), read, list: p.value.split(",").map((v) => ({ v, d: read(v) })) };
+}
+// The line with only some of its dates (as it was when all stay), or none at all.
+function keepDates(l, form, ok) {
+  const { head, list } = datesOn(l, form), left = list.filter((x) => !x.d || ok(keyAt(x.d)));
+  return left.length === list.length ? [l] : left.length ? [head + left.map((x) => x.v).join(",")] : [];
+}
 // The series stops just before rid: UNTIL the day before (dates) or the second before (times); COUNT gives way to it.
+// The extra dates from then on go too.
 function endBefore(ls, master, rid, form) {
   const { lines: rest } = body(ls, master, (n) => n === "RRULE");
   const r = master.ev.rrule ? Object.entries(master.ev.rrule).filter(([k]) => k !== "UNTIL" && k !== "COUNT").map(([k, v]) => `${k}=${v}`) : [];
   const until = form.kind === "date" ? `UNTIL=${ymd(isoDay(dayNum(rid) - 1))}` : `UNTIL=${stamp(Number(rid) - 1000)}`;
-  return ["BEGIN:VEVENT", ...(r.length ? [`RRULE:${[...r, until].join(";")}`] : []), ...rest, "END:VEVENT"];
+  // (a rule that had ended before then keeps its own end)
+  const own = master.ev.rrule?.UNTIL ? parseUntil(master.ev.rrule.UNTIL, master.ev.start) : null;
+  const end = own && own.at < ridAt(rid) - DAY ? `UNTIL=${master.ev.rrule.UNTIL}` : until;
+  return vevent(rest.flatMap((l) => (prop(l)?.name === "RDATE" ? keepDates(l, form, (at) => at < ridAt(rid)) : [l])), r.length ? [`RRULE:${[...r, end].join(";")}`] : []);
 }
 const ridAt = (rid) => (typeof rid === "string" && /^\d{4}-\d{2}-\d{2}$/.test(rid) ? dayNum(rid) * DAY : Number(rid));
 const later = (b, rid) => b.ev?.recurrenceId && keyAt(b.ev.recurrenceId) >= ridAt(rid);
 const keyAt = (d) => (d.allDay ? dayNum(d.day) * DAY : d.at);
 
+// The copy of one time of a series, changed on its own (never the series itself, which some apps save as one: see load).
+const changedTime = (mine, master, rid) => (rid == null ? null : mine.find((b) => b !== master && b.ev?.recurrenceId && sameKey(keyOf(b.ev.recurrenceId), rid)) ?? null);
+// The texts a change says, without those that are as the event was shown. One that was shown only in part (`cut`, ics.js)
+// can't be changed: the rest of it would be lost.
+function onlyNew(e, ev) {
+  const out = { ...e };
+  for (const k of Object.keys(TEXTS)) {
+    if (e[k] === undefined) continue;
+    const all = ev[k] ?? "";
+    if (String(e[k] ?? "").trim() === cutText(all, MAX_TEXT).trim()) delete out[k];
+    else if (all.length > MAX_TEXT) throw bad("a text too long to change", "too-long");
+  }
+  return out;
+}
+const sameForm = (a, b) => a.kind === b.kind && a.tzid === b.tzid;
+const lengthIn = (e) => (e.allDay ? dayNum(e.endDay) - dayNum(e.day) : e.end - e.at); // days, or ms
+const spanFrom = (d, n) => (d.allDay ? { ...d, endDay: isoDay(dayNum(d.day) + n) } : { ...d, end: d.at + n });
+// Whether a change leaves an event at its time (t: { allDay, day | at }, length n, written as form).
+const sameTime = (t, n, form, e, nf) => sameForm(form, nf) && !!t.allDay === !!e.allDay && (e.allDay ? t.day === e.day : t.at === e.at) && lengthIn(e) === n;
+
+// ---- Moving a series ----
+// How far a change moves a series, on its own clock (so it stays at its hour when the clocks change).
+//   base: the time of the series it goes on from (its first; the one "this and following" was made on)
+//   seen: the time the change was made on, as it was shown ({ allDay, day | at }, n: its length)
+// Gives { still (nothing moves), nf, start, days (whole days moved), key(date) → that date moved along }.
+function moveOf(master, form, base, seen, e, nf) {
+  const len = lengthOf(master.ev), wall = (d) => (d.allDay ? dayNum(d.day) * DAY : wallMs(wallOf(d.at, form.zone)));
+  if (sameTime(seen, seen.n, seen.form, e, seen.allDay ? { kind: "date" } : e.zone ? nf : seen.form)) return { still: true, nf: form, start: spanFrom(base, len), days: 0, key: (d) => d };
+  const from = wall(base), was = wall(seen), now = e.allDay ? dayNum(e.day) * DAY : wallMs(wallOf(e.at, nf.zone));
+  const dayOf = (w) => Math.floor(w / DAY), clock = (w) => w - dayOf(w) * DAY, byDays = dayOf(now) - dayOf(was);
+  const to = nf.kind === "date" ? (dayOf(from) + byDays) * DAY : form.kind === "date" || seen.allDay ? (dayOf(from) + byDays) * DAY + clock(now) : from + now - was;
+  const days = dayOf(to) - dayOf(from);
+  const dated = (w) => (nf.kind === "date" ? { allDay: true, day: isoDay(dayOf(w)) } : { allDay: false, at: toMoment(...fromWallMs(w), nf.zone) });
+  const key = (d) => {
+    const w = d.allDay && form.kind !== "date" ? wall(d) + clock(from) : wall(d);
+    return dated(nf.kind === "date" ? w + days * DAY : w + to - from);
+  };
+  // (its length stays its own when only the time was changed)
+  const n = lengthIn(e) === seen.n && !!e.allDay === !!seen.allDay && !!e.allDay === (form.kind === "date") ? len : lengthIn(e);
+  // the last day or moment of a rule, moved along
+  const until = (u) => {
+    if (u.allDay || form.kind === "date") {
+      const day = (u.allDay ? dayNum(u.day) : Math.floor(u.at / DAY)) + days;
+      return nf.kind === "date" ? ymd(isoDay(day)) : stamp(toMoment(...fromWallMs((day + 1) * DAY), nf.zone) - 1000);
+    }
+    const w = wallMs(wallOf(u.at, form.zone));
+    return nf.kind === "date" ? ymd(isoDay(dayOf(w) - (clock(w) < clock(from) ? 1 : 0) + days)) : stamp(toMoment(...fromWallMs(w + to - from), nf.zone));
+  };
+  return { still: false, nf, start: spanFrom(dated(to), n), days, key, until, otherClock: clock(from) !== clock(to) || !sameForm(form, nf) };
+}
+// A rule's end, as the series goes on: "COUNT=..." (left: how many times are left), "UNTIL=...", or null.
+const endOf = (r, ev, m, left) => (r.COUNT ? `COUNT=${left ?? r.COUNT}` : !r.UNTIL ? null : `UNTIL=${m.still ? r.UNTIL : m.until(parseUntil(r.UNTIL, ev.start) ?? { allDay: false, at: NaN })}`);
+// A rule (RRULE, EXRULE) moved along: its end, and its weekdays or days of the month. A rule whose days can't be moved
+// (the second Tuesday, the last day...) is refused rather than left on the old days. follows: its days are the start's.
+function movedRule(l, ev, m, left, follows) {
+  const p = prop(l), r = Object.fromEntries(p.value.split(";").map((x) => x.split("=")).map(([k, v]) => [k.toUpperCase(), v ?? ""]));
+  if (m.still && left == null) return l;
+  const end = endOf(r, ev, m, left);
+  if (m.days) {
+    const by = Object.keys(r).filter((k) => k.startsWith("BY") && !["BYHOUR", "BYMINUTE", "BYSECOND"].includes(k)), only = (k) => by.length === 1 && by[0] === k;
+    const on = (wd) => WD[(((WD.indexOf(wd) + m.days) % 7) + 7) % 7];
+    if (only("BYDAY") && /^(DAILY|WEEKLY)$/.test(r.FREQ) && r.BYDAY.toUpperCase().split(",").every((d) => WD.includes(d))) {
+      const wds = r.BYDAY.toUpperCase().split(",");
+      r.BYDAY = wds.map(on).join(",");
+      if (wds.length > 1 && Number(r.INTERVAL) > 1) r.WKST = on((r.WKST || "MO").toUpperCase()); // (every 2 weeks: the same days stay in one week)
+    } else if (follows) for (const k of by) delete r[k];
+    else if (only("BYMONTHDAY") && r.FREQ === "MONTHLY" && r.BYMONTHDAY.split(",").every((d) => +d >= 1 && +d <= 28 && +d + m.days >= 1 && +d + m.days <= 28))
+      r.BYMONTHDAY = r.BYMONTHDAY.split(",").map((d) => +d + m.days).join(",");
+    else if (by.length) throw bad("a rule whose days can't be moved", "repeats");
+  }
+  // (one hour named by the rule is the start's own)
+  if (m.otherClock) for (const k of ["BYHOUR", "BYMINUTE", "BYSECOND"]) if (r[k] && !r[k].includes(",")) delete r[k];
+  return `${p.name}:${[...Object.entries(r).filter(([k]) => k !== "COUNT" && k !== "UNTIL").map(([k, v]) => `${k}=${v}`), ...(end ? [end] : [])].join(";")}`;
+}
+const keyProp = (name, form, d) => timeProp(name, form, form.kind === "date" ? d.day : d.at);
+
+// A series with a change applied, from `base` on: { series: its lines, others: Map(changed time → its lines) }.
+// o: { ls, master, others (its times changed on their own that go with it), form, m (moveOf), e, opened, kind, was, now, tail }
+//   tail: set for a new series that goes on from base: { uid, left (times left of a COUNT), ended (its rule was over by then) }
+function remake({ ls, master, others, form, m, e, opened, kind, was, now, tail }) {
+  const ev = master.ev, { nf } = m, from = tail ? keyAt(tail.base) : -Infinity;
+  const { lines: all, seq } = body(ls, master, (n) => says(e)(n) || STAMPS.has(n) || n === "RECURRENCE-ID" || (tail && n === "UID") || (WHEN.has(n) && (tail || !m.still)), noAlarms(e));
+  const is = (l, ...ns) => ns.includes(prop(l)?.name), rest = [], rules = [], dates = [], ex = [];
+  let depth = 0;
+  for (const l of all) {
+    if (is(l, "BEGIN")) depth++;
+    if (depth || !SERIES.has(prop(l)?.name)) rest.push(l);
+    else (is(l, "RRULE", "EXRULE") ? rules : is(l, "RDATE") ? dates : ex).push(l);
+    if (is(l, "END")) depth--;
+  }
+  const same = kind === was.kind, props = [];
+  if (kind !== "none") {
+    if (!tail?.ended) for (const l of rules) {
+      const own = is(l, "RRULE");
+      if (same || !own) props.push(movedRule(l, ev, m, own ? tail?.left ?? null : null, own && was.kind !== "custom"));
+    }
+    if (!same) props.push(ruleLine(kind, ev.rrule && !tail?.ended ? endOf(ev.rrule, ev, m, tail?.left) : null));
+    for (const l of dates) props.push(...keepDates(l, form, (at) => at > from).flatMap((x) => movedDates(x, form, m)));
+  }
+  const times = tail || !m.still ? timeLines(m.start, nf) : [];
+  // Where each time is now. A monthly or yearly time can land a day beside where the days say (30 April moved 2 days
+  // on is 2 May, the series' own is 1 May): then it is the series' time next to it.
+  const shifted = !m.still || !same, moved = (d) => (shifted ? near(m.key(d)) : d);
+  const keyed = others.filter((b) => b.ev.recurrenceId).map((b) => b.ev.recurrenceId);
+  const deleted = ex.flatMap((l) => keepDates(l, form, (at) => at >= from));
+  const exdates = deleted.flatMap((l) => datesOn(l, form).list.map((x) => x.d).filter(Boolean));
+  let have = [];
+  if (shifted && kind !== "none" && keyed.length + exdates.length) {
+    const at = [...keyed, ...exdates].map((d) => keyAt(m.key(d)));
+    const plain = parseIcs(calendar([vevent([], [...times.length ? times : body(ls, master, (n) => !WHEN.has(n), true).lines, ...props])], clocksOf(ls))).events[0];
+    have = keysOf(plain, Math.min(...at) - 4 * DAY, Math.max(...at) + 4 * DAY);
+  }
+  function near(d) {
+    const k = keyOf(d), at = keyAt(d);
+    if (have.includes(k) || !same || !/^(MONTHLY|YEARLY)$/.test(ev.rrule?.FREQ)) return d;
+    const best = have.map((x) => [Math.abs(ridAt(x) - at), x]).sort((a, b) => a[0] - b[0])[0];
+    return best && best[0] <= 3 * DAY ? (d.allDay ? { allDay: true, day: best[1] } : { allDay: false, at: best[1] }) : d;
+  }
+  if (kind !== "none") for (const l of deleted) props.push(...(m.still ? [l] : datesOn(l, form).list.filter((x) => x.d).map((x) => keyProp("EXDATE", nf, moved(x.d)))));
+
+  // The times changed on their own: gone when the series stops repeating; otherwise they move along, and take its new
+  // name, place and notes where they still had the old ones.
+  const put = new Map(), extra = [];
+  for (const b of others) {
+    if (kind === "none") { put.set(b, []); continue; }
+    const mine = b === opened, set = {};
+    for (const k of Object.keys(TEXTS)) if (e[k] !== undefined && (mine || (b.ev[k] ?? "") === (ev[k] ?? ""))) set[k] = e[k];
+    const rid = b.ev.recurrenceId, key = moved(rid), again = shifted && kept(rid, key), t = !m.still && b.ev.start ? alongside(b, key) : null;
+    // one that no longer falls on a day of the series gets that day added to it, so every app goes on showing it
+    if (again) extra.push(keyProp("RDATE", nf, key));
+    const drop = says(set), { lines: r } = body(ls, b, (n) => drop(n) || (tail && n === "UID") || (!m.still && n === "RECURRENCE-ID") || (t && WHEN.has(n)));
+    put.set(b, vevent(r, [...(tail ? [`UID:${tail.uid}`] : []), ...(m.still ? [] : [keyProp("RECURRENCE-ID", nf, key)]), ...(t ?? []), ...textLines(set)]));
+  }
+  function kept(rid, key) {
+    if (have.includes(keyOf(key))) return false;
+    const at = keyAt(rid);
+    return keysOf(ev, at - DAY, at + DAY).some((k) => sameKey(k, keyOf(rid)));
+  }
+  // a time changed on its own, moved as far as the series; it keeps its own length and the zone it is written in
+  function alongside(b, key) {
+    const st = b.ev.start, f = formOf(b.start, st), days = m.days + Math.round((keyAt(key) - keyAt(m.key(b.ev.recurrenceId))) / DAY), n = b === opened && lengthIn(e) !== lengthOf(b.ev) ? lengthIn(e) : lengthOf(b.ev);
+    const day = dayNum(st.allDay ? st.day : isoDay(dayOfWall(wallOf(st.at, form.zone)))) + days, whole = (x) => ({ allDay: true, day: isoDay(day), endDay: isoDay(day + x) });
+    const series = m.start.allDay ? lengthIn(m.start) : m.start.end - m.start.at;
+    if (n === null) return timeLines(m.start, nf);
+    if (nf.kind === "date") return timeLines(whole(st.allDay ? n : series), nf);
+    if (st.allDay && form.kind !== "date") return timeLines(whole(n), f);
+    if (st.allDay) { const w = wallOf(m.start.at, nf.zone), at = toMoment(...fromWallMs(day * DAY).slice(0, 3), ...w.slice(3), nf.zone); return timeLines({ at, end: at + series }, nf); }
+    if (form.kind === "date") { const w = wallMs(wallOf(st.at, f.zone)) + days * DAY, at = toMoment(...fromWallMs(w), f.zone); return timeLines({ at, end: at + n }, f); }
+    const at = sameForm(f, form) ? m.key(st).at + (days - m.days) * DAY : st.at + key.at - b.ev.recurrenceId.at;
+    return timeLines({ at, end: at + n }, sameForm(f, form) ? nf : f);
+  }
+  const series = vevent(tail ? [`UID:${tail.uid}`, ...rest] : rest, [...stamps(now, tail ? -1 : seq), ...times, ...wordLines(e, guestLines(ls, master)), ...props, ...extra], alarmLines(e, e.title ?? ev.title));
+  return { series, put };
+}
+// An RDATE line's dates moved along (a PERIOD's end too).
+function movedDates(l, form, m) {
+  if (m.still) return [l];
+  const { list, read } = datesOn(l, form);
+  return list.filter((x) => x.d).map(({ v, d }) => {
+    const end = v.split("/")[1];
+    if (!end || m.nf.kind === "date") return keyProp("RDATE", m.nf, m.key(d));
+    return `RDATE;VALUE=PERIOD:${stamp(m.key(d).at)}/${/^[+-]?P/i.test(end) ? end : stamp(m.key(read(end)).at)}`;
+  });
+}
+
 // Change an event. o: { uid?, rid?, scope: "one" | "following" | "all", e (eventInput), repeat? (REPEATS or "keep"), tz?, now? }.
-// Returns { text } and, for "following", next: { uid, text } (the new series, for a file of its own).
+// Returns { uid, text } and, for "following", next: { uid, text } (the new series, for a file of its own).
 export function changeEvent(text, o) {
   const { ls, mine, master, repeats, uid } = load(text, o.uid);
-  const now = o.now ?? Date.now(), e = o.e, mineOwn = owned(e), na = noAlarms(e);
-  const override = o.rid == null ? null : mine.find((b) => b.ev?.recurrenceId && sameKey(keyOf(b.ev.recurrenceId), o.rid)) ?? null;
-  let scope = repeats ? o.scope : master ? "all" : "one";
+  const now = o.now ?? Date.now(), opened = changedTime(mine, master, o.rid);
+  if (!master && !opened) throw notFound();
+  const shown = opened ?? master, e = onlyNew(o.e, shown.ev), drop = says(e);
+  let scope = repeats ? o.scope : "one";
   if (repeats && o.rid == null) scope = "all";
-  if (scope === "following" && master && sameKey(keyOf(master.ev.start), o.rid)) scope = "all";
+  if (scope === "following" && sameKey(keyOf(master.ev.start), o.rid)) scope = "all";
   if (!["one", "following", "all"].includes(scope)) throw bad("scope");
-
-  if (scope === "one") {
-    const target = override ?? (master && !repeats ? master : null);
-    if (target) {
-      const form = formOf(target.start, target.ev.start);
-      const { lines: rest, seq } = body(ls, target, mineOwn, na);
-      return { text: wrapLines(rebuild(ls, new Map([[target, ["BEGIN:VEVENT", ...rest, ...stamps(now, seq), ...own(e, formFor(form, e, o.tz)), "END:VEVENT"]]]))) };
-    }
-    if (!master || o.rid == null) throw notFound();
-    // a copy of the series for this one time, named by the time it replaces (written as the series writes its start)
-    const form = formOf(master.start, master.ev.start);
-    const { lines: rest } = body(ls, master, (n) => mineOwn(n) || SERIES.has(n) || n === "RECURRENCE-ID", na);
-    const rid = timeProp("RECURRENCE-ID", form, form.kind === "date" ? String(o.rid) : Number(o.rid));
-    const copy = ["BEGIN:VEVENT", ...rest, rid, ...stamps(now, 0), ...own(e, formFor(form, e, o.tz)), "END:VEVENT"];
-    return { text: wrapLines(rebuild(ls, new Map(), new Map([[master, copy]]))) };
-  }
-
-  const form = formOf(master.start, master.ev.start);
-  const was = repeatOf(master.ev);
+  const was = master ? repeatOf(master.ev) : { kind: "none" };
   const kind = !o.repeat || o.repeat === "keep" ? was.kind : o.repeat;
   if (![...REPEATS, "custom"].includes(kind) || (kind === "custom" && was.kind !== "custom")) throw bad("repeat");
-  // a time made to repeat is written on the person's clock (Calendar writes a single time in UTC), so it follows clock changes
-  const nf = !e.zone && kind !== "none" && form.kind === "utc" && !e.allDay && o.tz ? ownForm(o.tz) : formFor(form, e, o.tz);
-  // The rule the series goes on with: a custom one as it was; a simple one written again (its "which day" follows the start).
-  const rrule = (ev, end) => (kind === "none" ? [] : kind === "custom" ? body(ls, master, (n) => !SERIES.has(n)).lines
-    : [ruleLine(kind, kind === was.kind ? was.every ?? 1 : 1, end, nf)]);
-  const ends = (count) => ({ until: master.ev.rrule?.UNTIL ? parseUntil(master.ev.rrule.UNTIL, master.ev.start) : null, count });
+
+  if (scope === "one") {
+    const target = opened ?? (repeats ? null : master);
+    if (target) {
+      const form = formOf(target.start, target.ev.start), starts = !repeats && target === master && kind !== "none";
+      // a time made to repeat is written on the person's clock (Calendar writes a single time in UTC), so it follows clock changes
+      const nf = starts && !e.zone && form.kind === "utc" && !e.allDay && o.tz ? ownForm(o.tz) : formFor(form, e, o.tz);
+      const stays = target.ev.start && sameTime(target.ev.start, lengthOf(target.ev), form, e, nf);
+      const { lines: rest, seq } = body(ls, target, (n) => drop(n) || STAMPS.has(n) || (!stays && WHEN.has(n)) || (target === master && n === "RECURRENCE-ID"), noAlarms(e));
+      const lines = vevent(rest, [...stamps(now, seq), ...(stays ? [] : timeLines(e, nf)), ...wordLines(e, guestLines(ls, target)), ...(starts ? [ruleLine(kind)] : [])], alarmLines(e, e.title ?? target.ev.title));
+      return { uid, text: wrapLines(rebuild(ls, new Map([[target, lines]]))) };
+    }
+    if (o.rid == null) throw notFound();
+    // a copy of the series for this one time, named by the time it replaces (written as the series writes its start)
+    const form = formOf(master.start, master.ev.start);
+    const { lines: rest } = body(ls, master, (n) => drop(n) || STAMPS.has(n) || WHEN.has(n) || SERIES.has(n) || n === "RECURRENCE-ID", noAlarms(e));
+    const rid = timeProp("RECURRENCE-ID", form, form.kind === "date" ? String(o.rid) : Number(o.rid));
+    const copy = vevent(rest, [rid, ...stamps(now, 0), ...timeLines(e, formFor(form, e, o.tz)), ...wordLines(e, guestLines(ls, master))], alarmLines(e, e.title ?? master.ev.title));
+    return { uid, text: wrapLines(rebuild(ls, new Map(), new Map([[master, copy]]))) };
+  }
+
+  const form = formOf(master.start, master.ev.start), first = master.ev.start;
+  if (!first) throw notFound();
+  const at = o.rid == null ? first : form.kind === "date" ? { allDay: true, day: String(o.rid) } : { allDay: false, at: Number(o.rid) };
+  const seen = opened?.ev.start ? { ...opened.ev.start, n: lengthOf(opened.ev), form: formOf(opened.start, opened.ev.start) } : { ...at, n: lengthOf(master.ev), form };
+  const base = scope === "all" ? first : at;
+  const m = moveOf(master, form, base.allDay ? { allDay: true, day: base.day } : { allDay: false, at: base.at }, seen, e, formFor(form, e, o.tz));
+  const all = { ls, master, form, m, e, opened, kind, was, now };
 
   if (scope === "following") {
-    const count = master.ev.rrule?.COUNT ? Math.max(1, Number(master.ev.rrule.COUNT) - before(master.ev, ridAt(o.rid))) : null;
-    const newUid = `${crypto.randomUUID()}@calendar-app`;
-    const { lines: rest } = body(ls, master, (n) => mineOwn(n) || SERIES.has(n) || n === "UID" || n === "RECURRENCE-ID", na);
-    const next = ["BEGIN:VEVENT", `UID:${newUid}`, ...rest, ...stamps(now, -1), ...own(e, nf), ...rrule(master.ev, ends(count)), "END:VEVENT"];
-    const put = new Map([[master, endBefore(ls, master, o.rid, form)]]);
-    for (const b of mine) if (b !== master && later(b, o.rid)) put.set(b, []);
-    return { text: wrapLines(rebuild(ls, put)), next: { uid: newUid, text: calendar([next], nf.kind === "tz" && form.kind === "tz" && nf.tzid === form.tzid ? vtimezones(ls) : []) } };
+    // The new series goes on with the rule from this time: a COUNT with the times that are left; a rule that was over
+    // by then (only extra dates are left) not at all. A time that isn't the rule's own can't start it.
+    const r = master.ev.rrule, count = r?.COUNT ? Number(r.COUNT) - before(master.ev, ridAt(o.rid)) : null;
+    const until = r?.UNTIL ? parseUntil(r.UNTIL, first) : null;
+    const ended = !r || (count !== null && count <= 0) || (until && until.at + (until.allDay ? DAY - 1 : 0) < ridAt(o.rid));
+    if (!ended && !keysOf({ ...master.ev, rdates: [] }, ridAt(o.rid) - 1, ridAt(o.rid) + 1).some((k) => sameKey(k, o.rid))) throw bad("not one of the rule's times", "repeats");
+    // (named after the file it comes from, so trying again after a failure doesn't make another one)
+    const newUid = `${crypto.createHash("sha256").update(`${uid}\n${o.rid}\n${text}`).digest("hex").slice(0, 32)}@calendar-app`;
+    const go = mine.filter((b) => b !== master && later(b, o.rid));
+    const { series, put } = remake({ ...all, others: go, tail: { uid: newUid, base: at, left: count, ended } });
+    const old = new Map([[master, endBefore(ls, master, o.rid, form)], ...go.map((b) => [b, []])]);
+    return { uid, text: wrapLines(rebuild(ls, old)), next: { uid: newUid, text: calendar([series, ...put.values()].filter((x) => x.length), clocksOf(ls)) } };
   }
-
-  // All: the series' start moves as this time was moved (a day on, an hour earlier...), with this time's length.
-  const ms = master.ev.start;
-  let start;
-  if (o.rid == null || master.ev.rrule == null && !master.ev.rdates?.length) start = e;
-  else {
-    const ridDay = form.kind === "date" ? dayNum(String(o.rid)) : dayOfWall(wallOf(Number(o.rid), form.zone));
-    const shift = (e.allDay ? dayNum(e.day) : dayOfWall(wallOf(e.at, nf.zone))) - ridDay;
-    const firstDay = dayOfWall(ms.wall) + shift;
-    if (e.allDay) start = { ...e, day: isoDay(firstDay), endDay: isoDay(firstDay + dayNum(e.endDay) - dayNum(e.day)) };
-    else {
-      const w = wallOf(e.at, nf.zone), we = wallOf(e.end, nf.zone);
-      const sWall = Date.UTC(...fromWallMs(firstDay * DAY).slice(0, 3), w[3], w[4], w[5]);
-      const eWall = sWall + (wallMs(we) - wallMs(w));
-      start = { ...e, at: toMoment(...fromWallMs(sWall), nf.zone), end: toMoment(...fromWallMs(eWall), nf.zone) };
-    }
-  }
-  const moved = form.kind !== nf.kind || (form.kind === "date" ? ms.day !== start.day : ms.at !== start.at);
-  const old = { title: master.ev.title ?? "", where: master.ev.where ?? "", notes: master.ev.notes ?? "" };
-  const keepSeries = kind === "custom" ? (n) => n === "RRULE" || n === "EXRULE" : () => false;
-  // (RECURRENCE-ID: only on a series saved as a changed time; changing the whole series puts it right)
-  const { lines: rest, seq } = body(ls, master, (n) => mineOwn(n) || n === "RECURRENCE-ID" || (SERIES.has(n) && !keepSeries(n) && (n === "RRULE" || moved || kind === "none")), na);
-  const count = master.ev.rrule?.COUNT ? Number(master.ev.rrule.COUNT) : null;
-  const put = new Map([[master, ["BEGIN:VEVENT", ...rest, ...stamps(now, seq), ...own(start, nf), ...(kind === "custom" ? [] : rrule(master.ev, ends(count))), "END:VEVENT"]]]);
-  // The times changed on their own: gone when the series moved or stopped repeating; otherwise they take its new name,
-  // place and notes where they still had the old ones.
-  for (const b of mine) {
-    if (b === master) continue;
-    if (moved || kind === "none") { put.set(b, []); continue; }
-    const swap = { SUMMARY: [old.title, e.title], LOCATION: [old.where, e.where], DESCRIPTION: [old.notes, e.notes] };
-    const { lines: r2 } = body(ls, b, () => false);
-    const ev = b.ev, now2 = { SUMMARY: ev.title ?? "", LOCATION: ev.where ?? "", DESCRIPTION: ev.notes ?? "" };
-    const out = r2.filter((l) => { const n = prop(l)?.name; return !(n in swap && now2[n] === swap[n][0]); });
-    for (const [n, [a, z]] of Object.entries(swap)) if (now2[n] === a && z) out.push(`${n}:${esc(z)}`);
-    put.set(b, ["BEGIN:VEVENT", ...out, "END:VEVENT"]);
-  }
-  return { text: wrapLines(rebuild(ls, put)) };
+  const { series, put } = remake({ ...all, others: mine.filter((b) => b !== master && b.ev?.recurrenceId) });
+  return { uid, text: wrapLines(rebuild(ls, new Map([[master, series], ...put]))) };
 }
 function parseUntil(v, start) {
   const m = /^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})(Z)?)?$/.exec(v ?? "");
@@ -322,14 +497,14 @@ export function removeEvent(text, o) {
   let scope = repeats && o.rid != null ? o.scope : "all";
   if (scope === "following" && master && sameKey(keyOf(master.ev.start), o.rid)) scope = "all";
   if (!["one", "following", "all"].includes(scope)) throw bad("scope");
-  const override = o.rid == null ? null : mine.find((b) => b.ev?.recurrenceId && sameKey(keyOf(b.ev.recurrenceId), o.rid)) ?? null;
+  const override = changedTime(mine, master, o.rid);
   let put;
   if (scope === "all" || !master) put = new Map((scope === "all" ? mine : [override].filter(Boolean)).map((b) => [b, []]));
   else if (scope === "one") {
     const form = formOf(master.start, master.ev.start);
-    const { lines: rest, seq } = body(ls, master, (n) => n === "DTSTAMP" || n === "SEQUENCE" || n === "LAST-MODIFIED");
+    const { lines: rest, seq } = body(ls, master, (n) => STAMPS.has(n));
     const ex = timeProp("EXDATE", form, form.kind === "date" ? String(o.rid) : Number(o.rid));
-    put = new Map([[master, ["BEGIN:VEVENT", ...rest, ex, ...stamps(o.now ?? Date.now(), seq), "END:VEVENT"]]]);
+    put = new Map([[master, vevent(rest, [ex, ...stamps(o.now ?? Date.now(), seq)])]]);
     if (override) put.set(override, []);
   } else {
     put = new Map([[master, endBefore(ls, master, o.rid, formOf(master.start, master.ev.start))]]);

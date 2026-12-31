@@ -20,7 +20,7 @@ export function prop(line) {
 
 // Someone on an event (ORGANIZER, ATTENDEE): their address and name.
 const person = (p) => ({ email: p.value.replace(/^mailto:/i, "").slice(0, 200), name: (p.params.CN ?? "").slice(0, 200) || null });
-const unescape = (s) => s.replace(/\\n/gi, "\n").replace(/\\([,;\\])/g, "$1");
+const unescape = (s) => s.replace(/\\([\\;,n])/gi, (m, c) => (/n/i.test(c) ? "\n" : c)); // (in one go: "C:\\\\new" is a backslash and "new")
 
 // ---- Time zones ----
 
@@ -59,8 +59,10 @@ export const WINDOWS_ZONES = {
   "Fiji Standard Time": "Pacific/Fiji", "Tonga Standard Time": "Pacific/Tongatapu", "Samoa Standard Time": "Pacific/Apia",
 };
 
+const MAX_ZONE = 255; // no zone has a longer name; one in a file can be of any length, and is asked for with every date
 const fmts = new Map(); // by the name in small letters: Intl takes any case, and each one kept is big
 function formatter(name) {
+  if (!name || name.length > MAX_ZONE) return null;
   const tz = name.toLowerCase();
   if (!fmts.has(tz)) {
     if (fmts.size >= 5000) fmts.clear(); // (names no zone has are kept too: a file can hold any number of them)
@@ -74,7 +76,7 @@ const validZone = (tz) => !!tz && !!formatter(tz);
 
 // A TZID as written in the file → a zone Intl knows, or null (then the calendar's own zone or the server's is used).
 export function resolveZone(name, aliases = {}) {
-  if (!name) return null;
+  if (!name || name.length > MAX_ZONE) return null;
   name = name.trim();
   if (/^(Z|UTC|GMT|Etc\/UTC)$/i.test(name)) return "UTC";
   if (validZone(name)) return name;
@@ -140,8 +142,11 @@ export function parseDate(value, params = {}, tz = null, aliases = {}) {
   return { at: toMoment(...wall, zone), allDay: false, wall, tz: zone };
 }
 
-const MAX_TEXT = 4000; // of a title, a place or notes: each is sent once for every time a series happens
-export function parseIcs(text) {
+export const MAX_TEXT = 4000; // of a title, a place or notes: each is sent once for every time a series happens
+// The beginning of a text, at most n long, never half an emoji (a character written in two halves).
+export const cutText = (s, n) => (s.length <= n ? s : s.slice(0, /[\uD800-\uDBFF]/.test(s[n - 1]) ? n - 1 : n));
+// longest: how much of a title, a place or notes is read (Infinity: all of it, for changing or copying the event).
+export function parseIcs(text, longest = MAX_TEXT) {
   const all = lines(text);
   // First the calendar's own zone and the names its VTIMEZONE blocks give for odd TZIDs.
   let calTz = null;
@@ -156,6 +161,8 @@ export function parseIcs(text) {
     else if (tzid !== null && p.name === "TZID") tzid = p.value;
     else if (tzid && p.name === "X-LIC-LOCATION") aliases[tzid] = p.value;
   }
+  // a text as it is shown; one longer than that is named in the event's `cut`, so nobody takes it for the whole text
+  const words = (ev, k, v) => { const t = unescape(v); if (t.length > longest) (ev.cut ??= []).push(k); ev[k] = cutText(t, longest); };
   const date = (p) => parseDate(p.value, p.params, calTz, aliases);
   const dateList = (p) => p.value.split(",").map((v) => parseDate(v, p.params, calTz, aliases)).filter(Boolean);
 
@@ -181,9 +188,9 @@ export function parseIcs(text) {
     if (p.name === "END") { (cur.kind === "VEVENT" ? events : todos).push(cur); cur = null; continue; }
     switch (p.name) {
       case "UID": cur.uid = p.value; break;
-      case "SUMMARY": cur.title = unescape(p.value).slice(0, MAX_TEXT); break;
-      case "LOCATION": cur.where = unescape(p.value).slice(0, MAX_TEXT); break;
-      case "DESCRIPTION": cur.notes = unescape(p.value).slice(0, MAX_TEXT); break;
+      case "SUMMARY": words(cur, "title", p.value); break;
+      case "LOCATION": words(cur, "where", p.value); break;
+      case "DESCRIPTION": words(cur, "notes", p.value); break;
       case "DTSTART": cur.start = date(p); break;
       case "DTEND": cur.end = date(p); break;
       case "DUE": cur.due = date(p); break;
@@ -218,7 +225,7 @@ function durationMs(d) {
 
 // How long each time of an event lasts: whole days for a whole-day event, otherwise ms. null when it can't be worked
 // out: no start that can be read, or an end past MAX_TIME.
-function lengthOf(ev) {
+export function lengthOf(ev) {
   const st = ev.start;
   if (!st) return null;
   let n;
@@ -400,9 +407,10 @@ const instanceKey = (uid, d) => `${uid}@${d.allDay ? d.day : d.at}`;
 // Whole-day events carry `day` and `endDay` (dates, "YYYY-MM-DD"); show those rather than `at`.
 // What else an event says, only what it has: its reminders (minutes before it starts; [] = it asks for none), a web
 // link, its own colour, who organises it and who is asked, and the zone its times are written in.
-function details(e, o) {
+// own: whether a reminder set at one exact moment belongs to this time of the series.
+function details(e, o, own) {
   const d = {};
-  if (e.alarms) d.alarms = [...new Set(e.alarms.map((t) => Math.round((t.abs != null ? o.at - t.abs : -(t.ms + (t.end ? o.end - o.at : 0))) / 60_000)).filter(Number.isFinite))].sort((a, b) => a - b);
+  if (e.alarms) d.alarms = [...new Set(e.alarms.filter((t) => t.abs == null || own(t)).map((t) => Math.round((t.abs != null ? o.at - t.abs : -(t.ms + (t.end ? o.end - o.at : 0))) / 60_000)).filter(Number.isFinite))].sort((a, b) => a - b);
   if (e.url) d.url = e.url;
   if (e.color) d.ownColor = e.color;
   if (e.organizer) d.organizer = e.organizer;
@@ -422,7 +430,13 @@ export function upcoming(events, from, to, budget = { left: 2_000_000, until: Da
   for (const e of events) if (e.recurrenceId) moved.set(instanceKey(e.uid, e.recurrenceId), e);
   const list = [];
   // rid: which time of the series it is (its day, or its moment), as RECURRENCE-ID would name it, for changing just that one
-  const item = (e, o, rid) => ({ title: e.title ?? "", where: e.where ?? null, at: o.at, end: o.end, allDay: !!e.start.allDay, ...(o.day ? { day: o.day, endDay: o.endDay } : {}), rid, ...details(e, o) });
+  // A reminder at one exact moment is for one time of a series: the first one after it (else the series' first).
+  const owners = new Map();
+  const ownerOf = (e, t) => {
+    if (!owners.has(t)) owners.set(t, Math.min(...occurrences(e, t.abs, t.abs + 28 * DAY, budget).map((x) => x.at).filter((at) => at >= t.abs)));
+    return Number.isFinite(owners.get(t)) ? owners.get(t) : e.start.at;
+  };
+  const item = (e, o, rid) => ({ title: e.title ?? "", where: e.where ?? null, notes: e.notes ?? null, ...(e.cut ? { cut: e.cut } : {}), at: o.at, end: o.end, allDay: !!e.start.allDay, ...(o.day ? { day: o.day, endDay: o.endDay } : {}), rid, ...details(e, o, (t) => !(e.rrule || e.rdates?.length) || e.recurrenceId || o.at === ownerOf(e, t)) });
   for (const e of events) {
     if (e.recurrenceId || e.status === "CANCELLED") continue;
     if (budget.left < 0) break;

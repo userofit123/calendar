@@ -13,14 +13,15 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
-import { parseIcs, upcoming, faulty } from "./ics.js";
-import { esc, fold, newEvent, changeEvent, removeEvent, repeatOf, REPEATS } from "./icsEdit.js";
+import { parseIcs, upcoming, faulty, cutText, MAX_TEXT } from "./ics.js";
+import { esc, fold, newEvent, changeEvent, removeEvent, repeatOf, sameText, REPEATS } from "./icsEdit.js";
 import { guard, body, bodyJson } from "./net.js";
 import { findServices, KINDS } from "./services.js";
 import { probe, listCalendars, calendarObjects, repeatingObjects, wholeCalendar, getObject, putObject, deleteObject } from "./caldav.js";
 import { COUNTRIES, OTHER, suggestCountry } from "./holidays.js";
 import { joinCalendar, splitForImport } from "./icsFile.js";
 import { secretBox } from "./secrets.js";
+import { savedFile, writeWhole } from "./saved.js";
 import { prioreTask, prioreChoices, editBody, prioreSaid, archivedPlaces, inArchived } from "./prioreTask.js";
 
 const HOLIDAYS = [...COUNTRIES, ...OTHER];
@@ -37,14 +38,15 @@ const newId = () => crypto.randomBytes(6).toString("base64url");
 const hash = (s) => crypto.createHash("sha256").update(String(s)).digest();
 const host = (u) => { try { return new URL(u).host; } catch { return ""; } };
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
-const str = (v, n) => String(v ?? "").slice(0, n);
+const str = (v, n) => cutText(String(v ?? ""), n);
 
 // ---- Writing iCalendar ----
 const stamp = (ms) => new Date(ms).toISOString().replace(/[-:]/g, "").replace(/\.\d+/, "");
 const ymd = (s) => s.replace(/-/g, "");
 
 // What an event says, checked: { title, where, notes, allDay, day, endDay } or { ..., at, end } (ms), and when given:
-// url, color, guests, alarms (minutes before), zone. Left out, those stay as the event has them. null if wrong.
+// url, color, guests, alarms (minutes before), zone. Left out, each stays as the event has it (the name, place and
+// notes too). null if wrong.
 const EMAIL = /^[^\s\p{Cc}@:;,<>"\\]{1,100}@[^\s\p{Cc}@:;,<>"\\]{1,150}$/u;
 const ZONE = /^[A-Za-z]+(?:\/[A-Za-z0-9_+-]+){0,2}$/;
 function extrasIn(b) {
@@ -73,7 +75,10 @@ const FIRST = Date.parse("0000-01-01"), LAST = Date.parse("9999-12-31"); // what
 export function eventInput(b) {
   const x = extrasIn(b);
   if (!x) return null;
-  const e = { title: str(b?.title, 200).trim(), where: str(b?.where, 200).trim(), notes: str(b?.notes, 4000), ...x };
+  const e = { ...x };
+  if (b?.title !== undefined) e.title = str(b.title, MAX_TEXT).trim();
+  if (b?.where !== undefined) e.where = str(b.where, MAX_TEXT).trim();
+  if (b?.notes !== undefined) e.notes = str(b.notes, MAX_TEXT);
   if (b?.allDay) {
     if (!DAY_RE.test(b.day ?? "") || !DAY_RE.test(b.endDay ?? "") || b.endDay <= b.day) return null;
     if (!(Date.parse(b.endDay) - Date.parse(b.day) <= 366 * 86400_000)) return null; // (a day no month has: not a number)
@@ -83,10 +88,12 @@ export function eventInput(b) {
   if (!(at >= FIRST) || !(end <= LAST) || end < at || end - at > 366 * 86400_000) return null;
   return { ...e, allDay: false, at, end };
 }
+// a text the person wrote is refused when it is too long, never cut
+const tooLong = (b) => [b?.title, b?.where, b?.notes].some((t) => String(t ?? "").length > MAX_TEXT);
 const eventLines = (e) => [
   e.allDay ? `DTSTART;VALUE=DATE:${ymd(e.day)}` : `DTSTART:${stamp(e.at)}`,
   e.allDay ? `DTEND;VALUE=DATE:${ymd(e.endDay)}` : `DTEND:${stamp(e.end)}`,
-  `SUMMARY:${esc(e.title)}`,
+  `SUMMARY:${esc(e.title ?? "")}`,
   ...(e.where ? [`LOCATION:${esc(e.where)}`] : []),
   ...(e.notes ? [`DESCRIPTION:${esc(e.notes)}`] : []),
 ];
@@ -100,7 +107,8 @@ export const patchIcs = (text, e, now = Date.now()) => changeEvent(text, { scope
 export function feedToIcs(list) {
   if (!Array.isArray(list)) return null;
   const out = [];
-  for (const x of list.slice(0, 2000)) {
+  for (const y of list.slice(0, 2000)) {
+    const x = { ...y, title: str(y?.title, 200), where: str(y?.where, 200) };
     const allDay = x?.allDay === true || DAY_RE.test(String(x?.start ?? ""));
     let e;
     if (allDay) {
@@ -130,15 +138,14 @@ export function createCalendar(dir, opts = {}) {
   const box = secretBox(dir);
   const sealed = (v) => ({ ...v, sources: v.sources.map((x) => (x.dav?.pass ? { ...x, dav: { ...x.dav, pass: box.seal(x.dav.pass) } } : x.key ? { ...x, key: box.seal(x.key) } : x)) });
   const opened = (v) => { for (const x of v.sources) { if (x.dav?.pass) x.dav.pass = box.open(x.dav.pass); if (x.key) x.key = box.open(x.key); } return v; };
-  const write = (u, v) => { fs.writeFileSync(file(u) + ".tmp", JSON.stringify(sealed(v)), { mode: 0o600 }); fs.renameSync(file(u) + ".tmp", file(u)); };
-  // A calendar.json that can't be read as JSON is moved aside (calendar.json.broken-<time>), never written over with an
-  // empty list. Any other failure to read it (a disk error) is thrown, so nothing is written either.
+  const files = new Map();
+  const saved = (u) => files.get(u) ?? files.set(u, savedFile(file(u), { ok: (v) => Array.isArray(v?.sources) })).get(u);
+  const write = (u, v) => saved(u).write(sealed(v));
+  // null: nothing saved yet. A file that can't be read at all (a disk error) fails the request, so nothing is written either.
   const exists = (u) => {
-    let text;
-    try { text = fs.readFileSync(file(u), "utf8"); } catch (e) { if (e.code === "ENOENT") return null; throw e; }
-    try { const v = JSON.parse(text); if (Array.isArray(v?.sources)) return opened(v); } catch {}
-    fs.renameSync(file(u), `${file(u)}.broken-${Date.now()}`);
-    return null;
+    const v = saved(u).read();
+    if (saved(u).trouble) throw new Error(`a person's calendars: the file ${saved(u).trouble}`);
+    return v ? opened(v) : null;
   };
   const feedDir = path.join(dir, "calendar-feeds");
   const feedFile = (u, id) => path.join(feedDir, `${u}.${id}.ics`);
@@ -154,7 +161,7 @@ export function createCalendar(dir, opts = {}) {
     const had = exists(u);
     if (had) return had;
     const s = { sources: [], holidaysChosen: false };
-    write(u, s);
+    saved(u).tryWrite(sealed(s));
     return s;
   }
 
@@ -328,7 +335,7 @@ export function createCalendar(dir, opts = {}) {
     const out = [];
     for (const [uid, list] of groups) {
       const master = list.find((e) => !e.recurrenceId) ?? list[0];
-      for (const it of upcoming(list, from, to, budget)) out.push({ ...it, uid: uid.slice(0, 1000), notes: master.notes ?? null, rep: !!(master.rrule || master.rdates?.length || list.length > 1), ...extra(master, list) });
+      for (const it of upcoming(list, from, to, budget)) out.push({ ...it, uid: uid.slice(0, 1000), rep: !!(master.rrule || master.rdates?.length || list.length > 1), ...extra(master, list) });
     }
     budget.ms -= Date.now() - t0;
     return out;
@@ -387,6 +394,7 @@ export function createCalendar(dir, opts = {}) {
   // done in the range then, whatever its due date (R). Priore can't be asked by when a task was done, so the done ones
   // come newest changed first, page by page, until they changed before the range (a task is done before it last changed).
   async function focusTasks(src, from, to, tz, byDone = false) {
+    if (box.locked?.(src.key)) throw lockedOut();
     // the open tasks and the done ones (a done task stays on its day, faded, with when it was done: R)
     const page = async (completed, q = { due_after: Math.floor(from / 1000) - 1, due_before: Math.ceil(to / 1000), sort: "due_date" }) => {
       const u = new URL("/api/v1/tasks", focusBase(src.url));
@@ -522,7 +530,7 @@ export function createCalendar(dir, opts = {}) {
   const homeOk = (u) => process.env.HOME_LINKS === "all" || (opts.isAdmin ? !!opts.isAdmin(u) : true);
   const linkFor = (u, url) => (linkOk(url, !homeOk(u)) ? null : linkOk(url) ? "home-only" : "blocked");
   const failedLogins = new Map(); // `${user}:${server}:${calendar user}` → when sign-ins there were wrong, this last minute
-  const savedLogin = (u, server) => read(u).sources.find((x) => (x.dav?.server === server || (x.dav?.address && `addr:${x.dav.address}` === server)) && x.dav.user)?.dav;
+  const savedLogin = (u, server) => read(u).sources.find((x) => (x.dav?.server === server || (x.dav?.address && `addr:${x.dav.address}` === server)) && x.dav.user && !box.locked?.(x.dav.pass))?.dav;
   // A CalDAV server by its address (Radicale, Baïkal, Nextcloud somewhere else): the address the person typed, http(s),
   // and one the guard allows. "addr:<address>" names it like a server found here.
   const davAddress = (v) => {
@@ -548,7 +556,10 @@ export function createCalendar(dir, opts = {}) {
   // How a calendar's server is asked: one found here as before; one by address with the certificate trusted for it.
   // A server found in Docker over https with a certificate of its own: that certificate, trusted the first time it was
   // used (and kept), is the only one accepted from then on, whatever address Docker gives it.
-  const tls = (src) => (src.dav?.ca ? { ca: src.dav.ca, anyName: !!src.dav.server } : src.dav?.server && /^https:/i.test(src.url ?? "") ? LOCAL : {});
+  // (asked for with every request to it, so this is also where one whose password can't be opened now stops: secrets.js)
+  const lockedOut = () => Object.assign(new Error("its password can't be opened without the secret key"), { reason: "locked", login: true });
+  const tls = (src) => { if (box.locked?.(src.dav?.pass)) throw lockedOut(); return tlsOf(src); };
+  const tlsOf = (src) => (src.dav?.ca ? { ca: src.dav.ca, anyName: !!src.dav.server } : src.dav?.server && /^https:/i.test(src.url ?? "") ? LOCAL : {});
   async function pin(u, src) {
     if (!src.dav?.server || src.dav.ca || !/^https:/i.test(src.url ?? "")) return;
     const cert = await certOf(new URL(src.url).origin + "/");
@@ -574,11 +585,79 @@ export function createCalendar(dir, opts = {}) {
   // What went wrong, as it was (R: a delete said "isn't answering" though the server had answered): the server's own
   // answer (its number), too slow, or truly not reached; and a line in the server's log, for when the reason matters.
   const writeErr = (res, send, e) => {
-    const code = e.changed ? "changed" : e.notFound ? "not-found" : e.bad ? "bad-request" : e.login ? "login"
+    const code = e.changed ? "changed" : e.notFound ? "not-found" : e.bad ? e.say ?? "bad-request" : e.login ? "login"
       : /in time/.test(e?.message ?? "") ? "timeout" : e?.status ? "refused" : "unreachable";
     if (!e.changed && !e.bad) console.warn(`calendar: a change couldn't be saved (${code}${e?.status ? " " + e.status : ""}): ${e?.message ?? e}`);
-    send(res, e.changed ? 409 : e.notFound ? 404 : e.bad ? 400 : e.login ? 422 : 502, { error: code, ...(e?.status ? { status: e.status } : {}) });
+    // at: where an event being moved is now ("old", or "both" when the old calendar may still have it too)
+    send(res, e.changed ? 409 : e.notFound ? 404 : e.bad ? 400 : e.login ? 422 : 502, { error: code, ...(e?.status ? { status: e.status } : {}), ...(e.at ? { at: e.at } : {}) });
   };
+  // ---- Changing a file on a calendar server without losing an event ----
+  // A request whose answer never came (or came from a proxy that got none) may have been done all the same.
+  const unclear = (e) => !e.blocked && (!e.status || e.status === 502 || e.status === 504);
+  const missing = (e) => !!e.notFound || e.status === 404 || e.status === 410;
+  const credsOf = (src) => ({ user: src.dav.user, pass: src.dav.pass });
+  const getFile = (src, href) => getObject(request, href, credsOf(src), tls(src));
+  // A copy of an event whose texts were shown only in part: the parts give way to the whole texts, read where it is
+  // (c: { src, ref?, uid, rid }). false when it isn't there any more as it was shown.
+  async function wholeTexts(u, c, e) {
+    const { src } = findSrc(u, String(c?.src ?? "")), href = String(c?.ref?.href ?? ""), rid = ridOf(c);
+    if (!src || src.kind === "focus" || (src.kind === "dav" && !inside(src, href))) return false;
+    let text;
+    if (src.kind === "dav") text = (await getFile(src, href)).data;
+    else { const now = Date.now(), s = sourceEntry(u, src, now, now, false, ""); if (s.value == null) await s.job; text = s.value; }
+    const list = parseIcs(String(text ?? ""), Infinity).events.filter((x) => (x.uid ?? "").slice(0, 1000) === c.uid);
+    const from = list.find((x) => x.recurrenceId && rid !== null && (x.recurrenceId.day ?? x.recurrenceId.at) === rid) ?? list.find((x) => !x.recurrenceId) ?? list[0];
+    if (!from) return false;
+    for (const k of ["title", "where", "notes"]) {
+      const all = from[k] ?? "";
+      if (all.length <= MAX_TEXT) continue;
+      if ((e[k] ?? "").trim() !== cutText(all, MAX_TEXT).trim()) return false;
+      e[k] = all;
+    }
+    return true;
+  }
+  // Writes a file (etag: the version it must still be; null: a new one). With no clear answer it is asked once more: if
+  // it was done the first time, the server says it changed, and it holds what was sent. `lost` on the error: it still
+  // isn't known whether it was done.
+  async function putFile(src, href, text, etag) {
+    const ask = () => putObject(request, href, text, etag, credsOf(src), tls(src));
+    let lost = false;
+    try { return await ask().catch((e) => { if (!unclear(e)) throw e; lost = true; return ask(); }); }
+    catch (e) {
+      if (e.changed && await getFile(src, href).then((o) => sameText(o.data, text), () => false)) return;
+      throw Object.assign(e, { lost });
+    }
+  }
+  // Takes a file away, asked once more in the same way: not there any more then means it was done.
+  async function dropFile(src, href, etag) {
+    const ask = () => deleteObject(request, href, etag, credsOf(src), tls(src));
+    let lost = false;
+    try { await ask().catch((e) => { if (!unclear(e)) throw e; lost = true; return ask(); }); }
+    catch (e) { if (!lost || !missing(e)) throw Object.assign(e, { lost }); }
+  }
+  // A change that failed on the way may have left something: the calendars are read again, on every screen.
+  const unsure = (u, ...srcs) => { for (const s of srcs) stale(u, s.id); opts.changed?.(u, "calendar"); };
+  // An event to another calendar: written there and read back, and only then taken out of the old one. When that fails,
+  // the new copy goes again only if the old calendar clearly refused and clearly still has the event; otherwise both
+  // stay. So it is always in at least one of them, and moving it again finishes the move without a second copy.
+  async function moveFile(from, href, etag, to, there, out) {
+    try {
+      await putFile(to, there, out.text, null);
+      const has = parseIcs((await getFile(to, there)).data).events.some((x) => x.uid === out.uid);
+      if (!has) throw new Error("the new calendar doesn't show it");
+    } catch (e) { throw e.changed ? e : Object.assign(e, { at: "old" }); }
+    try { await dropFile(from, href, etag); }
+    catch (e) {
+      const still = await getFile(from, href).then(() => true, (x) => (missing(x) ? false : null));
+      if (still === false) return;
+      const back = still && !e.lost && await dropFile(to, there, null).then(() => true, () => false);
+      throw Object.assign(e, { at: back ? "old" : "both" });
+    }
+  }
+  // Versions (ETags). A proxy that compresses an answer marks its version as weak (W/"5") or adds how it was packed
+  // ("5-gzip"): still the same version. The one from the calendar's list is the server's own, so that one is sent back.
+  const bare = (t) => String(t ?? "").trim().replace(/^W\//i, "").replace(/[-;]{1,2}(?:gzip|br|deflate|zstd|df)(?="?$)/i, "");
+  const sameVersion = (a, b) => bare(a) === bare(b);
   // How a change applies to a repeating event, and which time it was made on (its day, or its moment).
   const scopeOf = (b) => (["one", "following", "all"].includes(b?.scope) ? b.scope : "all");
   const ridOf = (b) => (typeof b?.rid === "string" && DAY_RE.test(b.rid) ? b.rid : Number.isFinite(b?.rid) ? b.rid : null);
@@ -745,7 +824,7 @@ export function createCalendar(dir, opts = {}) {
       const name = (str(b?.name ?? "", 60).replace(/\.(ics|ical|ifb|icalendar)$/i, "").trim() || "Uploaded events");
       const s = { id: newId(), kind: "upload", name, color: nextColor(now.sources.length), hidden: false, at: Date.now() };
       fs.mkdirSync(feedDir, { recursive: true });
-      fs.writeFileSync(feedFile(u, s.id), text);
+      writeWhole(feedFile(u, s.id), text);
       now.sources.push(s); write(u, now);
       opts.changed?.(u, "calendar");
       send(res, 200, { source: shown(s, u), count });
@@ -862,17 +941,20 @@ export function createCalendar(dir, opts = {}) {
         send(res, e.status === 401 || e.status === 403 ? 403 : e.status === 404 ? 404 : e.status === 400 ? 400 : 502, { error: e.status === 403 ? "read-only" : e.status === 404 ? "not-found" : e.blocked ? "blocked" : "unreachable", said: e.said ?? prioreSaid(null, e) });
       }
     },
-    // A new event on a CalDAV calendar: { src, title, where, notes, allDay, day, endDay | at, end, repeat?, tz? }.
+    // A new event on a CalDAV calendar: { src, title, where, notes, allDay, day, endDay | at, end, repeat?, tz?, copy? }.
+    // copy: { src, ref?, uid, rid }, the event it is a copy of, when that one's texts were too long to be shown whole.
     "POST /api/calendar/event": async (req, res, url, send) => {
-      const b = await bodyJson(req, 20_000);
+      const b = await bodyJson(req, 100_000);
       const { src } = findSrc(req.user.id, String(b?.src ?? ""));
       if (src?.kind !== "dav") return send(res, 400, { error: "read-only" });
+      if (tooLong(b)) return send(res, 400, { error: "too-long" });
       const e = eventInput(b);
       if (!e) return send(res, 400, { error: "bad-request" });
       const repeat = repeatIn(b);
       if (!repeat || repeat === "keep" && b.repeat != null) return send(res, 400, { error: "bad-request" });
       const uid = `${crypto.randomUUID()}@calendar-app`;
       try {
+        if (b.copy && !(await wholeTexts(req.user.id, b.copy, e))) return send(res, 409, { error: "changed" });
         await putObject(request, newHref(src, uid), newEvent(uid, e, { repeat: repeat === "keep" ? "none" : repeat, tz: str(b.tz, 64) }), null, { user: src.dav.user, pass: src.dav.pass }, tls(src));
         done(req.user.id, src, res, send, { uid });
       } catch (err) { writeErr(res, send, err); }
@@ -920,42 +1002,47 @@ export function createCalendar(dir, opts = {}) {
     },
     // Change an event: { src, ref: { href, etag }, uid?, rid?, scope?, repeat?, tz?, ...what it says } (icsEdit.js changeEvent).
     // Refused (409 changed) when it changed elsewhere since. "This and following" starts a new series in a file of its own.
+    // to: another of the person's calendars it moves to (any CalDAV one, on this server or another), with its changes:
+    // the whole event, every time of a series.
     "PUT /api/calendar/event": async (req, res, url, send) => {
-      const b = await bodyJson(req, 20_000);
-      const { src } = findSrc(req.user.id, String(b?.src ?? ""));
+      const b = await bodyJson(req, 100_000), u = req.user.id;
+      const { src } = findSrc(u, String(b?.src ?? ""));
       if (src?.kind !== "dav") return send(res, 400, { error: "read-only" });
+      if (tooLong(b)) return send(res, 400, { error: "too-long" });
       const e = eventInput(b), href = String(b?.ref?.href ?? "");
       if (!e || !inside(src, href)) return send(res, 400, { error: "bad-request" });
-      // to: another of the person's calendars it moves to (any CalDAV one, on this server or another), with its changes
-      const to = b?.to != null && String(b.to) !== src.id ? findSrc(req.user.id, String(b.to)).src : null;
+      const to = b?.to != null && String(b.to) !== src.id ? findSrc(u, String(b.to)).src : null;
       if (b?.to != null && String(b.to) !== src.id && to?.kind !== "dav") return send(res, 400, { error: "read-only" });
-      const creds = { user: src.dav.user, pass: src.dav.pass };
+      const repeat = repeatIn(b);
+      if (!repeat) return send(res, 400, { error: "bad-request" });
       try {
-        const now = await getObject(request, href, creds, tls(src));
-        if (b.ref.etag && now.etag && now.etag !== b.ref.etag) return send(res, 409, { error: "changed" });
-        const repeat = repeatIn(b);
-        if (!repeat) return send(res, 400, { error: "bad-request" });
+        const now = await getFile(src, href);
+        if (b.ref.etag && now.etag && !sameVersion(now.etag, b.ref.etag)) return send(res, 409, { error: "changed" });
+        const etag = b.ref.etag || now.etag || null;
+        const out = changeEvent(now.data, { uid: b.uid ? str(b.uid, 1000) : undefined, rid: ridOf(b), scope: to ? "all" : scopeOf(b), e, repeat, tz: str(b.tz, 64) });
         if (to) {
-          // A move takes the whole event (every time of a series) with the changes: the changed file is put in the new
-          // calendar first, under its own UID; only once that worked is it taken out of the old one (if that fails, the
-          // new copy goes again, so the event is never in both or in neither).
-          const out = changeEvent(now.data, { uid: b.uid ? str(b.uid, 500) : undefined, rid: null, scope: "all", e, repeat, tz: str(b.tz, 64) });
-          const name = String(b.uid ? str(b.uid, 500) : crypto.randomUUID()).replace(/[^\w.@-]/g, "_");
-          const there = newHref(to, name), toCreds = { user: to.dav.user, pass: to.dav.pass };
-          try { await putObject(request, there, out.text, null, toCreds, tls(to)); }
-          catch (err) { if (err.changed) return send(res, 409, { error: "exists" }); throw err; }
-          try { await deleteObject(request, href, now.etag ?? b.ref.etag ?? null, creds, tls(src)); }
-          catch (err) { await deleteObject(request, there, null, toCreds, tls(to)).catch(() => {}); throw err; }
-          stale(req.user.id, src.id);
-          return done(req.user.id, to, res, send, { moved: to.id });
+          try { await moveFile(src, href, etag, to, newHref(to, String(out.uid ?? crypto.randomUUID()).replace(/[^\w.@-]/g, "_")), out); }
+          catch (err) { unsure(u, src, to); if (err.changed && !err.at) return send(res, 409, { error: "exists", at: "old" }); throw err; }
+          stale(u, src.id);
+          return done(u, to, res, send, { moved: to.id });
         }
-        const out = changeEvent(now.data, { uid: b.uid ? str(b.uid, 500) : undefined, rid: ridOf(b), scope: scopeOf(b), e, repeat, tz: str(b.tz, 64) });
-        // the new series first: if that fails, the old one is still whole
-        const next = out.next ? newHref(src, out.next.uid) : null;
-        if (next) await putObject(request, next, out.next.text, null, creds, tls(src));
-        try { await putObject(request, href, out.text, now.etag ?? b.ref.etag ?? null, creds, tls(src)); }
-        catch (err) { if (next) await deleteObject(request, next, null, creds, tls(src)).catch(() => {}); throw err; }
-        done(req.user.id, src, res, send);
+        // The new series first: if that fails, the old one is still whole. It goes again only when the old one clearly
+        // wasn't shortened: else the times from here on would be in neither.
+        let next = null;
+        if (out.next) {
+          next = newHref(src, out.next.uid);
+          try { await putFile(src, next, out.next.text, null); }
+          catch (err) {
+            if (!err.changed) throw err;
+            // (one left by an earlier try that said something else: this one gets a name of its own)
+            const id = `${crypto.randomUUID()}@calendar-app`;
+            next = newHref(src, id);
+            await putFile(src, next, out.next.text.replaceAll(out.next.uid, id), null);
+          }
+        }
+        try { await putFile(src, href, out.text, etag); }
+        catch (err) { if (next && !err.lost) await dropFile(src, next, null).catch(() => {}); unsure(u, src); throw err; }
+        done(u, src, res, send);
       } catch (err) { writeErr(res, send, err); }
     },
     // Delete an event: { src, ref, uid?, rid?, scope? } (icsEdit.js removeEvent).
@@ -965,14 +1052,13 @@ export function createCalendar(dir, opts = {}) {
       if (src?.kind !== "dav") return send(res, 400, { error: "read-only" });
       const href = String(b?.ref?.href ?? ""), etag = String(b?.ref?.etag ?? "");
       if (!inside(src, href) || !etag) return send(res, 400, { error: "bad-request" });
-      const creds = { user: src.dav.user, pass: src.dav.pass };
       try {
         // A whole event's file goes; one time of a series (or the times from one on) is taken out of the file.
-        const now = await getObject(request, href, creds, tls(src));
-        if (now.etag && now.etag !== etag) return send(res, 409, { error: "changed" });
-        const out = removeEvent(now.data, { uid: b.uid ? str(b.uid, 500) : undefined, rid: ridOf(b), scope: scopeOf(b) });
-        if (out.gone) await deleteObject(request, href, now.etag ?? etag, creds, tls(src));
-        else await putObject(request, href, out.text, now.etag ?? etag, creds, tls(src));
+        const now = await getFile(src, href);
+        if (now.etag && !sameVersion(now.etag, etag)) return send(res, 409, { error: "changed" });
+        const out = removeEvent(now.data, { uid: b.uid ? str(b.uid, 1000) : undefined, rid: ridOf(b), scope: scopeOf(b) });
+        if (out.gone) await dropFile(src, href, etag);
+        else await putFile(src, href, out.text, etag);
         done(req.user.id, src, res, send);
       } catch (err) { writeErr(res, send, err); }
     },
@@ -994,8 +1080,7 @@ export function createCalendar(dir, opts = {}) {
       const now = exists(u), mine = now?.sources.find((s) => s.id === id && s.kind === "feed");
       if (!mine || !keyFits(mine, secret)) return nope();
       fs.mkdirSync(feedDir, { recursive: true, mode: 0o700 });
-      fs.writeFileSync(feedFile(u, id) + ".tmp", ics, { mode: 0o600 });
-      fs.renameSync(feedFile(u, id) + ".tmp", feedFile(u, id));
+      writeWhole(feedFile(u, id), ics);
       delete mine.feed.ics;
       mine.feed.at = Date.now();
       write(u, now);

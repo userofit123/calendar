@@ -20,9 +20,17 @@ const MULTIGET = (paths) => `<?xml version="1.0"?><c:calendar-multiget xmlns:d="
 // Prefixes vary from server to server (d:, D:, none...): tags are read by their local name.
 const local = (xml) => xml.replace(/<(\/?)[A-Za-z_][\w.-]*:(?=[A-Za-z_])/g, "<$1");
 const ENT = { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'" };
+const CDATA = "<![CDATA[";
 const text = (s) => {
-  const cdata = s.split("<![CDATA[").slice(1).filter((x) => x.includes("]]>"));
-  if (cdata.length) return cdata.map((x) => x.slice(0, x.indexOf("]]>"))).join("");
+  // CDATA blocks, each up to its own end: what is inside is text, also when it looks like the start of another one
+  const cdata = [];
+  for (let i = s.indexOf(CDATA); i >= 0;) {
+    const end = s.indexOf("]]>", i + CDATA.length);
+    if (end < 0) break;
+    cdata.push(s.slice(i + CDATA.length, end));
+    i = s.indexOf(CDATA, end + 3);
+  }
+  if (cdata.length) return cdata.join("");
   return s.replace(/&(#x[\da-f]+|#\d+|\w+);/gi, (m, e) => {
     if (e[0] !== "#") return ENT[e] ?? m;
     const n = /^#x/i.test(e) ? parseInt(e.slice(2), 16) : +e.slice(1);
@@ -74,7 +82,7 @@ export function parseMultistatus(xml) {
       displayname: inner("displayname", ok) != null ? text(inner("displayname", ok)) : null,
       color,
       calendar: /<calendar[\s/>]/.test(rt),
-      components: comps == null ? null : [...opening("comp", comps)].map((t) => /\sname\s*=\s*["']([^"']+)["']/.exec(t.attrs)?.[1].toUpperCase()).filter(Boolean),
+      components: comps == null ? null : [...opening("comp", comps)].map((t) => /[\s:]name\s*=\s*["']([^"']+)["']/.exec(t.attrs)?.[1].toUpperCase()).filter(Boolean),
       principal: href("current-user-principal"),
       home: href("calendar-home-set"),
       data: data == null ? null : text(data),
@@ -193,7 +201,8 @@ async function one(request, url, method, body, headers, creds, opts) {
   return { etag: r.headers?.etag ?? null, body: r.body };
 }
 export async function getObject(request, url, creds, opts = {}) {
-  const r = await one(request, url, "GET", undefined, {}, creds, opts);
+  // (not compressed: a proxy that does changes the version mark along with it)
+  const r = await one(request, url, "GET", undefined, { "accept-encoding": "identity" }, creds, opts);
   return { etag: r.etag, data: r.body.toString("utf8") };
 }
 // etag: the version it must still be (If-Match), or null for a new one (If-None-Match: *, so nothing is overwritten).

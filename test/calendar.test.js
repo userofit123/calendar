@@ -142,7 +142,7 @@ test("CalDAV: new events are added without overwriting, changes and removals sen
     assert.equal(s.seen.at(-1).headers["if-match"], '"v1"');
     r = await call(cal, "GET /api/calendar/events", req(null), range + "&now");
     const changed = r.body.events.find((e) => e.src === "h");
-    assert.deepEqual([changed.title, changed.allDay, changed.day, changed.where], ["Late lunch", true, day(1), null]);
+    assert.deepEqual([changed.title, changed.allDay, changed.day, changed.where], ["Late lunch", true, day(1), "Café"]); // (what the change didn't say stays)
     assert.equal((await call(cal, "DELETE /api/calendar/event", req({ src: "h", ref: changed.ref }))).status, 200);
     assert.equal(s.seen.at(-1).headers["if-match"], '"v2"');
     assert.equal(store.size, 0);

@@ -158,3 +158,16 @@ test("an event whose times make no sense is left out, and the others show", () =
   for (const zone of ["constructor", "__proto__", "toString"])
     assert.equal(spread(cal(good, { uid: "z", title: "Zone", body: `DTSTART;TZID=${zone}:20261211T080000` }), "2026-12-01", "2026-12-31").length, 2, zone);
 });
+
+test("a backslash before an n stays a backslash, and a text cut short never ends in half an emoji", () => {
+  const read = (v) => parseIcs(`BEGIN:VEVENT\r\nDESCRIPTION:${v}\r\nEND:VEVENT`).events[0].notes;
+  assert.equal(read("C:\\\\new\\nline\\, two\\;\\N\\\\\\n"), "C:\\new\nline, two;\n\\\n");
+  assert.equal(read("a".repeat(3999) + "🎉🎉"), "a".repeat(3999));
+  assert.equal(read("a".repeat(3998) + "🎉🎉"), "a".repeat(3998) + "🎉");
+});
+
+test("a time zone's name of any length, named by many dates, is read in good time", () => {
+  const t0 = Date.now(), zone = "x/".repeat(500_000);
+  parseIcs(`BEGIN:VEVENT\r\nDTSTART;TZID=${zone}:20270101T090000\r\nEXDATE;TZID=${zone}:${"20270101T090000,".repeat(50_000)}\r\nEND:VEVENT`);
+  assert.ok(Date.now() - t0 < 2000, `${Date.now() - t0} ms`);
+});
