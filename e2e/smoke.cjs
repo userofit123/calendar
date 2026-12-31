@@ -219,6 +219,31 @@ async function listRests(b) {
   }
 }
 
+// List while the server doesn't answer: there is little to show, and still today is at the top, whatever was looked at
+// first; the list then stays as long as it is; and so it is when the server is back
+async function listNoServer(b) {
+  const ways = [["after the other views", ["Month", "Week", "Day", "List"], 31], ["at once", ["List"], 16], ["from the start", [], 31]];
+  for (const [w, h] of [[360, 760], [1280, 800], [2560, 1440]]) {
+    const bad = [];
+    for (const [way, tabs, d] of ways) {
+      const c = await b.newContext({ ...(w === 360 ? devices["Pixel 7"] : {}), viewport: { width: w, height: h }, ...PAGE }), p = await c.newPage(), no = (r) => r.abort();
+      await p.clock.setFixedTime(new Date(2026, 11, d, 10));
+      if (!tabs.length) await p.addInitScript(() => localStorage.setItem("calendar:view", "agenda"));
+      await p.route(/\/api\/calendar\//, no);
+      const look = () => p.evaluate(() => { const l = document.querySelector(".cal-agenda"), days = [...l.querySelectorAll(".ca-day")]; return { top: Math.round(l.querySelector(".ca-day.today").getBoundingClientRect().top - l.getBoundingClientRect().top), last: days.at(-1).dataset.day, n: days.length }; });
+      await p.goto(U); await p.locator(".cal-views").waitFor({ timeout: 15000 });
+      if (tabs.length) await p.locator(".cal-note.bad").waitFor({ timeout: 25000 });
+      for (const t of tabs) { await tabOf(p, t).click(); await rest(p); }
+      await rest(p); const open = await look();
+      await p.waitForTimeout(3000); const later = await look();
+      if (open.top || later.top || later.n !== open.n || later.last !== open.last) bad.push(`${way}, day ${d}: ${open.top}px, then ${later.top}px, ${open.n} and ${later.n} rows`);
+      if (way === "after the other views") { await p.unroute(/\/api\/calendar\//, no); await p.locator(".cal-note.bad").waitFor({ state: "detached", timeout: 25000 }); await rest(p); const back = await look(); if (back.top) bad.push(`${way}, day ${d}: ${back.top}px once the server is back`); }
+      await c.close();
+    }
+    res(!bad.length, `${w} by ${h}, List while the server doesn't answer: today at the top, and no reading on${bad.length ? `: ${bad.join("; ")}` : ""}`);
+  }
+}
+
 // An event past midnight says when it ends on its second day; Escape while dragging an event puts it back and letting go
 // opens nothing, however late
 async function overnightAndEscape(b) {
@@ -1196,6 +1221,7 @@ const PARTS = {
   desktop: { page: DESK, events: someEvents, steps: [otherSizes, (p) => searchFromButton(p, "desktop"), (p) => startsInEveryView(p, "desktop"), (p) => deleteAsks(p, "desktop"), (p) => quickSettings(p, "desktop"), (p) => showTasksToggle(p, "desktop"), (p) => moreOpensDay(p, "desktop"), sideNoSideways, (p) => settings(p, "desktop"), sidebar] },
   list: { page: DESK, events: someEvents, steps: [(p) => listSparse(p, "desktop"), (p) => listLinesUp(p, "desktop")], also: [listArrows, overnightAndEscape, calendarList, longList] },
   "list-sizes": { also: [listRests] },
+  "list-off": { also: [listNoServer] },
   keys: { also: [keyboardPlace, serverBack, signInEnds] },
   arrows: { also: [arrowsStay] },
   bar: { also: [(b) => periodFits(b, [[700, 1], [900, 1], [1280, 1], [1920, 1]])] },

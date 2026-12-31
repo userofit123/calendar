@@ -1073,14 +1073,25 @@ async function listGo(d, { smooth = true, opening = false } = {}) {
   const me = ++going, off = () => { if (me !== going) return true; if (pin !== null) return false; going = 0; listScroll(); return true; };
   pin = d; gliding = false;
   list.top = d; // (at once, so another press while it reads on goes on from here)
-  if (opening || d < list.from || d >= list.to) { listAround(d); await listRead(); }
+  // A day can only come to the top with a screen's worth after it: the list goes on until there is (each stretch has at
+  // least its months' own lines, so this ends). Without an answer from the server it goes on by those lines alone, and
+  // waits for nothing.
+  const room = async () => {
+    for (let box; me === going && pin !== null && (box = listEl2.value) && dayPlace(d) !== null && box.scrollHeight - dayPlace(d) < box.clientHeight;) {
+      listGrow(false);
+      await (state.value === "ok" ? listRead() : nextTick());
+    }
+  };
+  if (opening || d < list.from || d >= list.to) {
+    listAround(d);
+    if (state.value === "off") { await nextTick(); await room(); }
+    await listRead();
+  }
   await nextTick();
   if (off()) return;
   const box = listEl2.value;
   if (!box) { going = 0; return; }
-  // it can only come to the top with a screen's worth after it: read on until there is (each stretch has at least its
-  // months' own lines, so this ends)
-  while (me === going && pin !== null && state.value === "ok" && dayPlace(d) !== null && box.scrollHeight - dayPlace(d) < box.clientHeight) { listGrow(false); await listRead(); }
+  await room();
   if (off()) return;
   const top = dayPlace(d);
   const land = () => { if (me !== going) return; gliding = false; going = 0; holdDay(); listScroll(pin !== null); };
