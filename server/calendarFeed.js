@@ -7,6 +7,7 @@ import { body, bodyJson } from "./net.js";
 import { parseIcs } from "./ics.js";
 import { esc, fold, stamp, ymd } from "./icsText.js";
 import { writeWhole } from "./saved.js";
+import { complain } from "./log.js";
 import { eventInput, str, realDay, DAY_RE, LAST } from "./eventInput.js";
 import { MAX_SOURCES, nextColor, newId, hash } from "./calendarStore.js";
 
@@ -49,9 +50,26 @@ export function createFeeds(dir, store) {
   // What was sent is kept apart, in calendar-feeds/<user>.<id>.ics, so calendar.json stays small: it is read on every request.
   const feedDir = path.join(dir, "calendar-feeds");
   const feedFile = (u, id) => path.join(feedDir, `${u}.${id}.ics`);
-  const feedText = (u, src) => { try { return fs.readFileSync(feedFile(u, src.id), "utf8"); } catch { return src.feed?.ics ?? ""; } };
+  // What was sent, or "" when nothing was yet. A file that can't be read, or is gone, is an error, never an empty calendar.
+  // (feed.ics: where an earlier version kept it)
+  function feedText(u, src) {
+    try { return fs.readFileSync(feedFile(u, src.id), "utf8"); }
+    catch (e) {
+      const gone = e.code === "ENOENT";
+      if (gone && (src.feed?.ics != null || (src.kind === "feed" && !src.feed?.at))) return src.feed?.ics ?? "";
+      throw noFile(u, src.id, gone ? "is gone" : `can't be read (${e.code ?? e.message})`, gone ? "file-gone" : "file-unreadable");
+    }
+  }
+  function noFile(u, id, wrong, reason) {
+    const why = `calendar-feeds/${u}.${id}.ics ${wrong}`;
+    complain("feed:" + feedFile(u, id), `Calendar: ${why}, so its calendar can't be shown.${reason === "file-gone" ? "" : " Nothing is saved over it."}`);
+    return Object.assign(new Error(why), { reason });
+  }
   function put(u, id, text) {
     fs.mkdirSync(feedDir, { recursive: true, mode: 0o700 });
+    // never over one that can't be read: what is in it would be lost (as in saved.js)
+    try { fs.readFileSync(feedFile(u, id), "utf8"); }
+    catch (e) { if (e.code !== "ENOENT") throw Object.assign(noFile(u, id, `can't be read (${e.code ?? e.message})`, "file-unreadable"), { notSaved: true }); }
     writeWhole(feedFile(u, id), text);
   }
   const remove = (u, id) => { if (/^[\w-]+$/.test(id)) fs.rmSync(feedFile(u, id), { force: true }); };

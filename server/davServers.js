@@ -46,13 +46,17 @@ export function createDavServers({ request, check, store, sourceMs, listContaine
   const { read, write } = store;
   // ---- Calendar servers here ----
   const where = new Map(); // container name → the address its CalDAV answered at
-  let boxes = null; // the container list, kept a few seconds
+  let boxes = null; // the container list, or why there is none, kept a few seconds
   const containers = async () => {
-    if (boxes && Date.now() - boxes.at < 10_000) return boxes.list;
-    const list = await listContainers();
-    boxes = { at: Date.now(), list };
-    return list;
+    if (!boxes || Date.now() - boxes.at >= 10_000) {
+      const got = await listContainers().then((list) => ({ list }), (error) => ({ error }));
+      boxes = { at: Date.now(), ...got };
+    }
+    if (boxes.error) throw boxes.error;
+    return boxes.list;
   };
+  // Why the containers couldn't be listed the last time ("denied", "proxy", "away": index.js), or null when they could.
+  const dockerTrouble = () => (boxes?.error ? boxes.error.docker ?? "away" : null);
   async function servers(only) {
     let list = [];
     try { list = findServices(await containers(), "caldav", hostName); }
@@ -152,5 +156,5 @@ export function createDavServers({ request, check, store, sourceMs, listContaine
     if (saved?.dav) { Object.assign(saved.dav, got); write(u, all); }
   }
   // where: the addresses found, for who adds or reads a calendar on one of them (servers(id) looks for it again).
-  return { where, servers, devices, savedLogin, tryLogin, davAddress, certOf, pin };
+  return { where, servers, dockerTrouble, devices, savedLogin, tryLogin, davAddress, certOf, pin };
 }

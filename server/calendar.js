@@ -37,7 +37,7 @@ export function createCalendar(dir, opts = {}) {
   const feeds = createFeeds(dir, store), focus = createFocus({ request, store, sourceMs });
   const { events, shown, problems, forget, stale, sourceEntry, routes: eventRoutes } = createEvents({ store, cache, dav, focus, feeds, links, sourceMs, linkMs, answerMax });
   const routes = {
-    ...sourceRoutes({ request, store, servers, links, feeds, shown, forget, problems, keys: opts.keys, changed, sourceMs }),
+    ...sourceRoutes({ request, store, servers, links, feeds, shown, forget, problems, keys: opts.keys, changed, sourceMs, isAdmin: opts.isAdmin }),
     ...feedRoutes({ feeds, store, shown, stale, changed }),
     ...focusRoutes({ focus, store, homeOk: links.homeOk, stale, changed }),
     ...eventRoutes,

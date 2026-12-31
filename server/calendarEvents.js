@@ -104,7 +104,9 @@ export function createEvents({ store, cache, dav, focus, feeds, links, sourceMs 
         return list;
       }, { force: fresh, home: atHome ? `${u}:${src.id}${how}` : null, stretch: !atHome });
     }
-    if (src.kind === "feed" || src.kind === "upload") return { value: feedText(u, src), error: null, job: null };
+    if (src.kind === "feed" || src.kind === "upload") {
+      try { return { value: feedText(u, src), error: null, job: null }; } catch (error) { return { value: null, error, job: null }; }
+    }
     // a holiday list is read from where that list is now (a list can move to a better source), not the address saved
     const now = holidayUrl(src);
     return keep(`${u}:${src.id}:`, linkMs, () => linkText(now ? { ...src, url: now } : src), { force: fresh });

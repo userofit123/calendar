@@ -34,20 +34,25 @@ const auth = createAuth(DATA, { log: authLog });
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png",
   ".json": "application/json", ".webmanifest": "application/manifest+json", ".woff2": "font/woff2", ".ico": "image/x-icon" };
 
-// Docker's list of containers, or nothing when Docker can't be reached (it's optional).
+// Docker's list of containers, or an empty one when there is no Docker here (it's optional). Any other failure says why:
+// docker: "denied" (no permission for its socket), "proxy" (the socket proxy says no) or "away" (no usable answer).
 function dockerGet(p) {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
+    const fail = (docker, why) => reject(Object.assign(new Error(why), { docker }));
     const u = /^(http|tcp):/.test(DOCKER) ? new URL(p, DOCKER.replace(/^tcp:/, "http:")) : null;
     if (!u && !fs.existsSync(DOCKER)) return resolve([]);
     const opts = u ? { hostname: u.hostname, port: u.port, path: u.pathname + u.search } : { socketPath: DOCKER, path: p };
     const r = http.get(opts, (res) => {
       const parts = [];
       res.on("data", (d) => parts.push(d));
-      res.on("error", () => resolve([]));
-      res.on("end", () => { try { resolve(res.statusCode < 400 ? JSON.parse(Buffer.concat(parts)) : []); } catch { resolve([]); } });
+      res.on("error", (e) => fail("away", `Docker's answer broke off (${e.code ?? e.message})`));
+      res.on("end", () => {
+        if (res.statusCode >= 400) return fail([401, 403].includes(res.statusCode) ? "proxy" : "away", `Docker answered ${res.statusCode}`);
+        try { resolve(JSON.parse(Buffer.concat(parts))); } catch { fail("away", "Docker's answer isn't a list of containers"); }
+      });
     });
-    r.setTimeout(10_000, () => r.destroy());
-    r.on("error", () => resolve([]));
+    r.setTimeout(10_000, () => r.destroy(new Error("no answer in 10 seconds")));
+    r.on("error", (e) => (["EACCES", "EPERM"].includes(e.code) ? fail("denied", `no permission for Docker's socket (${e.code})`) : fail("away", `Docker isn't answering (${e.code ?? e.message})`)));
   });
 }
 

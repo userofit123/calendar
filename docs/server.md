@@ -158,6 +158,9 @@ Calendar can suggest the CalDAV servers that run in other containers on the same
 through a read-only socket proxy. In [`docker-compose.yml`](../docker-compose.yml), remove the `#` in front of the `socket-proxy`
 lines and of `DOCKER_HOST`, then run `docker compose up -d`.
 
+When Docker is there but doesn't answer or refuses, admins see why in Settings → Calendars, under Calendar server. If the
+proxy refuses, check that it has `CONTAINERS: 1`.
+
 If such a server uses a certificate of its own, Calendar trusts it the first time you use it, and from then on accepts only
 that certificate. A CalDAV server on the host itself can be reached at `http://host.docker.internal:<port>`.
 

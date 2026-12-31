@@ -115,6 +115,8 @@ export function problemText(f, s = {}) {
     "cert-changed": ["Its certificate changed", `${where} doesn't show the certificate it had, so your password wasn't sent. If you renewed the certificate, look at the new one and trust it in Settings → Calendars.`],
     "cert-invalid": ["Its certificate isn't valid", `${where} doesn't show a valid certificate, so your password wasn't sent. Your calendars there show again once it does.`],
     "cert-expired": ["Its certificate has expired", `Renew the certificate on ${where}. Then trust the new one here, if Calendar asks.`],
+    "file-unreadable": ["Its file can't be read", "The calendar server can't open the file these events are in. Nothing is saved over it. The server's log names the file and what is wrong."],
+    "file-gone": ["Its file is gone", s.kind === "upload" ? "The file with these events isn't on the calendar server any more. Remove this calendar here, then add your file again." : "The events sent here aren't on the calendar server any more. They come back when the app sends them again."],
     blocked: ["Address not allowed", "Calendar doesn't read calendars from that address."],
     elsewhere: ["Sent to another server", "The calendar server pointed somewhere else, so the password wasn't sent there. Add the calendar again under This server."],
   };

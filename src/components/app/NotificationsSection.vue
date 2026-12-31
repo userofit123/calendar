@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from "vue";
-import { call, noServer } from "../../core/server.js";
+import { call, noServer, whyNot } from "../../core/server.js";
 import { remind, turnOn, turnOff, test, loadSettings, saveSettings } from "../../core/reminders.js";
 import { save } from "../../core/save.js";
 import { desktopApp, desk, setKeepRunning } from "../../core/desktopApp.js";
@@ -13,10 +13,15 @@ import Icon from "../Icon.vue";
 // row). Each device has its own (server/reminders.js); Settings > Devices shows the others'.
 const sources = ref([]);
 const testMsg = ref("");
-onMounted(async () => {
-  await loadSettings();
-  try { sources.value = (await call("calendar/sources")).sources ?? []; } catch {}
-});
+const loadErr = ref("");
+async function load() {
+  loadErr.value = "";
+  const settings = await loadSettings();
+  if (noServer()) return;
+  try { sources.value = (await call("calendar/sources")).sources ?? []; if (!settings) loadErr.value = "Couldn't load your reminder settings. Try again in a moment."; }
+  catch (e) { loadErr.value = `Couldn't load ${settings ? "your calendars" : "your reminder settings"}. ${whyNot(e)}`; }
+}
+onMounted(load);
 
 // What this device can do, in a line.
 const HOW = {
@@ -121,6 +126,8 @@ const when = (r) => new Date(r.at).toLocaleString(undefined, { weekday: "short",
           <SelectBox :model-value="first(remind.settings.allDay)" :options="dayOpts" label="All-day events" @update:model-value="pick('allDay', $event)" />
         </label>
       </section>
+
+      <p v-if="loadErr" class="err" role="alert">{{ loadErr }} <button class="btn ghost sm" @click="load">Try again</button></p>
 
       <section v-if="remind.settings && sources.length" class="set-sec" aria-labelledby="nt-cals">
         <h3 id="nt-cals">Calendars</h3>

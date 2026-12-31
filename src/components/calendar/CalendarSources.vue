@@ -19,6 +19,7 @@ import { incoming } from "../../core/incoming.js";
 const data = ref(null);
 const err = ref("");
 async function load() {
+  err.value = "";
   try { data.value = await call(`calendar/sources?tz=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone ?? "")}&lang=${encodeURIComponent(navigator.language ?? "")}`); }
   catch { err.value = "Can't reach the calendar server."; }
 }
@@ -97,9 +98,20 @@ const toggleHoliday = (id, on) => save(saveHolidays(({ ids }) => ({ ids: on ? [.
 
 // ---- The calendar server here ----
 const servers = ref(null);
+const serversErr = ref(""); // why they couldn't be asked for
+const docker = ref(""); // why the server couldn't look for them (server/index.js, dockerGet)
+const ADDRESS = "You can still add a calendar server by its address, below.";
+const DOCKER = {
+  denied: `Docker doesn't let Calendar see which calendar servers run here. To allow it, open docker-compose.yml, remove the # in front of the socket-proxy lines and of DOCKER_HOST, then run docker compose up -d. ${ADDRESS}`,
+  proxy: `The Docker socket proxy doesn't let Calendar see which calendar servers run here. To allow it, set CONTAINERS: 1 for socket-proxy in docker-compose.yml, then run docker compose up -d. ${ADDRESS}`,
+  away: `Docker isn't answering, so Calendar can't see which calendar servers run here. Check that Docker is running, and socket-proxy if you use it. ${ADDRESS}`,
+  "ask-admin": `Calendar couldn't look for calendar servers here. An admin can see why on this page. ${ADDRESS}`,
+};
 const browse = reactive({}); // server id → { state, calendars, user, pass }
 async function loadServers() {
-  try { servers.value = (await call("calendar/servers")).servers; } catch { servers.value = []; return; }
+  servers.value = null; serversErr.value = "";
+  try { const r = await call("calendar/servers"); docker.value = r.docker ?? ""; servers.value = r.servers; }
+  catch (e) { servers.value = []; serversErr.value = `Couldn't look for calendar servers. ${whyNot(e)}`; return; }
   for (const s of servers.value) if (s.state !== "unreachable") showCalendars(s);
 }
 async function showCalendars(s, signIn = false) {
@@ -211,8 +223,11 @@ async function addCandles() {
   addErr.value = "";
   const place = candles.place.trim();
   if (!place) return;
-  let found = null;
-  try { found = (await call(`geo?q=${encodeURIComponent(place)}`)).found; } catch {}
+  let r;
+  try { r = await call(`geo?q=${encodeURIComponent(place)}`); }
+  catch (e) { addErr.value = `Couldn't look up “${place}”. ${whyNot(e)}`; return; }
+  if (r.error) { addErr.value = `Couldn't look up “${place}”. The map service isn't answering. Try again later.`; return; }
+  const found = r.found;
   if (!found) { addErr.value = `Couldn't find “${place}”. Try the city's name, or the city and country.`; return; }
   const tzid = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const url = candlesUrl({ lat: found.lat, lon: found.lon, tzid, minutes: candles.minutes });
@@ -222,7 +237,12 @@ async function addLink() { if (await add({ kind: "ics", name: link.name, url: li
 async function addFocus() { if (await add({ kind: "focus", url: focus.url.trim(), key: focus.key.trim() })) { focus.key = ""; loadKeys(); } }
 // Priore keys typed before: one press adds that account's tasks. Several accounts are fine.
 const keys = ref(null);
-async function loadKeys() { forgetPrioreKeys(); try { keys.value = await prioreKeys(true); } catch { keys.value = []; } }
+const keysErr = ref("");
+async function loadKeys() {
+  forgetPrioreKeys(); keysErr.value = "";
+  try { keys.value = await prioreKeys(true); }
+  catch (e) { if (e.status !== 404) keysErr.value = `Couldn't load your saved Priore keys. ${whyNot(e)}`; } // (404: an older server, which keeps none)
+}
 const inCalendar = (k) => k.used?.some((x) => x.calendar);
 async function addKept(k) { if (await add({ kind: "focus", keyId: k.id })) loadKeys(); }
 async function addFeed() { const r = await add({ kind: "feed", name: feed.name.trim() }); if (r) Object.assign(feed, { name: "", key: r.key, copied: false }); }
@@ -256,13 +276,13 @@ onMounted(() => { load(); loadServers(); loadKeys(); });
 <template>
   <div class="cs-embed">
     <div class="cs-body">
-      <p v-if="err" class="srv-err" role="alert">{{ err }}</p>
+      <p v-if="err" class="srv-err" role="alert">{{ err }} <button class="btn ghost sm" @click="load">Try again</button></p>
       <section class="cs-sec" aria-labelledby="cs-yours">
         <h3 id="cs-yours">Your calendars</h3>
         <p class="sr-only" role="status">{{ sureText }}</p>
         <p class="cs-hint">Every calendar here shows on all your devices.</p>
         <div v-if="!data && !err" class="w-loading"><i class="sk" /><i class="sk" /></div>
-        <p v-else-if="!list.length" class="cs-hint">None yet. Add one below.</p>
+        <p v-else-if="data && !list.length" class="cs-hint">None yet. Add one below.</p>
 
         <div v-for="s in list" :key="s.id" :ref="(el) => (boxes[s.id] = el)" class="cs-row">
           <button class="cs-color" :style="{ '--c': colorOf(s.color) }" :aria-label="`Colour of ${s.name}`" :aria-expanded="swatch === s.id" @click="swatch = swatch === s.id ? null : s.id"></button>
@@ -305,6 +325,8 @@ onMounted(() => { load(); loadServers(); loadKeys(); });
 
         <div v-if="tab === 'server'" class="cs-pane">
           <div v-if="!servers" class="w-loading"><i class="sk" /><i class="sk" /></div>
+          <p v-else-if="serversErr" class="srv-err" role="alert">{{ serversErr }} <button class="btn ghost sm" @click="loadServers">Try again</button></p>
+          <p v-else-if="docker" class="cs-hint">{{ DOCKER[docker] ?? DOCKER.away }}</p>
           <p v-else-if="!servers.length" class="cs-hint">No calendar server is running on this server. Radicale, Baïkal, Nextcloud and other CalDAV servers running in Docker show up here by themselves; one somewhere else can be added by its address, below.</p>
           <div v-for="s in allServers ?? []" :key="s.id" :ref="(el) => (boxes[s.id] = el)" class="cw-src" role="group" tabindex="-1" :aria-label="s.name === s.product ? s.product : `${s.product}, ${s.name}`">
             <h5><Icon name="server" :size="14" />{{ s.product }}<small v-if="s.name !== s.product">{{ s.name }}</small></h5>
@@ -385,6 +407,7 @@ onMounted(() => { load(); loadServers(); loadKeys(); });
 
         <form v-else-if="tab === 'focus'" class="cs-pane cs-form" @submit.prevent="addFocus">
           <p class="cs-hint">Show your Priore tasks on the days they are due. Add as many Priore accounts as you like, each with its own key.</p>
+          <p v-if="keysErr" class="srv-err" role="alert">{{ keysErr }} <button type="button" class="btn ghost sm" @click="loadKeys">Try again</button></p>
           <div v-if="keys?.length" class="cs-keys">
             <h5><Icon name="key" :size="14" />Your saved Priore keys</h5>
             <div class="chips">

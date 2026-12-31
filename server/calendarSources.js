@@ -9,7 +9,7 @@ import { PRIORE, focusBase } from "./prioreAsk.js";
 import { str } from "./eventInput.js";
 
 // servers: davServers.js. shown, forget, problems: calendarEvents.js. keys: the Priore keys kept (prioreKeys.js).
-export function sourceRoutes({ request, store, servers, links, feeds, shown, forget, problems, keys, changed, sourceMs }) {
+export function sourceRoutes({ request, store, servers, links, feeds, shown, forget, problems, keys, changed, sourceMs, isAdmin = () => false }) {
   const { read, write, findSrc } = store, { where, devices, savedLogin, tryLogin, davAddress, certOf } = servers;
   return {
     // The person's calendars, and the holiday lists to pick from (the country suggested from the device).
@@ -25,7 +25,11 @@ export function sourceRoutes({ request, store, servers, links, feeds, shown, for
         devices: await devices() });
     },
     // Calendar servers running here (slower: each one is asked whether it answers).
-    "GET /api/calendar/servers": async (req, res, url, send) => send(res, 200, { servers: await servers.servers() }),
+    // docker: why they couldn't be looked for. Only an admin can put that right, so only an admin hears what it is.
+    "GET /api/calendar/servers": async (req, res, url, send) => {
+      const list = await servers.servers(), docker = servers.dockerTrouble();
+      send(res, 200, { servers: list, ...(docker ? { docker: isAdmin(req.user.id) ? docker : "ask-admin" } : {}) });
+    },
     // The calendars on one of those servers. A name and password sent here are only used to ask; adding keeps them.
     "POST /api/calendar/browse": async (req, res, url, send) => {
       const b = await bodyJson(req, 10_000);

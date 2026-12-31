@@ -4,7 +4,7 @@ import { call, noServer, whyNot } from "../../core/server.js";
 import { loadSettings, saveSettings } from "../../core/reminders.js";
 import { saveFile, readFile, fileName } from "../../lib/saveFile.js";
 import { fileAdder } from "../../lib/addFile.js";
-import { colorOf, KIND_LABEL as KIND } from "../../lib/calendar.js";
+import { colorOf, KIND_LABEL as KIND, problemText } from "../../lib/calendar.js";
 import SelectBox from "../fields/SelectBox.vue";
 import Icon from "../Icon.vue";
 
@@ -13,7 +13,9 @@ import Icon from "../Icon.vue";
 const sources = ref([]);
 const msg = ref({}); // per action: { text, bad }
 const busy = ref("");
-const load = async () => { try { sources.value = (await call("calendar/sources")).sources ?? []; } catch { sources.value = []; } };
+const loadErr = ref("");
+const fetchSources = async () => { sources.value = (await call("calendar/sources")).sources ?? []; loadErr.value = ""; };
+const load = async () => { try { await fetchSources(); } catch (e) { loadErr.value = `Couldn't load your calendars. ${whyNot(e)}`; } };
 onMounted(load);
 const exportable = computed(() => sources.value.filter((s) => s.kind !== "focus"));
 const writable = computed(() => sources.value.filter((s) => s.writable));
@@ -27,18 +29,20 @@ const intoChoices = computed(() => [["own", "A calendar of its own"], ...writabl
 const say = (k, text, bad = false) => { msg.value = { ...msg.value, [k]: { text, bad } }; };
 const ERR = { "too-many": "You have as many calendars as Calendar holds (30). Remove one first.", login: "The calendar server refused the password.", "not-calendar": "That file isn't a calendar (.ics) file.", empty: "There are no events in that file.",
   unreachable: "The calendar server isn't answering.", timeout: "The calendar took too long to answer." };
+const FILE = ["file-unreadable", "file-gone"]; // (the server's own file of it: problemText says what to do)
 
 async function exportOne(s) {
   busy.value = "x" + s.id; say("x" + s.id, "");
   try {
     const r = await call(`calendar/export?src=${encodeURIComponent(s.id)}`);
     if (await saveFile(fileName(s.name, "ics"), r.ics, "text/calendar")) say("x" + s.id, `${r.count} ${r.count === 1 ? "event" : "events"} saved.`);
-  } catch (e) { say("x" + s.id, ERR[e.data?.error] ?? "Couldn't read that calendar just now.", true); }
+  } catch (e) { say("x" + s.id, FILE.includes(e.data?.error) ? problemText(e.data.error, s).fix : ERR[e.data?.error] ?? "Couldn't read that calendar just now.", true); }
   finally { busy.value = ""; }
 }
 
 const adder = fileAdder();
 async function addEvents(name, file, into) {
+  if (loadErr.value) await fetchSources(); // (the adder must know which calendars there were before)
   const r = await adder(name, await readFile(file), into, sources.value.map((s) => s.id));
   if (into === "own") load();
   return r;
@@ -57,21 +61,24 @@ async function pickImport(ev) {
 async function backup() {
   busy.value = "backup"; say("backup", "");
   const out = { app: "calendar", backup: 1, made: new Date().toISOString(), calendars: [], reminders: null };
-  let missed = 0;
+  const missed = []; // the calendars whose events couldn't be read
   try {
-    const st = await loadSettings().catch(() => null);
+    await fetchSources(); // (as they are now: a list that didn't load must not make an empty backup)
+    const st = await loadSettings();
     if (st) out.reminders = { timed: st.timed, allDay: st.allDay };
     for (const s of sources.value) {
       const c = { name: s.name, kind: s.kind, color: s.color, hidden: s.hidden, ...(s.holiday ? { holiday: s.holiday } : {}) };
       if (s.kind !== "focus" && s.kind !== "holiday") {
-        try { c.ics = (await call(`calendar/export?src=${encodeURIComponent(s.id)}`)).ics; } catch { missed++; }
+        try { c.ics = (await call(`calendar/export?src=${encodeURIComponent(s.id)}`)).ics; } catch { missed.push(s.name); }
       }
       out.calendars.push(c);
     }
     const day = new Date().toISOString().slice(0, 10);
-    if (await saveFile(`calendar-backup-${day}.json`, JSON.stringify(out, null, 1), "application/json"))
-      say("backup", missed ? `Saved, but ${missed} ${missed === 1 ? "calendar" : "calendars"} couldn't be read, so their events aren't in it.` : "Saved.", !!missed);
-  } catch { say("backup", "Couldn't make the backup. Try again.", true); }
+    if (await saveFile(`calendar-backup-${day}.json`, JSON.stringify(out, null, 1), "application/json")) {
+      const without = [missed.length && `the events of ${missed.join(", ")}`, !st && "your usual reminders"].filter(Boolean).join(" and ");
+      say("backup", without ? `Saved, but without ${without}: they couldn't be read.` : "Saved.", !!without);
+    }
+  } catch (e) { say("backup", `Couldn't make the backup. ${whyNot(e)}`, true); }
   finally { busy.value = ""; }
 }
 
@@ -96,6 +103,7 @@ async function restoreSettings() {
     const r = restored.value.reminders;
     if (r && Array.isArray(r.timed) && Array.isArray(r.allDay)) await saveSettings({ timed: r.timed, allDay: r.allDay });
     if (holidays.value.length) {
+      await fetchSources(); // (the lists on now stay on)
       const have = sources.value.filter((s) => s.kind === "holiday").map((s) => s.holiday);
       await call("calendar/holidays", { method: "PUT", body: { ids: [...new Set([...have, ...holidays.value.map((c) => c.holiday)])] } });
       await load();
@@ -155,7 +163,8 @@ const intoName = computed(() => writable.value.find((s) => s.id === backId.value
           <span><i class="bk-dot" :style="{ background: colorOf(s.color) }"></i>{{ s.name }}<small>{{ msg["x" + s.id]?.text || KIND[s.kind] }}</small></span>
           <button class="btn ghost sm" :disabled="!!busy" :aria-label="`Download ${s.name}`" @click="exportOne(s)"><Icon name="download" :size="15" />{{ busy === "x" + s.id ? "Reading…" : "Download" }}</button>
         </div>
-        <p v-if="!exportable.length" class="muted set-note">No calendars yet.</p>
+        <p v-if="loadErr" class="err" role="alert">{{ loadErr }} <button class="btn ghost sm" @click="load">Try again</button></p>
+        <p v-else-if="!exportable.length" class="muted set-note">No calendars yet.</p>
       </section>
 
       <section class="set-sec" aria-labelledby="bk-in">
