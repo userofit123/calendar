@@ -55,7 +55,7 @@ export function createDavServers({ request, check, store, sourceMs, listContaine
     if (boxes.error) throw boxes.error;
     return boxes.list;
   };
-  // Why the containers couldn't be listed the last time ("denied", "proxy", "away": index.js), or null when they could.
+  // Why the containers couldn't be listed the last time ("denied", "denied-host", "proxy", "away": index.js), or null when they could.
   const dockerTrouble = () => (boxes?.error ? boxes.error.docker ?? "away" : null);
   async function servers(only) {
     let list = [];

@@ -103,6 +103,7 @@ const docker = ref(""); // why the server couldn't look for them (server/index.j
 const ADDRESS = "You can still add a calendar server by its address, below.";
 const DOCKER = {
   denied: `Docker doesn't let Calendar see which calendar servers run here. To allow it, open docker-compose.yml, remove the # in front of the socket-proxy lines and of DOCKER_HOST, then run docker compose up -d. ${ADDRESS}`,
+  "denied-host": `Calendar can't see which calendar servers run here, because the account it runs under isn't allowed to use Docker. ${ADDRESS}`,
   proxy: `The Docker socket proxy doesn't let Calendar see which calendar servers run here. To allow it, set CONTAINERS: 1 for socket-proxy in docker-compose.yml, then run docker compose up -d. ${ADDRESS}`,
   away: `Docker isn't answering, so Calendar can't see which calendar servers run here. Check that Docker is running, and socket-proxy if you use it. ${ADDRESS}`,
   "ask-admin": `Calendar couldn't look for calendar servers here. An admin can see why on this page. ${ADDRESS}`,
@@ -276,7 +277,7 @@ onMounted(() => { load(); loadServers(); loadKeys(); });
 <template>
   <div class="cs-embed">
     <div class="cs-body">
-      <p v-if="err" class="srv-err" role="alert">{{ err }} <button class="btn ghost sm" @click="load">Try again</button></p>
+      <p v-if="err" class="srv-err err-row" role="alert"><span>{{ err }}</span><button class="btn ghost sm" @click="load">Try again</button></p>
       <section class="cs-sec" aria-labelledby="cs-yours">
         <h3 id="cs-yours">Your calendars</h3>
         <p class="sr-only" role="status">{{ sureText }}</p>
@@ -325,7 +326,7 @@ onMounted(() => { load(); loadServers(); loadKeys(); });
 
         <div v-if="tab === 'server'" class="cs-pane">
           <div v-if="!servers" class="w-loading"><i class="sk" /><i class="sk" /></div>
-          <p v-else-if="serversErr" class="srv-err" role="alert">{{ serversErr }} <button class="btn ghost sm" @click="loadServers">Try again</button></p>
+          <p v-else-if="serversErr" class="srv-err err-row" role="alert"><span>{{ serversErr }}</span><button class="btn ghost sm" @click="loadServers">Try again</button></p>
           <p v-else-if="docker" class="cs-hint">{{ DOCKER[docker] ?? DOCKER.away }}</p>
           <p v-else-if="!servers.length" class="cs-hint">No calendar server is running on this server. Radicale, Baïkal, Nextcloud and other CalDAV servers running in Docker show up here by themselves; one somewhere else can be added by its address, below.</p>
           <div v-for="s in allServers ?? []" :key="s.id" :ref="(el) => (boxes[s.id] = el)" class="cw-src" role="group" tabindex="-1" :aria-label="s.name === s.product ? s.product : `${s.product}, ${s.name}`">
@@ -407,7 +408,7 @@ onMounted(() => { load(); loadServers(); loadKeys(); });
 
         <form v-else-if="tab === 'focus'" class="cs-pane cs-form" @submit.prevent="addFocus">
           <p class="cs-hint">Show your Priore tasks on the days they are due. Add as many Priore accounts as you like, each with its own key.</p>
-          <p v-if="keysErr" class="srv-err" role="alert">{{ keysErr }} <button type="button" class="btn ghost sm" @click="loadKeys">Try again</button></p>
+          <p v-if="keysErr" class="srv-err err-row" role="alert"><span>{{ keysErr }}</span><button type="button" class="btn ghost sm" @click="loadKeys">Try again</button></p>
           <div v-if="keys?.length" class="cs-keys">
             <h5><Icon name="key" :size="14" />Your saved Priore keys</h5>
             <div class="chips">

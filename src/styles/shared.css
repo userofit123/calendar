@@ -123,6 +123,8 @@ html.phone .seg button { font-size: var(--fs-small); }
 }
 /* server.css */
 .srv-err { color: var(--down-fg); font-size: var(--fs-small); }
+/* an error with a button: beside the words, or under them when there is no room */
+.err-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .bad { color: var(--down-fg); }
 .warn { color: var(--soon-fg); }
 /* chrome.css */

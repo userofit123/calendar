@@ -17,6 +17,7 @@ import { createGeo } from "./geo.js";
 import { complain } from "./log.js";
 import { writeWhole } from "./saved.js";
 import { makePrivate } from "./private.js";
+import { ON_HOST } from "./services.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT ?? 8080);
@@ -35,7 +36,7 @@ const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/cs
   ".json": "application/json", ".webmanifest": "application/manifest+json", ".woff2": "font/woff2", ".ico": "image/x-icon" };
 
 // Docker's list of containers, or an empty one when there is no Docker here (it's optional). Any other failure says why:
-// docker: "denied" (no permission for its socket), "proxy" (the socket proxy says no) or "away" (no usable answer).
+// docker: "denied" (no permission for its socket; "denied-host" when Calendar runs outside a container), "proxy" (the socket proxy says no) or "away" (no usable answer).
 function dockerGet(p) {
   return new Promise((resolve, reject) => {
     const fail = (docker, why) => reject(Object.assign(new Error(why), { docker }));
@@ -52,7 +53,7 @@ function dockerGet(p) {
       });
     });
     r.setTimeout(10_000, () => r.destroy(new Error("no answer in 10 seconds")));
-    r.on("error", (e) => (["EACCES", "EPERM"].includes(e.code) ? fail("denied", `no permission for Docker's socket (${e.code})`) : fail("away", `Docker isn't answering (${e.code ?? e.message})`)));
+    r.on("error", (e) => (["EACCES", "EPERM"].includes(e.code) ? fail(ON_HOST ? "denied-host" : "denied", `no permission for Docker's socket (${e.code})`) : fail("away", `Docker isn't answering (${e.code ?? e.message})`)));
   });
 }
 

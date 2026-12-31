@@ -29,7 +29,7 @@ const intoChoices = computed(() => [["own", "A calendar of its own"], ...writabl
 const say = (k, text, bad = false) => { msg.value = { ...msg.value, [k]: { text, bad } }; };
 const ERR = { "too-many": "You have as many calendars as Calendar holds (30). Remove one first.", login: "The calendar server refused the password.", "not-calendar": "That file isn't a calendar (.ics) file.", empty: "There are no events in that file.",
   unreachable: "The calendar server isn't answering.", timeout: "The calendar took too long to answer." };
-const FILE = ["file-unreadable", "file-gone"]; // (the server's own file of it: problemText says what to do)
+const FILE = ["file-unreadable", "file-empty", "file-gone"]; // (the server's own file of it: problemText says what to do)
 
 async function exportOne(s) {
   busy.value = "x" + s.id; say("x" + s.id, "");
@@ -163,7 +163,7 @@ const intoName = computed(() => writable.value.find((s) => s.id === backId.value
           <span><i class="bk-dot" :style="{ background: colorOf(s.color) }"></i>{{ s.name }}<small>{{ msg["x" + s.id]?.text || KIND[s.kind] }}</small></span>
           <button class="btn ghost sm" :disabled="!!busy" :aria-label="`Download ${s.name}`" @click="exportOne(s)"><Icon name="download" :size="15" />{{ busy === "x" + s.id ? "Reading…" : "Download" }}</button>
         </div>
-        <p v-if="loadErr" class="err" role="alert">{{ loadErr }} <button class="btn ghost sm" @click="load">Try again</button></p>
+        <p v-if="loadErr" class="err err-row" role="alert"><span>{{ loadErr }}</span><button class="btn ghost sm" @click="load">Try again</button></p>
         <p v-else-if="!exportable.length" class="muted set-note">No calendars yet.</p>
       </section>
 

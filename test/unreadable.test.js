@@ -18,7 +18,7 @@ async function withCalendars(t) {
   const up = (await post("/api/calendar/upload", { name: "Trip.ics", ics: ics("Flight") })).data.source.id;
   await post("/api/calendar/upload", { name: "Club.ics", ics: ics("Meeting") });
   const feed = (await post("/api/calendar/sources", { kind: "feed", name: "Bills" })).data;
-  const send = (title) => post("/api/calendar/feed", ics(title), { authorization: `Bearer ${feed.key}`, "content-type": "text/calendar" });
+  const send = (title) => post("/api/calendar/feed", title === null ? "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n" : ics(title), { authorization: `Bearer ${feed.key}`, "content-type": "text/calendar" });
   const look = async () => (await s.ask(`/api/calendar/events?${days}`)).data;
   const fileOf = (id) => { const d = path.join(s.dir, "calendar-feeds"); return path.join(d, fs.readdirSync(d).find((f) => f.endsWith(`.${id}.ics`))); };
   return { ...s, up, feed: feed.source.id, send, look, fileOf };
@@ -64,9 +64,21 @@ test("a file that is gone is a failure too, until the app sends its events again
   assert.deepEqual(failed(await s.look()), [["Trip", "file-gone"]]);
 });
 
+test("a file that is empty is a failure, not a calendar without events; one with none in it is fine", async (t) => {
+  const s = await withCalendars(t);
+  await s.send("Rent");
+  for (const id of [s.up, s.feed]) fs.writeFileSync(s.fileOf(id), "");
+  assert.deepEqual(failed(await s.look()), [["Bills", "file-empty"], ["Trip", "file-empty"]]);
+  assert.deepEqual((await s.ask(`/api/calendar/export?src=${s.up}`)).data, { error: "file-empty" });
+  assert.equal((await s.send("Rent")).code, 200, "nothing is lost by saving over it");
+  assert.deepEqual(failed(await s.look()), [["Trip", "file-empty"]]);
+  assert.equal((await s.send(null)).code, 200);
+  assert.deepEqual([failed(await s.look()), titles(await s.look())], [[["Trip", "file-empty"]], ["Meeting"]]);
+});
+
 test("each of these reasons has words of its own", () => {
   const other = problemText("unreachable", {}).title;
-  for (const code of ["file-unreadable", "file-gone"]) for (const kind of ["feed", "upload"]) assert.notEqual(problemText(code, { kind }).title, other);
+  for (const code of ["file-unreadable", "file-empty", "file-gone"]) for (const kind of ["feed", "upload"]) assert.notEqual(problemText(code, { kind }).title, other);
 });
 
 // → what GET /api/calendar/servers says with Docker answering so
@@ -99,7 +111,8 @@ test("a Docker socket this account may not use is told as refused", { skip: proc
   await new Promise((r) => srv.listen(sock, r));
   t.after(() => srv.close());
   fs.chmodSync(sock, 0);
-  assert.deepEqual(await (await docker(t, sock)).servers(), { servers: [], docker: "denied" });
+  for (const [CALENDAR_IN_CONTAINER, said] of [["1", "denied"], ["0", "denied-host"]]) // (the way to put it right is another one)
+    assert.deepEqual(await (await docker(t, sock, { AUTH: "off", CALENDAR_IN_CONTAINER })).servers(), { servers: [], docker: said });
 });
 
 test("what is wrong with Docker is told to an admin; anyone else hears to ask one", async (t) => {

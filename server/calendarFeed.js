@@ -53,16 +53,19 @@ export function createFeeds(dir, store) {
   // What was sent, or "" when nothing was yet. A file that can't be read, or is gone, is an error, never an empty calendar.
   // (feed.ics: where an earlier version kept it)
   function feedText(u, src) {
-    try { return fs.readFileSync(feedFile(u, src.id), "utf8"); }
+    let text;
+    try { text = fs.readFileSync(feedFile(u, src.id), "utf8"); }
     catch (e) {
       const gone = e.code === "ENOENT";
       if (gone && (src.feed?.ics != null || (src.kind === "feed" && !src.feed?.at))) return src.feed?.ics ?? "";
       throw noFile(u, src.id, gone ? "is gone" : `can't be read (${e.code ?? e.message})`, gone ? "file-gone" : "file-unreadable");
     }
+    if (!text.trim()) throw noFile(u, src.id, "is empty", "file-empty"); // (never saved so: a calendar with no events has its first and last line)
+    return text;
   }
   function noFile(u, id, wrong, reason) {
     const why = `calendar-feeds/${u}.${id}.ics ${wrong}`;
-    complain("feed:" + feedFile(u, id), `Calendar: ${why}, so its calendar can't be shown.${reason === "file-gone" ? "" : " Nothing is saved over it."}`);
+    complain("feed:" + feedFile(u, id), `Calendar: ${why}, so its calendar can't be shown.${reason === "file-unreadable" ? " Nothing is saved over it." : ""}`);
     return Object.assign(new Error(why), { reason });
   }
   function put(u, id, text) {

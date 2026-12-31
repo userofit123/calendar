@@ -127,7 +127,7 @@ const when = (r) => new Date(r.at).toLocaleString(undefined, { weekday: "short",
         </label>
       </section>
 
-      <p v-if="loadErr" class="err" role="alert">{{ loadErr }} <button class="btn ghost sm" @click="load">Try again</button></p>
+      <p v-if="loadErr" class="err err-row" role="alert"><span>{{ loadErr }}</span><button class="btn ghost sm" @click="load">Try again</button></p>
 
       <section v-if="remind.settings && sources.length" class="set-sec" aria-labelledby="nt-cals">
         <h3 id="nt-cals">Calendars</h3>
