@@ -4,7 +4,7 @@ import { ref, computed, nextTick } from "vue";
 import { session, serverBase, setup, plainHttp } from "../../core/server.js";
 import { signIn } from "../../core/session.js";
 import { inApp, accounts, activeAccount, switchTo } from "../../core/accounts.js";
-import { clock } from "../../core/theme.js";
+import { clockNow } from "../../core/today.js";
 import Logo from "../Logo.vue";
 
 // The sign-in screen; on a brand-new server it makes the first account instead.
@@ -42,8 +42,8 @@ async function go() {
   finally { busy.value = false; }
 }
 const bad = (f) => (field.value === f ? "true" : null);
-const time = computed(() => clock.value.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", ...hourOpts }));
-const date = computed(() => clock.value.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" }));
+const time = computed(() => new Date(clockNow.value).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", ...hourOpts }));
+const date = computed(() => new Date(clockNow.value).toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" }));
 </script>
 
 <template>

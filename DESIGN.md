@@ -142,5 +142,3 @@ pills. Icons are thin 24px line drawings in `Icon.vue`; add new ones there.
 - **Don't** use a calendar's colour for anything but that calendar and its events.
 - **Don't** give a floating thing its own blur, border or shadow: use `.glass-pop`.
 - **Don't** add a second filled button to a screen.
-
-Some code is not there yet: a few warnings in `WeekReview.vue` have a colour of their own as a fallback.

@@ -10,12 +10,14 @@ const heard = {};
 globalThis.addEventListener = (t, f) => (heard[t] ??= new Set()).add(f);
 globalThis.removeEventListener = (t, f) => heard[t]?.delete(f);
 globalThis.window = globalThis;
-globalThis.setInterval = () => 0; // (the theme looks at the clock for as long as the page is open: here that is never done)
+const realTimeout = globalThis.setTimeout;
+globalThis.setInterval = globalThis.setTimeout = () => 0; // (the clock runs for as long as the page is open: here that is never done)
 globalThis.document = { querySelector: () => null, querySelectorAll: () => [], createElement: el, addEventListener() {}, head: { appendChild() {}, append() {} }, body: { appendChild() {} }, documentElement: el() };
 globalThis.getComputedStyle = () => ({});
 globalThis.matchMedia = () => ({ matches: true, addEventListener() {} }); // reduced motion: no glide to wait for
 globalThis.localStorage = { getItem: () => null, setItem() {} };
 const { useDayDrag } = await import("../src/lib/dayDrag.js");
+globalThis.setTimeout = realTimeout;
 const warn = console.warn; console.warn = () => {}; // (outside a component: Vue warns, nothing else)
 
 // a page: x picks the day (100 px each), y under 100 is the all-day row, below it the hours (1 px a minute)

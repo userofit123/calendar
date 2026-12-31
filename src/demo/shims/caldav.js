@@ -1,4 +1,6 @@
 // A pretend CalDAV server, kept in this browser: its calendars are folders, each event one .ics text with a version.
+import { keptJson, keep } from "../../lib/storage.js";
+
 export const BASE = "https://demo.invalid/cal/";
 export const CALENDARS = [
   { url: `${BASE}personal/`, name: "Personal" },
@@ -7,9 +9,8 @@ export const CALENDARS = [
   { url: `${BASE}sport/`, name: "Sport" },
 ];
 const KEY = "calendar-demo:dav";
-let store = {};
-try { store = JSON.parse(localStorage.getItem(KEY) || "{}") ?? {}; } catch {}
-const save = () => { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch {} };
+const store = keptJson(KEY, {});
+const save = () => keep(KEY, JSON.stringify(store));
 let n = Date.now();
 const etag = () => `"${(n++).toString(36)}"`;
 const missing = () => Object.assign(new Error("answered 404"), { status: 404 });

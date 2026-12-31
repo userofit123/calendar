@@ -1,5 +1,6 @@
 import { homeCountry } from "../lib/zoneCountry.js";
 import { reactive } from "vue";
+import { kept as stored, keptJson, keep } from "../lib/storage.js";
 // Places already put on the map (EventMap.vue), kept on this device so a place seen before shows its map at once,
 // without asking the Calendar server again. Only the place's words and its point are kept: nothing about the event.
 // A point is kept 30 days, "not on the map" one day (the map's data grows); older ones still show at once while the
@@ -9,9 +10,7 @@ const KEY = "calendar:places", KEEP = 200, DAY = 86400_000;
 const placeKey = (q) => { const a = myArea(); return String(q ?? "").trim().replace(/\s+/g, " ").toLowerCase() + (a ? `|${a.lat},${a.lon}` : ""); };
 let kept = null;
 function all() {
-  if (kept) return kept;
-  try { kept = JSON.parse(localStorage.getItem(KEY) ?? "{}") ?? {}; } catch { kept = {}; }
-  return kept;
+  return (kept ??= keptJson(KEY, {}));
 }
 // { found: { lat, lon, label, approx? } | null, fresh } or undefined when this place wasn't looked up here before
 export function placeOf(q, now = Date.now()) {
@@ -22,7 +21,7 @@ export function placeOf(q, now = Date.now()) {
 // Signed out (core/session.js): the places looked up and the area go from this device
 export function forgetPlaces() {
   kept = null; area.v = null; areaAuto.on = false;
-  for (const k of [KEY, AREA, AUTO, AUTO_AT]) try { localStorage.removeItem(k); } catch {}
+  for (const k of [KEY, AREA, AUTO, AUTO_AT]) keep(k, null);
 }
 export function rememberPlace(q, found, now = Date.now()) {
   const m = all(), k = placeKey(q);
@@ -31,7 +30,7 @@ export function rememberPlace(q, found, now = Date.now()) {
   m[k] = { p: found ?? null, t: now };
   const keys = Object.keys(m);
   for (const old of keys.slice(0, Math.max(0, keys.length - KEEP))) delete m[old];
-  try { localStorage.setItem(KEY, JSON.stringify(m)); } catch {}
+  keep(KEY, JSON.stringify(m));
 }
 
 // The map's code (Leaflet), loaded once for every map, and as soon as a map is about to show
@@ -54,30 +53,30 @@ export function tilesFor() {
 // device only, to about a kilometre; the map service is told only the area around it (about 10 km: server/geo.js).
 // { lat, lon, name } or null. From the device's location (when allowed), or a town typed in Settings > Appearance.
 const AREA = "calendar:area", ASKED = "calendar:area-asked";
-const area = reactive({ v: (() => { try { return JSON.parse(localStorage.getItem(AREA) ?? "null"); } catch { return null; } })() });
+const area = reactive({ v: keptJson(AREA) });
 export const myArea = () => area.v;
 export const areaState = area;
 export function setArea(v) {
   area.v = v ? { lat: Math.round(v.lat * 100) / 100, lon: Math.round(v.lon * 100) / 100, name: String(v.name ?? "").slice(0, 80) } : null;
-  try { area.v ? localStorage.setItem(AREA, JSON.stringify(area.v)) : localStorage.removeItem(AREA); } catch {}
+  keep(AREA, area.v && JSON.stringify(area.v));
 }
 // where to look first: the person's area, else their country (from the device's time zone: no location asked)
 export const nearParam = () => (area.v ? `&near=${area.v.lat},${area.v.lon}` : homeCountry() ? `&cc=${homeCountry().toLowerCase()}` : "");
 // Automatic: the area follows the device's location, looked at again when Calendar opens (at most every few hours),
 // once the person has turned it on in Settings (which asked the device for its location then). Off: a town they typed.
 const AUTO = "calendar:area-auto", AUTO_AT = "calendar:area-auto-at";
-export const areaAuto = reactive({ on: (() => { try { return localStorage.getItem(AUTO) === "1"; } catch { return false; } })() });
-export function setAreaAuto(on) { areaAuto.on = !!on; try { on ? localStorage.setItem(AUTO, "1") : localStorage.removeItem(AUTO); } catch {} }
+export const areaAuto = reactive({ on: stored(AUTO) === "1" });
+export function setAreaAuto(on) { areaAuto.on = !!on; keep(AUTO, on ? "1" : null); }
 export async function refreshArea({ force = false } = {}) {
   if (!areaAuto.on) return;
-  try { if (!force && Date.now() - Number(localStorage.getItem(AUTO_AT) ?? 0) < 4 * 3600_000) return; } catch {}
+  if (!force && Date.now() - Number(stored(AUTO_AT, 0)) < 4 * 3600_000) return;
   const d = await deviceArea(); // (an error goes to the caller: Settings says it; at start it's kept quiet)
   setArea({ lat: d.lat, lon: d.lon, name: d.approx ? "your internet connection's town" : "" });
-  try { localStorage.setItem(AUTO_AT, String(Date.now())); } catch {}
+  keep(AUTO_AT, String(Date.now()));
 }
 // asked once (the note under a map): set, or "not now"
-export const areaAsked = () => !!localStorage.getItem(ASKED) || !!area.v;
-export const areaNotNow = () => { try { localStorage.setItem(ASKED, "1"); } catch {} };
+export const areaAsked = () => !!stored(ASKED) || !!area.v;
+export const areaNotNow = () => keep(ASKED, "1");
 // The device's place: { lat, lon, approx? } (approx: only the internet connection's town), or an error with its words.
 // Android: the app's own CalendarWhere (Android's location service, after asking the person); the web page's
 // geolocation asks Android only for a network fix, which many phones don't give. A refusal says so (denied: true),

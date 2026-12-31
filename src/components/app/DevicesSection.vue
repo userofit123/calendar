@@ -8,6 +8,7 @@ import { reminderText } from "../../lib/calendar.js";
 import { ask } from "../../core/ask.js";
 import { toast } from "../../stores/notes.js";
 import { save } from "../../core/save.js";
+import { activeAgo } from "../../lib/when.js";
 import Icon from "../Icon.vue";
 
 // Settings > Devices: this device (its name, and starting with the computer in the desktop app), every device signed
@@ -25,16 +26,6 @@ const others = computed(() => list.value?.filter((d) => !d.me) ?? []);
 const ICON = (d) => (d.platform === "android" || d.platform === "ios" ? "phone" : "desks");
 const what = (d) => [d.kind === "app" ? `Calendar app${d.version ? " " + d.version : ""}` : d.browser || "A browser", SYSTEM[d.platform]].filter(Boolean).join(" · ");
 const nameOf = (d) => d.name ?? (d.kind === "app" ? "The Calendar app" : `${d.browser || "A browser"}${SYSTEM[d.platform] ? " on " + SYSTEM[d.platform] : ""}`);
-function ago(t) {
-  if (!t) return "";
-  const m = Math.round((Date.now() - t) / 60_000);
-  if (m < 5) return "Active now";
-  if (m < 60) return `Active ${m} minutes ago`;
-  const h = Math.round(m / 60);
-  if (h < 24) return `Active ${h === 1 ? "an hour" : h + " hours"} ago`;
-  const d = Math.round(h / 24);
-  return d < 2 ? "Active yesterday" : d < 30 ? `Active ${d} days ago` : `Active ${new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}`;
-}
 const reminders = (d) => {
   if (d.old) return "Not opened since devices were added";
   const n = d.notify ?? {};
@@ -109,7 +100,7 @@ async function installHere() { const e = window.__calendarInstall; if (!e) retur
             <Icon :name="ICON(d)" :size="18" class="dv-i" />
             <span class="dv-t"><b>{{ nameOf(d) }}<em v-if="d.me">This device</em></b>
               <small>{{ what(d) }}</small>
-              <small>{{ [d.me ? "" : ago(d.seen), reminders(d)].filter(Boolean).join(" · ") }}</small></span>
+              <small>{{ [d.me ? "" : activeAgo(d.seen), reminders(d)].filter(Boolean).join(" · ") }}</small></span>
             <button v-if="d.signOut" class="btn ghost sm" @click="signOut(d)">Sign out</button>
           </li>
         </ul>

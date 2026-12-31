@@ -589,7 +589,7 @@ html:not([dir=rtl]) .cal-panel > header.bare + .cp-show :is(h2, .pt-title) { pad
 .cp-field { display: grid; gap: 6px; font-size: var(--fs-small); font-weight: var(--fw-medium); color: var(--tx2); }
 .cp-field > .cp-hint, .cp-form label > .cp-hint { font-weight: var(--fw-regular); }
 .cp-chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
-.cp-chips li { display: inline-flex; align-items: center; gap: 2px; padding: 2px 2px 2px 10px; border-radius: var(--r-pill, 999px); background: var(--s1); color: var(--tx); font-weight: var(--fw-regular); font-size: var(--fs-small); overflow-wrap: anywhere; }
+.cp-chips li { display: inline-flex; align-items: center; gap: 2px; padding: 2px 2px 2px 10px; border-radius: 999px; background: var(--s1); color: var(--tx); font-weight: var(--fw-regular); font-size: var(--fs-small); overflow-wrap: anywhere; }
 .cp-chips .ib.xs { width: 22px; height: 22px; }
 .cp-add { justify-self: start; }
 .cp-colors { display: flex; flex-wrap: wrap; gap: 6px; }

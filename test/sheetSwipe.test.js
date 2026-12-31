@@ -6,15 +6,15 @@ import assert from "node:assert/strict";
 const store = {};
 globalThis.localStorage = { getItem: (k) => store[k] ?? null, setItem: (k, v) => (store[k] = v) };
 globalThis.matchMedia = () => ({ matches: true, addEventListener() {} });
-const realInterval = globalThis.setInterval;
-globalThis.setInterval = () => 0;
+const { setInterval: realInterval, setTimeout: realTimeout } = globalThis;
+globalThis.setInterval = globalThis.setTimeout = () => 0;
 globalThis.performance ??= { now: () => Date.now() };
 // anything else the theme touches as it starts (the page, its root's style) quietly takes it
 const nothing = new Proxy(function () {}, { get: (t, k) => (k === Symbol.toPrimitive ? () => "" : nothing), apply: () => nothing, set: () => true });
 globalThis.document = nothing; globalThis.window = nothing;
 const { theme } = await import("../src/core/theme.js");
 const { useSheetSwipe, scrollerIn, atTop } = await import("../src/lib/sheetSwipe.js");
-globalThis.setInterval = realInterval;
+globalThis.setInterval = realInterval; globalThis.setTimeout = realTimeout;
 theme.motion = "off";
 
 const styles = new Map();

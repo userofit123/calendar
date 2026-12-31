@@ -1,8 +1,9 @@
 // The server's files, kept in this browser (localStorage) instead of on a disk.
+import { keptJson, keep } from "../../lib/storage.js";
+
 const KEY = "calendar-demo:files";
-let files = {};
-try { files = JSON.parse(localStorage.getItem(KEY) || "{}") ?? {}; } catch {}
-const save = () => { try { localStorage.setItem(KEY, JSON.stringify(files)); } catch {} };
+const files = keptJson(KEY, {});
+const save = () => keep(KEY, JSON.stringify(files));
 const missing = (p) => Object.assign(new Error(`ENOENT: ${p}`), { code: "ENOENT" });
 
 export function readFileSync(p) { if (!(p in files)) throw missing(p); return files[p]; }

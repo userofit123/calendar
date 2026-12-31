@@ -45,7 +45,6 @@ export async function changeTask(from, id, body) {
   return r;
 }
 
-export const dayText = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 export function dayAt(v) { const [y, m, d] = String(v ?? "").split("-").map(Number); return y ? new Date(y, m - 1, d).getTime() : null; }
 export function dayWords(v, empty = "No due date") {
   const at = dayAt(v);

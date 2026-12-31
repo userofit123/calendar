@@ -22,6 +22,7 @@ import SettingsPage from "./components/app/SettingsPage.vue";
 import Toasts from "./components/app/Toasts.vue";
 import WindowButtons from "./components/app/WindowButtons.vue";
 import { desktopApp } from "./core/desktopApp.js";
+import { kept, keep } from "./lib/storage.js";
 
 // The whole app: the calendar, full screen. Before it: where the calendar is kept (the apps' first start) and the
 // sign-in. Over it: Settings, the "are you sure?" window and the pop-ups.
@@ -29,8 +30,8 @@ const gated = () => session.status === "out" || session.status === "setup";
 
 // The view on show (month, week, day, list), kept on this device.
 const VIEW = "calendar:view";
-const win = reactive({ cview: localStorage.getItem(VIEW) || "month" });
-watch(() => win.cview, (v) => localStorage.setItem(VIEW, v));
+const win = reactive({ cview: kept(VIEW) || "month" });
+watch(() => win.cview, (v) => keep(VIEW, v));
 
 // Settings: null when shut, else the tab to open on ("" = where it was last left).
 const settings = ref(null);

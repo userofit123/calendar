@@ -1,3 +1,4 @@
+import { kept, keep } from "./storage.js";
 // Dates for the calendar: weeks, days, and where each event sits.
 // Events come from the server (/api/calendar/events). Timed events have `at` and `end` (ms); whole-day events also
 // carry `day` and `endDay` ("YYYY-MM-DD", the end not included), which mean the same date wherever you are.
@@ -151,16 +152,16 @@ export const autoWeekStart = (() => {
 // ...or as chosen in Settings > Appearance ("auto", or "0" Sunday, "1" Monday, "6" Saturday), on this device. The
 // whole calendar is drawn from it, so a new choice starts the app again.
 const WEEK_START = "calendar:week-start";
-export const weekStartChoice = (() => { try { return globalThis.localStorage?.getItem(WEEK_START) ?? "auto"; } catch { return "auto"; } })();
+export const weekStartChoice = kept(WEEK_START, "auto");
 export const weekStart = ["0", "1", "6"].includes(weekStartChoice) ? Number(weekStartChoice) : autoWeekStart;
 // The time's form: as the device's language has it ("auto"), or "24" (14:30) or "12" (2:30 PM), chosen in Settings >
 // Appearance for the whole account (core/clock.js keeps every device to it). hourOpts: what a time's format adds.
 const CLOCK = "calendar:clock";
-export const clockChoice = (() => { try { return globalThis.localStorage?.getItem(CLOCK) ?? "auto"; } catch { return "auto"; } })();
+export const clockChoice = kept(CLOCK, "auto");
 export const hourOpts = clockChoice === "24" ? { hourCycle: "h23" } : clockChoice === "12" ? { hour12: true } : {};
-export function keepClock(v) { try { if (!v || v === "auto") localStorage.removeItem(CLOCK); else localStorage.setItem(CLOCK, v); } catch {} }
+export function keepClock(v) { keep(CLOCK, v === "auto" ? null : v); }
 export function setWeekStart(v) {
-  try { if (v === "auto") localStorage.removeItem(WEEK_START); else localStorage.setItem(WEEK_START, String(v)); } catch {}
+  keep(WEEK_START, v === "auto" ? null : String(v));
   location.reload();
 }
 export const startOfWeek = (t) => { const d = new Date(startOfDay(t)); return addDays(d.getTime(), -((d.getDay() - weekStart + 7) % 7)); };

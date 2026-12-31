@@ -41,6 +41,7 @@ looks: [DESIGN.md](DESIGN.md). Running it while you work: [docs/development.md](
 - **A computer and a phone, light and dark, left to right and right to left**: check each one. Use logical properties
   (`inline-start`, `inline-end`).
 - **Everything that opens closes with Escape and the phone's Back**: register it with `useBack` (`src/core/back.js`).
+- What a device keeps goes through `src/lib/storage.js`; the time now is `clockNow` (`src/core/today.js`).
 - Reuse the shared parts before adding one: `ask()`, `data-tip`, `.glass-pop`, `.seg`, `.btn`, `.ib`, `FieldPop`.
 - Plain, short wording in the app. Comments say why.
 - Logic and bug fixes get a test in `test/`; a rule about the screen gets a check in `e2e/smoke.cjs`.

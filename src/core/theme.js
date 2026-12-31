@@ -2,6 +2,8 @@
 // applyTheme() puts them on <html> as CSS variables and data-* attributes.
 import { reactive, ref, watch } from "vue";
 import { apiWithKey } from "./server.js";
+import { clockNow } from "./today.js";
+import { keptJson, keep } from "../lib/storage.js";
 
 // Each colour set: [accent, accent container, on container, background, second accent, on accent], for Light and Dark.
 export const ATM = 
@@ -54,15 +56,12 @@ export function motionLevel() {
 }
 export const PARTS = [["morning", "Morning", 5], ["day", "Day", 11], ["evening", "Evening", 17], ["night", "Night", 21]];
 
-let saved = {};
-try { saved = JSON.parse(localStorage.getItem(KEY)) ?? {}; } catch {}
-export const theme = reactive({ ...DEF, ...saved });
+export const theme = reactive({ ...DEF, ...keptJson(KEY) });
 
-// The time, a minute at a time: for night mode on a schedule and the wallpaper of each part of the day.
-export const clock = ref(new Date());
-setInterval(() => (clock.value = new Date()), 60_000);
+// The time now (core/today.js): for night mode on a schedule and the wallpaper of each part of the day.
+const clock = () => new Date(clockNow.value);
 const minutes = (hm) => { const [h, m] = String(hm).split(":").map(Number); return (h || 0) * 60 + (m || 0); };
-export function partOfDay(d = clock.value) {
+export function partOfDay(d = clock()) {
   const h = d.getHours();
   return [...PARTS].reverse().find(([, , from]) => h >= from)?.[0] ?? "night";
 }
@@ -80,7 +79,7 @@ const deviceDark = ref(mq.matches);
 mq.addEventListener("change", (e) => (deviceDark.value = e.matches));
 export function isDark() {
   if (theme.mode === "schedule") {
-    const n = clock.value.getHours() * 60 + clock.value.getMinutes(), a = minutes(theme.darkFrom), b = minutes(theme.darkTo);
+    const d = clock(), n = d.getHours() * 60 + d.getMinutes(), a = minutes(theme.darkFrom), b = minutes(theme.darkTo);
     return a > b ? n >= a || n < b : n >= a && n < b; // across midnight, or within one day
   }
   return theme.mode === "dark" || (theme.mode === "auto" && deviceDark.value);
@@ -149,7 +148,7 @@ function applyTheme() {
   };
   for (const [p, v] of Object.entries(vars)) r.setProperty(p, v);
   paintBars(bg, d);
-  localStorage.setItem(KEY, JSON.stringify(theme));
+  keep(KEY, JSON.stringify(theme));
 }
 
 // The new look fades in where the browser can (a view transition).

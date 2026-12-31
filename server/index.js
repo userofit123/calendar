@@ -67,14 +67,7 @@ function broadcast(type, data, user = null) {
 setInterval(() => { for (const res of listeners) res.write(": still here\n\n"); }, 25_000);
 
 // Priore keys typed once for a calendar, kept to be picked again for another one (prioreKeys.js).
-const prioreKeys = createPrioreKeys(DATA, {
-  collect: (u) => calendar.prioreSources(u),
-  usedBy: (u) => {
-    const m = new Map();
-    for (const c of calendar.prioreSources(u)) { const id = prioreKeys.idOf(c.url, c.key); m.set(id, [...(m.get(id) ?? []), { calendar: c.name }]); }
-    return m;
-  },
-});
+const prioreKeys = createPrioreKeys(DATA, { inUse: (u) => calendar.prioreSources(u) });
 // An event or a Priore task changed: the person's open pages hear it ("calendar" or "priore") and ask again.
 const calendar = createCalendar(DATA, { containers: () => dockerGet("/containers/json"), changed: (u, what) => broadcast(what, {}, u), keys: prioreKeys,
   isAdmin: (u) => auth.list().some((x) => x.id === u && x.admin) });

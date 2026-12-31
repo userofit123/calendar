@@ -4,17 +4,19 @@
 // own day and hour sums, and every date shown, follow it without each knowing. Moments themselves (Date.now(), a
 // date's getTime(), what the server sends and gets) stay the same: only how a moment reads as a day and an hour
 // changes. A new choice starts the app again.
+import { kept, keep } from "../lib/storage.js";
+
 const KEY = "calendar:zone";
 const RealDTF = Intl.DateTimeFormat;
 const deviceZone = (() => { try { return new RealDTF().resolvedOptions().timeZone || "UTC"; } catch { return "UTC"; } })();
 
-export const zoneChoice = (() => { try { return globalThis.localStorage?.getItem(KEY) || "auto"; } catch { return "auto"; } })();
+export const zoneChoice = kept(KEY) || "auto";
 export const zoneOk = (z) => { try { new RealDTF("en", { timeZone: z }); return true; } catch { return false; } };
 export const deviceTimeZone = deviceZone;
 // the zone the app shows
 export const appZone = zoneChoice !== "auto" && zoneOk(zoneChoice) ? zoneChoice : deviceZone;
 export function setZone(v) {
-  try { if (!v || v === "auto") localStorage.removeItem(KEY); else localStorage.setItem(KEY, v); } catch {}
+  keep(KEY, v === "auto" ? null : v);
   location.reload();
 }
 

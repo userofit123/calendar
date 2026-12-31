@@ -1,8 +1,8 @@
 <script setup>
 import { computed, nextTick, ref } from "vue";
 import Icon from "../Icon.vue";
-import { dayWords, dayAt, dayText } from "../../lib/priore.js";
-import { addDays, addMonths, monthDays, startOfDay, startOfWeek, weekStart } from "../../lib/calendar.js";
+import { dayWords, dayAt } from "../../lib/priore.js";
+import { addDays, addMonths, dayKey, monthDays, startOfDay, startOfWeek, weekStart } from "../../lib/calendar.js";
 import { useBack } from "../../core/back.js";
 import { keepTab, useFocusBack } from "../../core/focus.js";
 import { usePlace } from "../../core/popPlace.js";
@@ -45,7 +45,7 @@ const PRESETS = computed(() => {
     { label: "Next week", at: nextWeek },
     { label: "In 7 days", at: addDays(t, 7) },
     { label: "In 30 days", at: addDays(t, 30) },
-  ].map((p) => ({ ...p, v: dayText(new Date(p.at)), hint: new Date(p.at).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" }) }));
+  ].map((p) => ({ ...p, v: dayKey(p.at), hint: new Date(p.at).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" }) }));
 });
 const title = computed(() => new Date(month.value).toLocaleDateString(undefined, { month: "long", year: "numeric" }));
 const days = computed(() => monthDays(month.value));
@@ -94,7 +94,7 @@ function keys(e) {
           <button v-for="d in days.slice(w * 7 - 7, w * 7)" :key="d" type="button" class="pdp-day" role="gridcell"
                   :class="{ out: !inMonth(d), today: d === today(), on: d === chosen, past: d < today(), focus: d === startOfDay(focusDay) }"
                   :tabindex="d === startOfDay(focusDay) ? 0 : -1" :aria-label="dayLabel(d)" :aria-selected="d === chosen"
-                  @click="pick(dayText(new Date(d)))">{{ new Date(d).getDate() }}</button>
+                  @click="pick(dayKey(d))">{{ new Date(d).getDate() }}</button>
           </div>
         </div>
       </div>
@@ -134,8 +134,8 @@ html.kbd .pd:has(.pd-b:focus-visible) { box-shadow: inset 0 0 0 2px var(--acc); 
   font-size: var(--fs-small); font-variant-numeric: tabular-nums; color: var(--tx); transition: background-color var(--d-hover) ease; }
 .pdp-day.past { color: var(--tx2); }
 .pdp-day.out { color: var(--tx3); }
-.pdp-day.today { color: var(--acc); font-weight: var(--fw-semibold, 600); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--acc) 55%, transparent); }
-.pdp-day.on { background: var(--acc); color: var(--on); font-weight: var(--fw-semibold, 600); box-shadow: none; }
+.pdp-day.today { color: var(--acc); font-weight: var(--fw-medium); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--acc) 55%, transparent); }
+.pdp-day.on { background: var(--acc); color: var(--on); font-weight: var(--fw-medium); box-shadow: none; }
 @media (hover: hover) and (pointer: fine) {
   .pdp-chip:not(.on):hover, .pdp-nav:hover { background: var(--hover); color: var(--tx); }
   .pdp-day:not(.on):hover { background: var(--hover); }

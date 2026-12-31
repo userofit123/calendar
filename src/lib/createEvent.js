@@ -2,6 +2,7 @@ import { markRaw, shallowRef, watch } from "vue";
 import { call, noAnswer, session } from "../core/server.js";
 import { dismissToast, notes, toast } from "../stores/notes.js";
 import { addDays, fromKey } from "./calendar.js";
+import { kept } from "./storage.js";
 
 // A change of an event, sent to its calendar. (twice: saved, but a move or split that failed before may have left a copy)
 export async function sendChange(body) {
@@ -45,7 +46,7 @@ export function eventMaker() {
 // draft: { mode, ev, f... }, all the form needs. e, why: it was closed while being saved, and that failed.
 export const unfinished = shallowRef(null);
 let drafts = 0, offered = [], held = [], heldNote = 0;
-const person = () => localStorage.getItem("calendar:user"); // (who used this device last: core/session.js)
+const person = () => kept("calendar:user"); // (who used this device last: core/session.js)
 export function notSaved(draft, e, why) {
   const it = { draft: markRaw({ ...draft, id: ++drafts }), e, why, who: person() };
   if (signedOut()) hold([it]); else offer(it);

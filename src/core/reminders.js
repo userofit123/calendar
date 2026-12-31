@@ -2,6 +2,7 @@ import { reactive } from "vue";
 import { call, session, serverBase, token, noServer, deviceId } from "./server.js";
 import { toast } from "../stores/notes.js";
 import { saver } from "./save.js";
+import { kept, keptJson, keep } from "../lib/storage.js";
 
 // Reminders on this device. The server works out when each one goes off (server/reminders.js); how it reaches this
 // device depends on where Calendar runs:
@@ -33,7 +34,7 @@ export function how() {
 
 export const remind = reactive({
   settings: null, // { timed: [min], allDay: [min], off: [calendar ids], tz, pushKey }
-  on: localStorage.getItem(ON) === "on",
+  on: kept(ON) === "on",
   how: "inpage",
   perm: "default", // the system's permission: granted, denied, default (not asked yet)
   exact: true, // Android: exact alarms allowed
@@ -97,7 +98,7 @@ export async function turnOn() {
     if (remind.how === "push") await subscribe();
     if (remind.settings && remind.settings.tz !== tz()) await saveSettings({ tz: tz() });
     remind.on = true;
-    localStorage.setItem(ON, "on");
+    keep(ON, "on");
     await sync();
   } catch { remind.error = "failed"; }
   finally { remind.busy = false; }
@@ -107,7 +108,7 @@ export async function turnOff() {
   try {
     if (remind.how === "push") await unsubscribe();
     remind.on = false;
-    localStorage.setItem(ON, "off");
+    keep(ON, "off");
     clearTimers();
     if (remind.how === "android") await plugin().setup({ on: false });
   } finally { remind.busy = false; }
@@ -126,8 +127,8 @@ export async function test() {
 // ---- Showing them while Calendar is open ----
 let timers = [];
 const clearTimers = () => { timers.forEach(clearTimeout); timers = []; };
-const fired = () => { try { return JSON.parse(localStorage.getItem(FIRED)) ?? []; } catch { return []; } };
-function markFired(id) { localStorage.setItem(FIRED, JSON.stringify([id, ...fired().filter((x) => x !== id)].slice(0, 300))); }
+const fired = () => keptJson(FIRED, []);
+function markFired(id) { keep(FIRED, JSON.stringify([id, ...fired().filter((x) => x !== id)].slice(0, 300))); }
 
 async function show(r) {
   const tag = "reminder-" + r.id;

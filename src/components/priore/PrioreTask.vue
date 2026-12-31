@@ -1,11 +1,11 @@
 <script setup>
 import { computed, ref, watch } from "vue";
 import { call, whyNot } from "../../core/server.js";
-import { statusOptions, priorityOptions, doneStatus, PRIORITIES, changeTask, dayText, dayAt } from "../../lib/priore.js";
+import { statusOptions, priorityOptions, doneStatus, PRIORITIES, changeTask, dayAt } from "../../lib/priore.js";
 import PrioreMenu from "./PrioreMenu.vue";
 import PrioreDue from "./PrioreDue.vue";
 import { ago } from "../../lib/when.js";
-import { hourOpts, problemText } from "../../lib/calendar.js";
+import { dayKey, hourOpts, problemText } from "../../lib/calendar.js";
 import { leadsOut } from "../../lib/noteText.js";
 import Icon from "../Icon.vue";
 
@@ -75,7 +75,7 @@ async function markDone() {
   else editErr.value = "This list has no status that completes a task.";
   finishing.value = false;
 }
-const dueValue = computed(() => (t.value?.due != null ? dayText(new Date(t.value.due)) : ""));
+const dueValue = computed(() => (t.value?.due != null ? dayKey(t.value.due) : ""));
 const setDue = (v) => v !== dueValue.value && patch({ due: dayAt(v) }, { due: dayAt(v) });
 
 const editing = ref(false);
@@ -150,7 +150,7 @@ const doneWhen = (t) => new Date(t).toLocaleString(undefined, { weekday: "short"
       </header>
 
       <div v-if="!t && !err" class="w-loading pt-wait" aria-label="Loading"><i class="sk" /><i class="sk short" /><i class="sk" /></div>
-      <p v-if="err" class="srv-err" role="alert">{{ err }} <button v-if="!stuck" class="btn ghost sm" @click="load()">Try again</button></p>
+      <p v-if="err" class="srv-err err-row" role="alert"><span>{{ err }}</span><button v-if="!stuck" class="btn ghost sm" @click="load()">Try again</button></p>
 
       <template v-if="t">
         <dl class="pt-props">

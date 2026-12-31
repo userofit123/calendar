@@ -12,6 +12,7 @@ import { useSheetSwipe } from "../../lib/sheetSwipe.js";
 import { weekReview, weekKey, reviewDay, FREE_FROM, FREE_TO } from "../../lib/weekReview.js";
 import { weekReviewOn, dimmed, withDone, doneParam } from "../../core/viewPrefs.js";
 import { addDays, startOfDay, startOfWeek, weekStart, eventsOn, span, timeOf, timeOn, colorOf, sameDay, clockText } from "../../lib/calendar.js";
+import { kept, keep } from "../../lib/storage.js";
 
 // A week at a glance, in a popup in the middle of the screen (a full-screen sheet on a phone): how many events, the
 // busiest day, overlaps and free time, then each day's events, overlaps marked; each event opens. The arrows go to the
@@ -60,14 +61,14 @@ function close() { open.value = false; seen(); }
 // a drag down closes it, as the other sheets do (R): from its top bar at any time, or anywhere while its list is at
 // its top (a list scrolled down scrolls back up first)
 const swipe = useSheetSwipe(() => box.value, close, { handle: ".wr-top", handOff: true });
-function seen() { localStorage.setItem(SEEN, weekKey(startOfWeek(Date.now()))); }
+function seen() { keep(SEEN, weekKey(startOfWeek(Date.now()))); }
 function step(by) { start.value = addDays(start.value, by * 7); r.value = null; events.value = null; load(); }
 useBack(() => open.value, close);
 useFocusBack(box, open);
 
 // the first day's note: this week's review, once (the week starting as Settings says, R)
 onMounted(async () => {
-  if (!weekReviewOn.value || !reviewDay(Date.now(), weekStart) || localStorage.getItem(SEEN) === weekKey(startOfWeek(Date.now()))) return;
+  if (!weekReviewOn.value || !reviewDay(Date.now(), weekStart) || kept(SEEN) === weekKey(startOfWeek(Date.now()))) return;
   if (await load()) nudge.value = true;
 });
 const fromMenu = () => show();
@@ -181,11 +182,11 @@ html.frameless .wr-scrim { padding-top: 56px; }
 .wr-stats > div { display: grid; gap: 2px; padding: 10px 12px; border-radius: var(--r-md); background: var(--fill); }
 .wr-stats b { font-size: 20px; font-weight: var(--fw-medium); color: var(--tx); font-variant-numeric: tabular-nums; }
 .wr-stats span { color: var(--tx2); font-size: var(--fs-small); }
-.wr-stats > .bad b { color: var(--bad, #d14a3a); }
+.wr-stats > .bad b { color: var(--down-fg); }
 .wr-day { display: grid; gap: 2px; }
 .wr-day h3 { display: flex; align-items: baseline; gap: 6px; margin: 0 0 4px; font-size: var(--fs-small); font-weight: var(--fw-medium); color: var(--tx2); }
 .wr-day h3 span { color: var(--tx); }
-.wr-day h3 em { font-style: normal; padding: 1px 8px; border-radius: 99px; background: var(--acc); color: var(--on-acc, #fff); font-size: var(--fs-label); }
+.wr-day h3 em { font-style: normal; padding: 1px 8px; border-radius: 99px; background: var(--acc); color: var(--on); font-size: var(--fs-label); }
 .wr-day.past { opacity: .62; }
 .wr-free { margin: 0; padding: 4px 10px; color: var(--tx2); font-size: var(--fs-small); }
 .wr-ev { all: unset; box-sizing: border-box; position: relative; display: grid; grid-template-columns: 150px 1fr; gap: 12px; align-items: baseline; padding: 6px 10px 6px 16px;
@@ -198,8 +199,8 @@ html.frameless .wr-scrim { padding-top: 56px; }
 .wr-when { color: var(--tx2); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .wr-what { min-width: 0; display: grid; }
 .wr-what b { font-weight: var(--fw-medium); color: var(--tx); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.wr-what small { color: var(--bad, #d14a3a); font-size: var(--fs-label); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.wr-ev.clash { background: color-mix(in srgb, var(--bad, #d14a3a) 9%, transparent); }
+.wr-what small { color: var(--down-fg); font-size: var(--fs-label); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wr-ev.clash { background: color-mix(in srgb, var(--down) 9%, transparent); }
 .wr-foot { display: flex; justify-content: flex-end; padding: 8px 12px; border-block-start: 1px solid var(--ol); }
 /* a phone: the whole screen */
 html.phone .wr-scrim { padding: 0; place-items: stretch; }

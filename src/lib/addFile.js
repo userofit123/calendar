@@ -13,7 +13,7 @@ export function fileAdder() {
     }
     const under = "It's under Uploaded files, with its own switch.", key = `${ics.length} ${name}`, before = tried.get(key);
     if (before) {
-      // (exactly as server/calendar.js names it: cut first, never through the middle of a character)
+      // (exactly as server/calendarFeed.js names it: cut first, never through the middle of a character)
       const plain = name.slice(0, 60).replace(/[\uD800-\uDBFF]$/, "").replace(/\.(ics|ical|ifb|icalendar)$/i, "").trim() || "Uploaded events";
       const made = (await call("calendar/sources")).sources.find((s) => s.kind === "upload" && s.name === plain && !before.includes(s.id));
       tried.delete(key);

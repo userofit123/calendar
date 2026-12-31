@@ -1,5 +1,6 @@
 import { reactive } from "vue";
 import { ACCOUNT_KEYS, refusedText } from "./session.js";
+import { keptJson } from "../lib/storage.js";
 import { serverAddress, startState, baseFor, addServerTo, removeFrom, blockedMixed } from "./serverList.js";
 
 // Accounts, in the apps (desktop and Android): the app can hold several side by side and switch between them.
@@ -22,7 +23,6 @@ export const inApp = !!(host?.desktop || host?.android);
 export const thisDevice = host?.android ? "This phone" : "This computer";
 const localServer = host?.local ?? null;
 const newId = () => crypto.randomUUID();
-const read = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
 
 // chosen: the person has said where this app points (this device or a server), on the first start's
 // "Where should Calendar run?" screen (auth/ChooseWhere.vue) or by adding a server.
@@ -36,12 +36,12 @@ function stash(id) {
   if (id) localStorage.setItem(stashKey(id), JSON.stringify(kept));
 }
 function unstash(id) {
-  for (const [k, v] of Object.entries(read(stashKey(id)) ?? {})) if (ACCOUNT_KEYS.includes(k)) localStorage.setItem(k, v);
+  for (const [k, v] of Object.entries(keptJson(stashKey(id), {}))) if (ACCOUNT_KEYS.includes(k)) localStorage.setItem(k, v);
   localStorage.removeItem(stashKey(id));
 }
 
 if (host !== undefined) {
-  const saved = read(LIST);
+  const saved = keptJson(LIST);
   Object.assign(accounts, startState({ saved, before: inApp ? localStorage.getItem("calendar:server") : null, inApp, newId, deviceName: thisDevice }));
   const was = saved?.active; // whose things are in the usual places now
   const want = localStorage.getItem(SWITCH);

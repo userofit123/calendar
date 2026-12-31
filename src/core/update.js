@@ -9,6 +9,7 @@ import { guard } from "../phone/net.js";
 // and the desktop and Android apps say so once per new version.
 import { newerVersion, updateStep } from "../lib/updateStep.js";
 import { reloadNew } from "./stale.js";
+import { keptJson, keep } from "../lib/storage.js";
 
 export const update = reactive({ app: import.meta.env.VITE_APP_VERSION ?? "", server: "", latest: "", url: "", error: null, token: false, canSetToken: false, busy: false });
 const isApp = () => !!(window.calendarApp?.desktop || window.calendarApp?.android);
@@ -49,8 +50,8 @@ export const self = reactive({ can: false, state: "", pct: -1, version: "", erro
 // The apps' own choices (Settings > About): look for a newer version by themselves, and download it by themselves.
 const AUTO = "calendar:update-auto";
 // check, download: by themselves; data: also on mobile data (off: only on Wi-Fi or another connection that isn't metered)
-export const auto = reactive({ check: true, download: true, data: false, ...(() => { try { return JSON.parse(localStorage.getItem(AUTO)) ?? {}; } catch { return {}; } })() });
-export function setAuto(k, v) { auto[k] = !!v; localStorage.setItem(AUTO, JSON.stringify({ check: auto.check, download: auto.download, data: auto.data })); if ((k === "check" || k === "data") && v) lookForUpdate(); }
+export const auto = reactive({ check: true, download: true, data: false, ...keptJson(AUTO) });
+export function setAuto(k, v) { auto[k] = !!v; keep(AUTO, JSON.stringify({ check: auto.check, download: auto.download, data: auto.data })); if ((k === "check" || k === "data") && v) lookForUpdate(); }
 // On mobile data (a metered connection) now? Android says; elsewhere the browser engine may (a phone's hotspot often
 // isn't told apart): when nothing says so, it counts as Wi-Fi.
 export async function onMobileData() {

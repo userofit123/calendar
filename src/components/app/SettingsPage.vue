@@ -13,6 +13,7 @@ import DevicesSection from "./DevicesSection.vue";
 import AboutSection from "./AboutSection.vue";
 import NotificationsSection from "./NotificationsSection.vue";
 import BackupSection from "./BackupSection.vue";
+import { kept, keep } from "../../lib/storage.js";
 
 // One place for every setting, in pages: the calendars, this device's notifications, how it looks, the devices, the
 // account, backups, and about Calendar. Each page's sections are listed under it in the side, to go straight to one.
@@ -32,11 +33,11 @@ const TABS = [
 ];
 const OLD = { device: "about" }; // (a page that was renamed: where it went)
 const KEY = "calendar.settingsTab";
-const asked = OLD[props.tab] ?? props.tab, kept = localStorage.getItem(KEY), start = TABS.some((t) => t.id === asked) ? asked : OLD[kept] ?? kept;
+const asked = OLD[props.tab] ?? props.tab, last = kept(KEY), start = TABS.some((t) => t.id === asked) ? asked : OLD[last] ?? last;
 // eslint-disable-next-line vue/no-dupe-keys -- the prop says where it opens, this where it is now
 const tab = ref(TABS.some((t) => t.id === start) ? start : "calendars");
 const current = computed(() => TABS.find((t) => t.id === tab.value));
-function pick(id) { if (tab.value !== id) part.value = ""; tab.value = id; localStorage.setItem(KEY, id); nextTick(() => body.value?.scrollTo({ top: 0 })); }
+function pick(id) { if (tab.value !== id) part.value = ""; tab.value = id; keep(KEY, id); nextTick(() => body.value?.scrollTo({ top: 0 })); }
 // A section under a page: that page, scrolled to the section (its heading at the top), once the page has drawn it.
 const part = ref("");
 const headOf = (label) => [...(body.value?.querySelectorAll("h3:not(.set-pane-t)") ?? [])].find((h) => h.textContent.trim() === label);

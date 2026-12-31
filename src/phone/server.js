@@ -20,14 +20,7 @@ let routes = null, ready = null;
 const start = () => (ready ??= load().then(make).catch((e) => { ready = null; throw e; }));
 function make() {
   fs.mkdirSync(DATA);
-  const prioreKeys = createPrioreKeys(DATA, {
-    collect: (u) => calendar.prioreSources(u),
-    usedBy: (u) => {
-      const m = new Map();
-      for (const c of calendar.prioreSources(u)) { const id = prioreKeys.idOf(c.url, c.key); m.set(id, [...(m.get(id) ?? []), { calendar: c.name }]); }
-      return m;
-    },
-  });
+  const prioreKeys = createPrioreKeys(DATA, { inUse: (u) => calendar.prioreSources(u) });
   const calendar = createCalendar(DATA, { hostName: "", containers: async () => [], changed: (u, what) => listeners.forEach((f) => f(what)),
     keys: prioreKeys, isAdmin: () => true });
   const reminders = createReminders(DATA, { calendar });

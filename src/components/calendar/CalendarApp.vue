@@ -36,6 +36,7 @@ import { useBack, useBackTrail } from "../../core/back.js";
 import { giveFocus, keepTab, useFocusBack } from "../../core/focus.js";
 import { animate, movePx, moves, motionMs, EASE } from "../../core/motion.js";
 import { periodName, yearOf, noPlaceText, timeOn, timesOn, hourOpts, addDays, addMonths, startOfDay, startOfWeek, monthDays, dayMap, layoutDay, isLong, span, timeOf, colorOf, sameDay, dayKey, minutesOf, problemText, failedText, searchEvents, byPlace, rangePieces, joinPieces, dayOfSpan, openAt } from "../../lib/calendar.js";
+import { kept, keptJson, keep } from "../../lib/storage.js";
 
 // The Calendar app: every calendar the person has (server, holidays, links, Priore tasks, other apps) in one place,
 // as a month, a week, a day or a list of what's coming. CalDAV calendars can be written to.
@@ -225,7 +226,7 @@ function fromCache(from, to) {
   if (pos < to) return null;
   return joinPieces(parts.map((c) => c.events)).filter((e) => { const x = span(e); return x.s < to && x.e > from; });
 }
-function keep(from, to, evs) {
+function keepDays(from, to, evs) {
   for (let i = cache.length - 1; i >= 0; i--) if (cache[i].from >= from && cache[i].to <= to) cache.splice(i, 1); // (what this one covers)
   cache.push({ from, to, events: evs });
   const [a, b] = wanted.value;
@@ -244,7 +245,7 @@ function prefetch(from, to) {
       if (n !== ahead || fromCache(a, b)) continue;
       try {
         const rs = await Promise.all(rangePieces(a, b).map(([x, y]) => call(`calendar/events?from=${x}&to=${y}&tz=${tz}${doneParam()}&wait=700`)));
-        if (n === ahead && !rs.some((r) => r.pending?.length)) keep(a, b, joinPieces(rs.map((r) => r.events)));
+        if (n === ahead && !rs.some((r) => r.pending?.length)) keepDays(a, b, joinPieces(rs.map((r) => r.events)));
       } catch { return; }
     }
   }, { timeout: 2000 });
@@ -254,7 +255,7 @@ function prefetch(from, to) {
 // when its server can't be reached (no internet, the server off). Saved again whenever the server answers, at most
 // every 10 minutes. While it is all there is, the calendar says so and when it was saved; nothing can be changed.
 const SAVED = "calendar:offline";
-const savedCopy = ref((() => { try { return JSON.parse(localStorage.getItem(SAVED) ?? "null"); } catch { return null; } })());
+const savedCopy = ref(keptJson(SAVED));
 const offline = ref(false); // what is on screen came from the saved copy
 const savedWindow = () => { const t = new Date(today.value); return [new Date(t.getFullYear(), t.getMonth() - 1, 1).getTime(), new Date(t.getFullYear(), t.getMonth() + 2, 1).getTime()]; };
 let savedTry = 0;
@@ -319,7 +320,7 @@ async function loadNow(fresh) {
       put(failed, rs.length > 1 ? [...new Map(rs.flatMap((x) => x.failed ?? []).map((f) => [f.id, f])).values()] : r.failed);
       put(sources, r.sources); if (r.off && !offBusy) put(off, r.off); put(pending, [...new Set(rs.flatMap((x) => x.pending ?? []))]); state.value = "ok";
       offline.value = false; misses = 0; clearTimeout(retryT);
-      if (!pending.value.length) { keep(from, to, events.value); prefetch(from, to); (window.requestIdleCallback ? requestIdleCallback(() => saveCopy(), { timeout: 3000 }) : setTimeout(saveCopy, 500)); break; }
+      if (!pending.value.length) { keepDays(from, to, events.value); prefetch(from, to); (window.requestIdleCallback ? requestIdleCallback(() => saveCopy(), { timeout: 3000 }) : setTimeout(saveCopy, 500)); break; }
     } catch (e) {
       if (n !== asked) return false;
       useSaved(from, to);
@@ -1309,11 +1310,11 @@ useBackTrail(() => `${win.cview}|${+range.value[0]}`, () => ({ view: win.cview, 
 // Calendar keeps its own: the app's window (a new window starts as the app was last left, on this device), and each
 // whole-calendar widget (kept with the widget). The same button opens it over the view on a narrow window.
 const SIDE = "calendar:cal-side";
-win.cside ??= localStorage.getItem(SIDE) !== "0";
+win.cside ??= kept(SIDE) !== "0";
 // On a phone held sideways it starts shut, each time, so the calendar has the width; how it was left upright is kept.
 const lowSide = ref(false);
 watch(low, () => (lowSide.value = false));
-const sideShown = computed({ get: () => (low.value ? lowSide.value : !!win.cside), set: (v) => { if (low.value) { lowSide.value = v; return; } win.cside = v; localStorage.setItem(SIDE, v ? "1" : "0"); } });
+const sideShown = computed({ get: () => (low.value ? lowSide.value : !!win.cside), set: (v) => { if (low.value) { lowSide.value = v; return; } win.cside = v; keep(SIDE, v ? "1" : "0"); } });
 const narrow = ref(false);
 // a month too narrow to show its events' names (the same width as MonthGrid's thin bars, calendar.css)
 let viewRo;
