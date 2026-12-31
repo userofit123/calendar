@@ -1073,6 +1073,7 @@ authorization of the copyright holder.
 ========================================
 - AndroidX (The Android Open Source Project)
 - Kotlin standard library (JetBrains s.r.o. and Kotlin contributors)
+- Kotlin coroutines (JetBrains s.r.o. and contributors)
 - OkHttp and Okio (Square, Inc.)
 - Apache Cordova (Copyright 2015-2020 The Apache Software Foundation. This product includes software developed at The Apache Software Foundation, http://www.apache.org/)
 ========================================
@@ -1278,3 +1279,9 @@ Apache License
    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
    See the License for the specific language governing permissions and
    limitations under the License.
+
+========================================
+- Public Suffix List, as part of OkHttp
+========================================
+
+The Public Suffix List, https://publicsuffix.org/list/public_suffix_list.dat, is subject to the terms of the Mozilla Public License, v. 2.0: https://mozilla.org/MPL/2.0/

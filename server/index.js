@@ -267,10 +267,11 @@ async function stop() {
   if (stopping) return;
   stopping = true;
   setTimeout(() => process.exit(0), 8000);
-  reminders.stop();
+  const looked = reminders.stop(); // (the reminders being sent are waited for too)
   server.close();
   for (const res of listeners) res.end();
   while (working.size) await Promise.all(working);
+  await looked;
   // what was answered just now still has to leave
   server.closeIdleConnections();
   setTimeout(() => process.exit(0), 200);

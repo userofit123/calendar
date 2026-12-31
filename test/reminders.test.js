@@ -238,6 +238,29 @@ test("reminders: Calendar opened during the minute's look: the reminder still co
   assert.equal(sent.length, 1);
 });
 
+// Waits for something, for 3 seconds at most: a test that waited on would stall the whole run.
+const until = async (fn, what) => { for (let i = 0; i < 600; i++) { if (fn()) return; await new Promise((ok) => setTimeout(ok, 5)); } assert.fail(what); };
+
+test("reminders: stopping waits for the look that is running, so what was sent is noted", { timeout: 5000 }, async () => {
+  const at = Date.UTC(2027, 0, 5, 9), due = at - 10 * 60e3, dir = tmp();
+  const events = [{ uid: "a", src: "s1", title: "Dentist", at, end: at + 3600e3, rid: at, alarms: [10] }];
+  let accept = null, stopped = false;
+  const r = createReminders(dir, { calendar: { events: async () => ({ events }) }, fetcher: () => new Promise((ok) => (accept = ok)), look: 0 });
+  await r["POST /api/reminders/push"](Object.assign(Readable.from([JSON.stringify({ subscription: browser().sub })]), { headers: {}, user: { id: "me" } }), {}, null, () => {});
+  await r.tick(due - 30e3);
+  const look = r.tick(due + 5e3);
+  await until(() => accept, "the reminder is being sent");
+  const stopping = r.stop().then(() => (stopped = true));
+  await new Promise((ok) => setTimeout(ok, 20));
+  assert.equal(stopped, false, "not while the push service hasn't answered");
+  accept({ status: 201 });
+  await stopping;
+  const [sub] = JSON.parse(fs.readFileSync(path.join(dir, "reminders.json"), "utf8")).users.me.subs;
+  assert.deepEqual([Object.keys(sub.sent).length, Object.keys(sub.wait).length], [1, 0]);
+  await look;
+  await r.stop(); // nothing running
+});
+
 test("reminders: a push service that doesn't answer holds up no other device", { timeout: 5000 }, async () => {
   const at = Date.UTC(2027, 0, 5, 9), due = at - 10 * 60e3, got = { hangs: [], works: [] }, giveUp = [];
   const events = Array.from({ length: 12 }, (_, i) => ({ uid: "e" + i, src: "s1", title: "Event " + i, at, end: at + 3600e3, rid: at, alarms: [10] }));
@@ -255,12 +278,12 @@ test("reminders: a push service that doesn't answer holds up no other device", {
   const was = console.error; console.error = () => {};
   try {
     const look = r.tick(due + 5e3);
-    while (got.works.length < 12 || giveUp.length < 12) await new Promise((ok) => setTimeout(ok, 5));
+    await until(() => got.works.length === 12 && giveUp.length === 12, "one that hangs holds up the others");
     assert.equal(new Set(got.works).size, 12, "all of them, while the other still hangs");
     for (const stop of giveUp.splice(0)) stop();
     await look;
     const next = r.tick(due + 65e3);
-    while (giveUp.length < 12) await new Promise((ok) => setTimeout(ok, 5));
+    await until(() => giveUp.length === 12, "the next look tries the one that hangs again");
     for (const stop of giveUp.splice(0)) stop();
     await next;
   } finally { console.error = was; }

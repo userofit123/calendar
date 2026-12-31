@@ -150,35 +150,32 @@ export function createReminders(dir, { calendar, subject = process.env.PUSH_SUBJ
   // me.last: the last look. me.behind: for a calendar that couldn't be read since, the last look that did read it; ""
   // for the day's summary, which is made of all of them.
   const SAVE_LAST = 10 * 60_000; // (the time of the last look alone is written this often)
-  let busy = false;
-  async function tick(now = Date.now()) {
-    if (busy) return;
-    busy = true;
-    try {
-      for (const [u, me] of Object.entries(state.users)) {
-        tidy(u);
-        if (!me.subs?.length) continue;
-        const from = now - LATE_MS, last = me.last ?? now - look, was = me.behind ?? {}, behind = {};
-        const since = (src) => Math.max(was[src] ?? last, from);
-        for (const sub of me.subs) for (const kept of [(sub.sent ??= {}), (sub.wait ??= {})]) for (const k in kept) if (kept[k] <= from - LATE_MS) delete kept[k];
-        // each device's browser gets its own device's reminders
-        const byDev = new Map();
-        for (const sub of me.subs) byDev.set(sub.dev ?? "", [...(byDev.get(sub.dev ?? "") ?? []), sub]);
-        let ok = true;
-        await Promise.all([...byDev].map(async ([dev, subs]) => {
-          let got;
-          try { got = await lookFor(u, from, now, dev || null); }
-          catch (e) { ok = false; complain("reminders:" + e.message, "Calendar: reminders couldn't be worked out, tried again in a minute:", e); return; }
-          for (const src of got.unread.length ? [...got.unread, ""] : []) behind[src] = since(src);
-          await Promise.all(subs.map((sub) => deliver(u, sub, got.list, (r) => since(r.src ?? ""))));
-        }));
-        const late = Object.keys(behind).filter((src) => src && !(src in was)).length;
-        if (late) complain("unread", `Calendar: ${late === 1 ? "a calendar" : late + " calendars"} couldn't be read, so new reminders from there wait until it can (Settings > Calendars says why).`);
-        me.behind = ok ? behind : { ...was, ...behind };
-        if (ok) me.last = now;
-        if (Math.abs(now - (me.saved ?? 0)) >= SAVE_LAST || JSON.stringify(was) !== JSON.stringify(me.behind)) { me.saved = now; trySave(); }
-      }
-    } finally { busy = false; }
+  let running = null;
+  const tick = (now = Date.now()) => (running ? Promise.resolve() : (running = lookAll(now).finally(() => (running = null))));
+  async function lookAll(now) {
+    for (const [u, me] of Object.entries(state.users)) {
+      tidy(u);
+      if (!me.subs?.length) continue;
+      const from = now - LATE_MS, last = me.last ?? now - look, was = me.behind ?? {}, behind = {};
+      const since = (src) => Math.max(was[src] ?? last, from);
+      for (const sub of me.subs) for (const kept of [(sub.sent ??= {}), (sub.wait ??= {})]) for (const k in kept) if (kept[k] <= from - LATE_MS) delete kept[k];
+      // each device's browser gets its own device's reminders
+      const byDev = new Map();
+      for (const sub of me.subs) byDev.set(sub.dev ?? "", [...(byDev.get(sub.dev ?? "") ?? []), sub]);
+      let ok = true;
+      await Promise.all([...byDev].map(async ([dev, subs]) => {
+        let got;
+        try { got = await lookFor(u, from, now, dev || null); }
+        catch (e) { ok = false; complain("reminders:" + e.message, "Calendar: reminders couldn't be worked out, tried again in a minute:", e); return; }
+        for (const src of got.unread.length ? [...got.unread, ""] : []) behind[src] = since(src);
+        await Promise.all(subs.map((sub) => deliver(u, sub, got.list, (r) => since(r.src ?? ""))));
+      }));
+      const late = Object.keys(behind).filter((src) => src && !(src in was)).length;
+      if (late) complain("unread", `Calendar: ${late === 1 ? "a calendar" : late + " calendars"} couldn't be read, so new reminders from there wait until it can (Settings > Calendars says why).`);
+      me.behind = ok ? behind : { ...was, ...behind };
+      if (ok) me.last = now;
+      if (Math.abs(now - (me.saved ?? 0)) >= SAVE_LAST || JSON.stringify(was) !== JSON.stringify(me.behind)) { me.saved = now; trySave(); }
+    }
   }
   const timer = look > 0 ? setInterval(() => tick().catch((e) => complain("tick:" + e.message, "Calendar: looking for reminders failed:", e)), look) : null;
   timer?.unref?.();
@@ -255,6 +252,7 @@ export function createReminders(dir, { calendar, subject = process.env.PUSH_SUBJ
     save();
   } });
   Object.defineProperty(routes, "due", { value: due });
-  Object.defineProperty(routes, "stop", { value: () => clearInterval(timer) });
+  // No more looks. Resolves once the one that is running is over: what it sent is then noted, and isn't sent again.
+  Object.defineProperty(routes, "stop", { value: () => { clearInterval(timer); return Promise.resolve(running).catch(() => {}); } });
   return routes;
 }

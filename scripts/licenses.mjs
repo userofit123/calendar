@@ -38,7 +38,11 @@ export const shipped = () => ({ ...Object.fromEntries(WEB.map((n) => [n, "node_m
 
 // The Android app's Java parts, which aren't npm packages: all under the Apache License 2.0.
 const APACHE = ["AndroidX (The Android Open Source Project)", "Kotlin standard library (JetBrains s.r.o. and Kotlin contributors)",
+  "Kotlin coroutines (JetBrains s.r.o. and contributors)",
   "OkHttp and Okio (Square, Inc.)", "Apache Cordova (Copyright 2015-2020 The Apache Software Foundation. This product includes software developed at The Apache Software Foundation, http://www.apache.org/)"];
+
+// OkHttp carries this list inside it, under another license than its own.
+const SUFFIXES = `The Public Suffix List, https://publicsuffix.org/list/public_suffix_list.dat, is subject to the terms of the Mozilla Public License, v. 2.0: https://mozilla.org/MPL/2.0/`;
 
 const HEAD = `Calendar uses other people's work. Thank you to all of them.
 
@@ -82,6 +86,7 @@ function write() {
   const text = (f) => fs.readFileSync(path.join(import.meta.dirname, "licenses", f), "utf8").trim();
   put(text("unicode.txt"), "Unicode CLDR (the names Windows gives time zones)");
   for (const name of APACHE) put(text("apache-2.0.txt"), name);
+  put(SUFFIXES, "Public Suffix List, as part of OkHttp");
   const line = "=".repeat(40);
   const out = HEAD + [...parts].map(([t, names]) => `\n${line}\n${names.map((n) => `- ${n}\n`).join("")}${line}\n\n${t}\n`).join("");
   fs.writeFileSync(path.join(root, "public/third-party-licenses.txt"), out);

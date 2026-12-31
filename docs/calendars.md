@@ -56,6 +56,7 @@ Besides the check for newer versions on GitHub, Calendar asks a service only whe
 
 - the calendar servers and links you add;
 - Google's public calendars and Hebcal for holidays;
-- OpenStreetMap, to show an event's place on a map: it gets the words in the Where field;
+- OpenStreetMap, to show an event's place on a map: it gets the words in the Where field and your browser's languages,
+  and from the web app also your site's address;
 - ipapi.co or ipwho.is, when the desktop app looks for your town and the system can't tell it;
 - your browser's push service for reminders, with the contents encrypted.

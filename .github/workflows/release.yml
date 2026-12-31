@@ -179,7 +179,9 @@ jobs:
       - name: Publish the release
         env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
         run: |
+          draft="$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null || true)"
+          if [ "$draft" = false ]; then echo "::error::$TAG is already released"; exit 1; fi
           # left by an earlier try that failed here
-          if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null)" = true ]; then gh release delete "$TAG" --yes; fi
+          if [ "$draft" = true ]; then gh release delete "$TAG" --yes; fi
           gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "Calendar ${TAG#v}" --generate-notes files/*
           gh release edit "$TAG" --draft=false --latest
