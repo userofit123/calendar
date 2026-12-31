@@ -8,15 +8,17 @@
 //     goes to the notes as it is, its time too.
 //  3. From every other part, wherever they are: #calendar, all day, the day, the time, how long.
 //       day:  today, tomorrow, the day after tomorrow, in 3 days, in 2 weeks, a weekday (fri, next fri), a date
-//             (24 dec, dec 24, january 1st, the 1st, 24/12 in your own date order, 24/12/2027)
+//             (24 dec, dec 24, january 1st, the 1st, 24/12 in your own date order, 24/12/2027, 2027-12-24)
 //       time: any way it's written, with or without "at": 11am, 12am, 2:30pm, 12:00, 14:20, at 7, noon, midnight;
-//             a range (9-11am, from 9 to 10:30, 19:00-20:30); how long (for 2h, for 90 min). The first time said is the
-//             event's; a later part with another time goes to the notes.
+//             a range (9-11am, from 9 to 10:30, 19:00-20:30; "9am-5" ends at 5 in the afternoon); how long (for 2h, for
+//             90 min). The first time said is the event's (a number that can't be one, "room 12", is passed over); a later
+//             part with another time goes to the notes.
 //  4. What's left of each part is cut at "at" / "@" (a place), "in the" or "in" and a name (a place, or more of it: "at
 //     Fun Park in Springfield"), "with" (who: into the notes) and "for" (what it's for: into the notes).
 //  5. The first words left are the name. A later part of words only (a name, or a few words) is the place when none
 //     was said, else a note.
-// A few typing slips are taken: a month, a weekday or "tomorrow" a letter or two off ("janury", "tomorow"), and a
+// A few typing slips are taken: a month, a weekday or "tomorrow" a letter or two off ("janury", "tomorow"), only where
+// it's then read as the day (the name keeps your words), and a
 // calendar's name ("appointemnt" picks Appointment). Stray commas and full stops don't stay in the name.
 
 const MONTH_NAMES = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
@@ -59,12 +61,14 @@ function near(a, b, most) {
   return prev[b.length] <= most;
 }
 // a word with a typing slip, put right when it's a month, a weekday or "tomorrow" ("janury": january)
-const KNOWN = [...MONTH_NAMES, ...DAY_NAMES, "tomorrow"].filter((k) => k.length >= 5);
-// (only a word in small letters: a name like Frida stays a name)
+// (not "march" or "april": ordinary words are a letter from them, "match 5", "marsh")
+const KNOWN = [...MONTH_NAMES, ...DAY_NAMES, "tomorrow"].filter((k) => k.length >= 6);
+// (only a word in small letters, so a name like Frida stays a name; with the first and last letter right, or a plural,
+// so "sundae" isn't Sunday)
 function fixWord(w) {
   const l = w.toLowerCase();
   if (l.length < 5 || KNOWN.includes(l) || w !== l) return w;
-  return KNOWN.find((k) => near(l, k, l.length >= 8 ? 2 : 1)) ?? w;
+  return KNOWN.find((k) => l[0] === k[0] && (l.at(-1) === k.at(-1) || l === `${k}s`) && near(l, k, l.length >= 8 ? 2 : 1)) ?? w;
 }
 
 // The date order you write in ("dmy", "mdy" or "ymd"), from how your language writes a date.
@@ -85,7 +89,7 @@ export function quickAdd(text, { now = Date.now(), calendars = [], order = "dmy"
   const out = { title: "", day: null, endDay: null, from: null, to: null, allDay: false, where: null, cal: null, with: null, notes: null };
   const today = dayStart(now);
   const notes = [], places = [], names = [];
-  const whole = String(text ?? "").replace(/[“”]/g, '"').replace(/[‘’]/g, "'").replace(/\s+/g, " ").trim().replace(/\p{L}+/gu, fixWord);
+  const whole = String(text ?? "").replace(/[“”]/g, '"').replace(/[‘’]/g, "'").replace(/\s+/g, " ").trim();
   // (a comma between digits, as in 1,5 hours, doesn't split)
   const parts = whole.split(/\s*;\s*|(?<!\d)\s*,\s*|\s*,\s*(?!\d)/).map((p) => p.trim()).filter(Boolean);
 
@@ -96,9 +100,20 @@ export function quickAdd(text, { now = Date.now(), calendars = [], order = "dmy"
   for (const [i, part] of parts.entries()) {
     if (i > 0 && ASIDE.test(part)) { notes.push(upFirst(tidy(part))); continue; }
     let s = ` ${part.replace(/[.!?]+$/, "")} `; // (a full stop at the end isn't part of "7am.")
-    const take = (re, fn) => { const m = s.match(re); if (!m) return false; if (fn(m) === false) return false; s = s.slice(0, m.index) + " " + s.slice(m.index + m[0].length); return true; };
+    // cut out the first match fn accepts. slips: read with typing slips put right, cut from the words as typed
+    const take = (re, fn, slips = false) => {
+      const read = slips ? s.replace(/\p{L}+/gu, fixWord) : s;
+      // a place in `read` (at a word's end) → the same place in `s`
+      const at = (i) => (read === s ? i : s.split(" ").slice(0, read.slice(0, i).split(" ").length).join(" ").length);
+      for (const m of read.matchAll(new RegExp(re, `${re.flags}g`))) {
+        if (fn(m) === false) continue;
+        s = s.slice(0, at(m.index)) + " " + s.slice(at(m.index + m[0].length));
+        return true;
+      }
+      return false;
+    };
     // a time already said: a part with another time is about something else (a note), whole
-    if (out.from && (isTime(s.match(one)) || /\s(?:at\s)?(?:noon|midday|midnight)(?=\s)/i.test(s))) { notes.push(upFirst(tidy(part))); continue; }
+    if (out.from && ([...s.matchAll(new RegExp(one, "gi"))].some(isTime) || /\s(?:at\s)?(?:noon|midday|midnight)(?=\s)/i.test(s))) { notes.push(upFirst(tidy(part))); continue; }
 
     // #calendar: the first calendar whose name starts with it, else holds it
     take(/\s#([\p{L}\p{N}_-]+)/u, (m) => {
@@ -125,7 +140,9 @@ export function quickAdd(text, { now = Date.now(), calendars = [], order = "dmy"
         }],
         [new RegExp(`\\s(?:on\\s)?(?:the\\s)?(\\d{1,2})(?:st|nd|rd|th)?\\s(?:of\\s)?${MONTH}(?:\\s(\\d{4}))?(?=\\s)`, "i"), (m) => dateOf(Number(m[1]), m[2], m[3])],
         [new RegExp(`\\s(?:on\\s)?${MONTH}\\s(?:the\\s)?(\\d{1,2})(?:st|nd|rd|th)?(?:\\s(\\d{4}))?(?=\\s)`, "i"), (m) => dateOf(Number(m[2]), m[1], m[3])],
-        [/\s(?:on\s)?(\d{1,4})[/.](\d{1,2})(?:[/.](\d{2,4}))?(?=\s)/, (m) => {
+        // 24/12, 24.12.2027; with "-" only year first (2027-12-24), as "9-11" is a time
+        [/\s(?:on\s)?(\d{1,4})(?:[/.]|(?<=\d{4})-)(\d{1,2})(?:(?:[/.]|(?<=\d{4}-\d{1,2})-)(\d{1,4}))?(?=\s)/, (m) => {
+          if (m[3]?.length === 1 && m[1].length !== 4) return null; // "1.2.3" isn't a date; "2027-1-5" is
           const [a, b] = [Number(m[1]), Number(m[2])];
           if (order === "ymd" || m[1].length === 4) { if (!m[3]) return null; return makeDay(Number(m[3]), b, a, true); }
           const [d, mo] = order === "mdy" ? [b, a] : [a, b];
@@ -139,15 +156,19 @@ export function quickAdd(text, { now = Date.now(), calendars = [], order = "dmy"
           return x;
         }],
       ];
-      for (const [re, fn] of dayWords) if (take(re, (m) => { const d = fn(m); if (d == null) return false; out.day = d; })) break;
+      for (const [re, fn] of dayWords) if (take(re, (m) => { const d = fn(m); if (d == null) return false; out.day = d; }, true)) break;
     }
 
     // the time: a range, or one time, written any way (11am, 2:30pm, 12:00, 14:20, at 7, noon)
     if (!out.from) {
       take(range, (m) => {
-        // "9-11am": the first takes the second's am/pm when it has none
-        const a = minutes(m[1], m[2], m[3] ?? (m[6] && Number(m[1]) <= Number(m[4]) ? m[6] : null)), b = minutes(m[4], m[5], m[6]);
+        let b = minutes(m[4], m[5], m[6]);
+        // "9-11am": the first takes the second's am/pm when it has none and still starts before the end ("11-12pm": 11:00)
+        const same = m[3] || !m[6] ? null : minutes(m[1], m[2], m[6]);
+        const a = same != null && same <= b ? same : minutes(m[1], m[2], m[3]);
         if (a == null || b == null || (!m[2] && !m[3] && !m[5] && !m[6] && !/from|at|@/i.test(m[0]))) return false;
+        // "9am-5", "from 10 to 2": the end is in the afternoon (not after a 24-hour start, "17 to 9", or "06:00")
+        if (!m[6] && Number(m[1]) <= 12 && !m[4].startsWith("0") && b <= a && b < 720 && b + 720 > a) b += 720;
         out.from = hm(a); out.to = hm(b);
       }) || take(one, (m) => {
         // a bare number is a time only after "at" (else "3 tickets" would be 3:00)

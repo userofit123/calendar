@@ -45,3 +45,20 @@ test("the review's note comes on the week's first day as set (and the day after)
   assert.equal(reviewDay(sun, 1), false); assert.equal(reviewDay(mon, 1), true); assert.equal(reviewDay(tue, 1), true);
   assert.equal(reviewDay(sat, 6), true); assert.equal(reviewDay(sun, 6), true); assert.equal(reviewDay(mon, 6), false);
 });
+
+// an all-day event is sent as dates, its at/end the dates' UTC midnights: it counts on those dates in every time zone
+test("all-day events count on their own dates, wherever you are", () => {
+  const was = process.env.TZ;
+  const allDay = (day, endDay, task = false) => ({ title: day, allDay: true, task, day, endDay, at: Date.parse(day), end: Date.parse(endDay) });
+  try {
+    for (const tz of ["America/New_York", "Europe/London", "Pacific/Auckland"]) {
+      process.env.TZ = tz;
+      const week = new Date(2026, 11, 27).getTime();
+      const outside = weekReview([allDay("2026-12-26", "2026-12-27"), allDay("2027-01-03", "2027-01-04"), allDay("2027-01-03", "2027-01-04", true)], week);
+      assert.deepEqual([outside.count, outside.tasks, outside.busiest], [0, 0, null], tz);
+      const first = weekReview([allDay("2026-12-27", "2026-12-28"), allDay("2026-12-27", "2026-12-28", true)], week);
+      assert.deepEqual([first.count, first.tasks, first.busiest.day], [1, 1, week], tz);
+      assert.equal(weekReview([allDay("2026-12-29", "2026-12-30")], week).busiest.day, new Date(2026, 11, 29).getTime(), tz);
+    }
+  } finally { if (was === undefined) delete process.env.TZ; else process.env.TZ = was; }
+});

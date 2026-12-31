@@ -1,10 +1,13 @@
 // The week ahead, said in a few lines at the start of the week (WeekReview.vue): how many events, the busiest day, and the times two
 // events of yours overlap. events: the next seven days' events ({ at, end, allDay, title, task }); from: that day's start.
 // (free time is counted between these hours)
+// (an all-day event is on its dates, whatever the time zone: span)
+import { addDays, span } from "./calendar.js";
 export const FREE_FROM = 8, FREE_TO = 20;
 export function weekReview(events, from) {
-  const to = from + 7 * 86400_000;
-  const inWeek = events.filter((e) => !e.task && e.end > from && e.at < to);
+  const to = addDays(from, 7);
+  const inWeek = events.filter((e) => !e.task && span(e).e > from && span(e).s < to);
+  const due = events.filter((e) => e.task && span(e).s >= from && span(e).s < to);
   const timed = inWeek.filter((e) => !e.allDay).sort((a, b) => a.at - b.at || a.end - b.end);
   // overlaps: each pair that shares time, once (a long event can clash with several)
   const clashes = [];
@@ -19,11 +22,11 @@ export function weekReview(events, from) {
   const dayOf = (t) => { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); };
   const slot = (t) => { const k = dayOf(t); if (!perDay.has(k)) perDay.set(k, { day: k, events: 0, tasks: 0, minutes: 0 }); return perDay.get(k); };
   for (const e of inWeek) {
-    const s = slot(Math.max(e.at, from));
+    const s = slot(Math.max(span(e).s, from));
     s.events++;
     if (!e.allDay) s.minutes += Math.round((Math.min(e.end, to) - Math.max(e.at, from)) / 60_000);
   }
-  for (const e of events) if (e.task && e.at >= from && e.at < to) slot(e.at).tasks++;
+  for (const e of due) slot(span(e).s).tasks++;
   let busiest = null;
   for (const d of perDay.values()) {
     const n = d.events + d.tasks, b = busiest && busiest.events + busiest.tasks;
@@ -44,7 +47,7 @@ export function weekReview(events, from) {
     freeTotal += free;
     if (!freest || free > freest.minutes) freest = { day: d.getTime(), minutes: free };
   }
-  return { count: inWeek.length, tasks: events.filter((e) => e.task && e.at >= from && e.at < to).length, busiest, clashes,
+  return { count: inWeek.length, tasks: due.length, busiest, clashes,
     free: { minutes: freeTotal, freest } };
 }
 // the week's key, to say it once (the day it starts, as yyyy-mm-dd)
