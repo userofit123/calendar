@@ -1,4 +1,4 @@
-import { api, call, token, setToken, session, setServerBase, serverBase, noServer, setup } from "./server.js";
+import { api, call, token, setToken, session, setServerBase, serverBase, noServer, setup, whyNot } from "./server.js";
 import { toast } from "../stores/notes.js";
 
 // Signing in and out. A device remembers who used it last: when someone else signs in,
@@ -14,11 +14,14 @@ const wipe = () => PERSONAL.forEach((k) => localStorage.removeItem(k));
 
 // Runs before any store reads this device's copy (this module is imported first): a sign-out or a change
 // of person asked for a clean start, and anything a closing page wrote back afterwards is dropped here.
-if (localStorage.getItem(WIPE)) { wipe(); localStorage.removeItem(WIPE); }
+const LEFT_IN = "left-in"; // signed out here, but the server never heard of it: this device's key still works there
+const clean = localStorage.getItem(WIPE);
+if (clean) { wipe(); localStorage.removeItem(WIPE); }
+if (clean === LEFT_IN) toast("Signed out on this device only", { message: "The server didn't answer. Sign this device out under Settings > Devices on another device.", level: "warn", life: 60_000 });
 
-function startOver() {
+function startOver(why = "1") {
   wipe();
-  localStorage.setItem(WIPE, "1");
+  localStorage.setItem(WIPE, why);
   location.reload();
 }
 
@@ -27,7 +30,7 @@ function startOver() {
 let healed = false;
 async function healLocal() {
   const h = window.calendarApp;
-  if (healed || !h?.desktop || !h.local || !h.localSignIn || serverBase() !== h.local.url) return false;
+  if (healed || !h?.desktop || !h.localSignIn || !serverBase() || serverBase() !== h.localUrl()) return false;
   healed = true;
   const fresh = await h.localSignIn().catch(() => null);
   if (!fresh?.token) return false;
@@ -38,11 +41,11 @@ async function healLocal() {
 // A server with sign-in off answers only to names it knows (server/auth.js hostList). Said once, by the page itself: an
 // installed Calendar opens from its own copy, so the server's page that says the same is never seen there.
 export const refusedText = (host) => `Add ${host} to ALLOWED_HOSTS in the server's settings and start it again. Its IP address works without that.`;
-let told = false;
-function tellRefused(host) {
-  if (told) return;
-  told = true;
-  toast("The server doesn't know this address", { message: refusedText(host), level: "warn", life: 60_000 });
+const told = new Set();
+function tellOnce(title, message) {
+  if (told.has(title)) return;
+  told.add(title);
+  toast(title, { message, level: "warn", life: 60_000 });
 }
 
 let retry;
@@ -51,7 +54,8 @@ export async function checkSession() {
   if (noServer()) return (session.status = "away");
   try {
     const res = await fetch(api("auth/status"), { headers: token() ? { authorization: "Bearer " + token() } : {}, signal: AbortSignal.timeout?.(10_000) } /* (a server that never answers counts as away: never a blank window) */);
-    if (res.status === 403) { const no = await res.json(); if (no.error === "host-not-allowed") tellRefused(no.host); }
+    if (res.status === 403) { const no = await res.json(); if (no.error === "host-not-allowed") tellOnce("The server doesn't know this address", refusedText(no.host)); }
+    if (res.status === 503) { const data = await res.json(); if (data.error === "accounts-damaged") tellOnce("The server can't sign you in", whyNot({ data })); }
     if (!res.ok) throw new Error();
     const s = await res.json();
     session.mode = s.mode;
@@ -104,9 +108,10 @@ async function endNotifications() {
 export async function signOut(everywhere = false) {
   // (at most 3 seconds: a slow push service must not hold up signing out)
   const ended = Promise.race([endNotifications().catch(() => {}), new Promise((r) => setTimeout(r, 3000))]);
-  await call("auth/logout", { method: "POST", body: { everywhere } }).catch(() => {});
+  // (a key the server no longer knows, 401, is signed out already)
+  const heard = await call("auth/logout", { method: "POST", body: { everywhere } }).then(() => true, (e) => e.status === 401);
   await ended;
   setToken(null);
   localStorage.removeItem(LAST);
-  startOver();
+  startOver(heard ? undefined : LEFT_IN);
 }

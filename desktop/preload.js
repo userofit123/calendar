@@ -1,5 +1,27 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
+// The calendars kept on this computer (the app's own server, local-server.js). While the page is open its server can come
+// back at another address: it is put where the page reads it (src/core/server.js), and "online" makes the page ask again
+// at once. A page that asks where to keep calendars offers this computer only when it was there from the start, so that
+// one is loaded again (src/core/accounts.js).
+const local = ipcRenderer.sendSync("local-server");
+let address = local?.url ?? null; // where it is now
+if (window === window.top && location.protocol === "file:") {
+  const held = () => { try { const a = JSON.parse(localStorage.getItem("calendar:accounts")); return { open: a.list.find((x) => x.id === a.active)?.kind === "local", chosen: a.chosen }; } catch { return {}; } };
+  const failed = () => { if (held().open) ipcRenderer.send("local-trouble"); };
+  ipcRenderer.on("local-server", (_e, now) => {
+    address = now.url;
+    const { open, chosen } = held();
+    if (!open) return;
+    if (!local && !chosen) return location.reload();
+    localStorage.setItem("calendar:server", now.url);
+    localStorage.setItem("calendar:token", now.token);
+    dispatchEvent(new Event("online"));
+  });
+  ipcRenderer.on("local-failed", failed);
+  addEventListener("DOMContentLoaded", failed); // (nothing is asked while it runs: main.js askFailed)
+}
+
 // What the page can ask the desktop app (window.calendarApp), only in the app's own page (a file). Nothing else from
 // Electron is reachable.
 if (window === window.top && location.protocol === "file:") contextBridge.exposeInMainWorld("calendarApp", {
@@ -13,7 +35,9 @@ if (window === window.top && location.protocol === "file:") contextBridge.expose
   // What Calendar was opened with (an .ics file's text, a webcal:// link): what waited, then on("incoming").
   takeIncoming: () => ipcRenderer.sendSync("incoming-take"),
   // The local account's server on this computer: { url, token }, or null (src/core/accounts.js).
-  local: ipcRenderer.sendSync("local-server"),
+  local,
+  // Its address now: it changes when the server came back on another port.
+  localUrl: () => address,
   // A new key for the local account when its key stopped working: { url, token }, or null.
   localSignIn: () => ipcRenderer.invoke("local-signin"),
   // "dark", "light" or "system": the title bar follows the app's look.

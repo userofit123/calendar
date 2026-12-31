@@ -1,23 +1,24 @@
 // The desktop app (Linux, Windows, Mac): the calendar in a window of its own. It can keep its calendars on this computer
 // (its own server, local-server.js) or connect to a Calendar server elsewhere; the page decides (src/core/accounts.js).
-const { app, BrowserWindow, ipcMain, nativeTheme, shell, clipboard, Menu, screen, Notification, Tray, nativeImage, globalShortcut } = require("electron");
+const { app, BrowserWindow, ipcMain, nativeTheme, shell, clipboard, Menu, screen, Notification, Tray, nativeImage, globalShortcut, utilityProcess, dialog } = require("electron");
 const QUICK_KEY = "CommandOrControl+Alt+N"; // Quick add from anywhere (below)
 const path = require("path");
 const fs = require("fs");
 const os = require("os");
 const { spawn } = require("child_process");
-const local = require("./local-server.js");
+const { localServer } = require("./local-server.js");
 const linuxInstall = require("./linux-install.js");
+const writeWhole = require("./write-whole.js");
 const { where } = require("./where.js");
 
 const NAME = "Calendar";
 app.setName(NAME);
 if (process.platform === "win32") app.setAppUserModelId("app.calendar.desktop");
 // One copy at a time: opening it again brings the open window forward.
-if (!app.requestSingleInstanceLock()) app.quit();
+const first = app.requestSingleInstanceLock();
+if (!first) app.quit();
 
 let win = null;
-let localServer = null; // { url, token } while the local server runs
 const startHidden = process.argv.includes("--hidden");
 
 // Opened with an event or a calendar (the system's "open with", an "Add to calendar" download, a webcal:// link):
@@ -46,12 +47,46 @@ function deliver(items) {
   showWindow();
 }
 let pageReady = false;
+let lastReload = 0; // when the page was last opened again after a crash (createWindow)
 // the system's own way on the Mac: a file or an address opened with the app (before it's ready too)
 app.on("open-file", (e, f) => { e.preventDefault(); deliver(incomingOf([f])); });
 app.on("open-url", (e, u) => { e.preventDefault(); deliver(incomingOf([u])); });
 waiting.push(...incomingOf(process.argv.slice(app.isPackaged ? 1 : 2)));
 const INDEX = app.isPackaged ? path.join(process.resourcesPath, "web", "index.html") : path.join(__dirname, "..", "dist", "index.html");
 const appIndex = require("url").pathToFileURL(INDEX).href;
+
+// The calendars kept on this computer: the app's own server (local-server.js). The page hears when it is back
+// (preload.js), and the person when it stays stopped.
+const local = localServer({
+  dir: path.join(app.getPath("userData"), "local"),
+  base: app.isPackaged ? path.join(process.resourcesPath, "server") : path.join(__dirname, ".."),
+  web: path.dirname(INDEX),
+  fork: (file, env) => utilityProcess.fork(path.join(__dirname, "server-process.js"), [file], { serviceName: "Calendar server", stdio: "pipe", env }),
+  onUp: (now) => { if (win && !win.isDestroyed()) win.webContents.send("local-server", now); },
+  onFailed: () => tellFailed(),
+});
+// The page answers with "local-trouble" when the calendars on this computer are the ones it shows: someone who only
+// uses a server elsewhere isn't asked about it.
+function tellFailed() { if (local.trouble() && win && !win.isDestroyed()) win.webContents.send("local-failed"); }
+let asking = false, failNotice = null; // (held here: see updateNotice)
+async function askFailed() {
+  const why = local.trouble();
+  if (!why || asking || !win || win.isDestroyed()) return;
+  const title = "Calendar can't open the calendars on this computer";
+  if (!win.isVisible() || win.isMinimized()) { // out of sight: asked once the window is open (createWindow)
+    if (failNotice || !Notification.isSupported()) return;
+    failNotice = new Notification({ title, body: "Open Calendar to try again.", icon: path.join(__dirname, "icon.png") });
+    failNotice.on("click", showWindow);
+    failNotice.show();
+    return;
+  }
+  asking = true;
+  try {
+    const { response } = await dialog.showMessageBox(win, { type: "warning", title: NAME, message: title, detail: why, buttons: ["Try again", "Show the log", "Not now"], defaultId: 0, cancelId: 2, noLink: true });
+    if (response === 1) shell.showItemInFolder(local.log);
+    if (response === 0) { failNotice = null; local.again(); }
+  } finally { asking = false; }
+}
 
 // Where the window was, so it opens there again.
 const BOUNDS = () => path.join(app.getPath("userData"), "window.json");
@@ -64,7 +99,7 @@ function savedBounds() {
 }
 function keepBounds() {
   if (!win || win.isDestroyed()) return;
-  try { fs.writeFileSync(BOUNDS(), JSON.stringify({ ...win.getNormalBounds(), maximized: win.isMaximized() })); } catch {}
+  try { writeWhole(BOUNDS(), JSON.stringify({ ...win.getNormalBounds(), maximized: win.isMaximized() })); } catch {}
 }
 
 // Links to other sites open in the system's browser, never inside the app. When nothing takes the address, it is copied
@@ -111,7 +146,18 @@ function createWindow() {
   for (const ev of ["maximize", "unmaximize", "enter-full-screen", "leave-full-screen", "focus", "blur"]) win.on(ev, tell);
   // Kept running: closing the window only hides it (Quit is in the icon's menu by the clock).
   win.on("close", (e) => { if (settings().keepRunning && tray && !quitting) { e.preventDefault(); win.hide(); } });
-  win.on("closed", () => (win = null));
+  win.on("closed", () => { win = null; pageReady = false; });
+  for (const ev of ["show", "restore"]) win.on(ev, tellFailed);
+  // a page that is loading (again) isn't ready for what Calendar is opened with: it waits until the page asks
+  win.webContents.on("did-start-navigation", (d) => { if (d.isMainFrame && !d.isSameDocument) pageReady = false; });
+  // The page's own process ended (a crash, no memory left): it is opened again, once in 10 seconds at most.
+  win.webContents.on("render-process-gone", (_e, d) => {
+    if (d.reason === "clean-exit" || quitting) return;
+    pageReady = false;
+    const wait = Math.max(0, lastReload + 10_000 - Date.now());
+    lastReload = Date.now() + wait;
+    setTimeout(() => { if (win && !win.isDestroyed() && !quitting) win.webContents.reload(); }, wait);
+  });
   win.loadFile(INDEX);
 }
 
@@ -134,7 +180,7 @@ function setAutostart(on) {
 // This app's own settings on this computer (settings.json): keepRunning.
 const SETTINGS = () => path.join(app.getPath("userData"), "settings.json");
 function settings() { try { return JSON.parse(fs.readFileSync(SETTINGS(), "utf8")) ?? {}; } catch { return {}; } }
-function saveSettings(s) { try { fs.writeFileSync(SETTINGS(), JSON.stringify({ ...settings(), ...s })); } catch {} }
+function saveSettings(s) { try { writeWhole(SETTINGS(), JSON.stringify({ ...settings(), ...s })); } catch {} }
 let quitting = false;
 app.on("before-quit", () => { quitting = true; });
 
@@ -214,8 +260,9 @@ ipcMain.on("win", (e, a) => {
 ipcMain.on("win-state", (e) => { const w = fromApp(e) ? BrowserWindow.fromWebContents(e.sender) : null; e.returnValue = w ? { max: w.isMaximized() || w.isFullScreen(), focused: w.isFocused() } : null; });
 // the page is ready for what Calendar was opened with: what waited, then each as it comes
 ipcMain.on("incoming-take", (e) => { if (!fromApp(e)) return (e.returnValue = []); pageReady = true; e.returnValue = waiting.splice(0); });
-ipcMain.on("local-server", (e) => { e.returnValue = fromApp(e) ? localServer : null; });
-ipcMain.handle("local-signin", async (e) => { if (!fromApp(e)) return null; try { localServer = await local.signIn(); return localServer; } catch { return null; } });
+ipcMain.on("local-server", (e) => { e.returnValue = fromApp(e) ? local.now() : null; });
+ipcMain.on("local-trouble", (e) => { if (fromApp(e)) askFailed(); });
+ipcMain.handle("local-signin", async (e) => { if (!fromApp(e)) return null; try { return await local.signIn(); } catch { return null; } });
 ipcMain.on("theme", (e, t) => { if (fromApp(e) && ["dark", "light", "system"].includes(t)) nativeTheme.themeSource = t; });
 ipcMain.handle("autostart", (e, on) => (!fromApp(e) ? false : on === undefined ? getAutostart() : setAutostart(!!on)));
 ipcMain.handle("version", () => app.getVersion());
@@ -267,6 +314,14 @@ function updateReady(version) {
   updateNotice.on("click", showWindow);
   updateNotice.show();
 }
+// Starts Calendar again once this copy has gone. On Linux not with app.relaunch(): it starts the app with no_new_privs,
+// and the next update's password prompt then refuses (linux-install.js: noNewPrivs).
+function startAnew(argv) {
+  if (process.platform !== "linux") return app.relaunch({ args: argv });
+  const [prog, args] = linuxInstall.relaunchCmd({ exe: process.env.APPIMAGE ?? process.execPath, args: argv, pid: process.pid });
+  updateLog(`starting Calendar again: ${prog} ${args.join(" ")}`);
+  try { spawn(prog, args, { detached: true, stdio: "ignore" }).unref(); } catch (err) { updateLog(`couldn't start it again: ${err?.message ?? err}`); }
+}
 ipcMain.on("update-can", (e) => { e.returnValue = fromApp(e) && canUpdate; });
 ipcMain.handle("update-download", async (e) => {
   const u = fromApp(e) ? getUpdater() : null;
@@ -293,17 +348,16 @@ ipcMain.handle("update-install", async (e) => {
   // hands the file to the system's software installer, saying why.
   const pkg = process.platform === "linux" ? u.downloadedUpdateHelper?.file : null;
   if (pkg && /\.(rpm|deb)$/i.test(pkg)) {
+    local.hold(true);
     const r = await linuxInstall.install(pkg, { log: updateLog });
+    if (!r.ok) local.hold(false);
     if (r.ok) {
+      await local.stop();
       updateLog("installed, starting the new version");
       quitting = true;
       app.releaseSingleInstanceLock();
       setTray(false);
-      // (not app.relaunch(): it starts the app with no_new_privs, and the next update's password prompt then refuses,
-      // linux-install.js: noNewPrivs)
-      const [prog, args] = linuxInstall.relaunchCmd({ exe: process.execPath, args: process.argv.slice(1), pid: process.pid });
-      updateLog(`starting the new version: ${prog} ${args.join(" ")}`);
-      try { spawn(prog, args, { detached: true, stdio: "ignore" }).unref(); } catch (err) { updateLog(`couldn't start it again: ${err?.message ?? err}`); }
+      startAnew(process.argv.slice(1));
       setTimeout(() => { for (const w of BrowserWindow.getAllWindows()) w.destroy(); app.exit(0); }, 100);
       return { ok: true };
     }
@@ -321,12 +375,14 @@ ipcMain.handle("update-install", async (e) => {
   app.releaseSingleInstanceLock();
   const hadTray = !!tray;
   setTray(false);
+  await local.stop(); // (the new version may start before this one has gone: never two servers on the same calendars)
   try { u.quitAndInstall(false, true); } catch (err) { failed = err; }
   u.removeListener("error", onError);
   if (failed || !u.quitAndInstallCalled) {
     quitting = false;
     app.requestSingleInstanceLock();
     if (hadTray) setTray(true);
+    local.start();
     updateLog(`install failed: ${String(failed?.message ?? failed ?? "not started")}`);
     return { ok: false, error: String(failed?.message ?? "The installer didn't start.").replace(/^Error: /, "").slice(0, 200) };
   }
@@ -337,13 +393,27 @@ ipcMain.handle("update-install", async (e) => {
 });
 
 // opened again while it runs (Linux, Windows): its arguments are what it was opened with
-app.on("second-instance", (_e, argv) => { const items = incomingOf(argv.slice(1)); if (items.length) deliver(items); else showWindow(); });
+app.on("second-instance", (_e, argv) => { if (leaving) { again = argv.slice(1); return; } const items = incomingOf(argv.slice(1)); if (items.length) deliver(items); else showWindow(); });
 app.on("activate", () => { if (!win) createWindow(); });
 app.on("window-all-closed", () => { if (process.platform !== "darwin" && !(settings().keepRunning && tray)) app.quit(); });
-app.on("before-quit", () => local.stop());
-app.on("will-quit", () => { try { globalShortcut.unregisterAll(); } catch {} });
+// Quitting: the windows are closed, then the local server finishes what it is saving (9 seconds at most) and the app ends.
+// Opened again meanwhile: it starts anew once this one has gone.
+let leaving = false, left = false, again = null;
+app.on("will-quit", (e) => {
+  try { globalShortcut.unregisterAll(); } catch {}
+  if (left) return;
+  e.preventDefault();
+  if (leaving) return;
+  leaving = true;
+  local.stop().finally(() => {
+    left = true;
+    if (again) startAnew(again);
+    setImmediate(() => app.quit()); // (not from inside this same event, when nothing had to stop: Electron ignores it there)
+  });
+});
 
 app.whenReady().then(async () => {
+  if (!first) return; // (a second copy, on its way out: it must not start a second server on the same calendars)
   // The event map's tiles (EventMap.vue, core/places.js): OpenStreetMap turns away tile requests that say where they
   // come from by nothing (this app's page is a file, so it sends no Referer). They name the app's home page.
   require("electron").session.defaultSession.webRequest.onBeforeSendHeaders({ urls: ["https://tile.openstreetmap.org/*"] }, (d, cb) => {
@@ -355,8 +425,8 @@ app.whenReady().then(async () => {
   // ready to type in. (If another app holds that key, the icon menu's New event still does it.)
   try { if (!globalShortcut.register(QUICK_KEY, () => toPage("new", null, true))) console.error(`${NAME}: ${QUICK_KEY} is taken by another app`); }
   catch (e) { console.error(`${NAME}: no ${QUICK_KEY}: ${e.message}`); }
-  // The local server first, so the page finds it ready (a failure only means "Not connected" for that account).
-  try { localServer = await local.start(); } catch (e) { console.error(`${NAME}: the local server didn't start: ${e.message}`); }
+  // The local server first, so the page finds it ready. When it isn't, it is tried again while the window is open.
+  await local.start();
   setTray(!!settings().keepRunning);
   createWindow();
 });

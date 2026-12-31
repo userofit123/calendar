@@ -34,6 +34,13 @@ test("refused (127): a failure, with what the system said", async () => {
   assert.equal(r.ok, false); assert.equal(r.code, 127); assert.match(r.error, /Not authorized/);
 });
 
+test("something the installer leaves running doesn't keep the app waiting for its end", async () => {
+  const d = bin({ pkexec: "sleep 8 & exit 0", dnf: "exit 0" });
+  const t0 = Date.now();
+  assert.deepEqual(await install(pkg(), { look: lookIn(d) }), { ok: true });
+  assert.ok(Date.now() - t0 < 6000);
+});
+
 test("the right tool for each package and system", () => {
   const has = (...l) => (n) => (l.includes(n) ? `/usr/bin/${n}` : null);
   assert.deepEqual(commandFor("/x/a.rpm", has("zypper")), ["/usr/bin/zypper", ["--non-interactive", "--no-refresh", "install", "--allow-unsigned-rpm", "-f", "/x/a.rpm"]]);

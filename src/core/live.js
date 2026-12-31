@@ -4,11 +4,11 @@ import { apiWithKey, noServer } from "./server.js";
 // Live updates from the server: a calendar changed on another device (or by another app) is told to every open page
 // of that person at once ("calendar"), and the views ask again. The connection comes back by itself after a drop.
 export const live = reactive({ on: false });
-let source = null, retry = 0, wanted = false;
+let source = null, at = null, retry = 0, wanted = false;
 export function startLive() {
   wanted = true;
   if (noServer() || (source && source.readyState !== EventSource.CLOSED)) return;
-  source = new EventSource(apiWithKey("events"));
+  source = new EventSource((at = apiWithKey("events")));
   source.addEventListener("hello", () => { live.on = true; retry = 0; });
   source.addEventListener("calendar", () => tellChanged("calendar"));
   source.addEventListener("priore", () => tellChanged("priore"));
@@ -18,6 +18,9 @@ export function startLive() {
   };
 }
 export function stopLive() { wanted = false; source?.close(); source = null; live.on = false; }
+// The server is back at another address (the desktop app's own server, desktop/preload.js), or with another key: the
+// open connection would go on asking the old one.
+addEventListener("online", () => { if (wanted && at !== apiWithKey("events")) { stopLive(); startLive(); } });
 
 // For a view that shows events: `fn` runs when one changed (told by the server's live connection, or by this page
 // at once). Several in a row run it once.

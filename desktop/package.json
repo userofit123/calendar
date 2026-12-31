@@ -38,6 +38,8 @@
       "main.js",
       "preload.js",
       "local-server.js",
+      "server-process.js",
+      "write-whole.js",
       "linux-install.js",
       "where.js",
       "icon.png",

@@ -83,7 +83,14 @@ function install(file, { look = find, log = () => {}, read } = {}) {
     child.stdout.on("data", keep);
     child.stderr.on("data", keep);
     child.on("error", (e) => resolve({ ok: false, error: String(e?.message ?? e) }));
-    child.on("close", (code) => {
+    // "close" is after the last of its words; something an installer leaves running can hold that back for ever, so 2
+    // seconds after its end is enough
+    child.on("exit", (code) => setTimeout(() => finished(code), 2000).unref());
+    child.on("close", (code) => finished(code));
+    let over = false;
+    function finished(code) {
+      if (over) return;
+      over = true;
       log(`installer finished, code ${code}${out.trim() ? `: ${out.trim().split("\n").slice(-6).join(" | ")}` : ""}`);
       if (code === 0) return resolve({ ok: true });
       if (code === 126) return resolve({ ok: false, cancelled: true });
@@ -91,7 +98,7 @@ function install(file, { look = find, log = () => {}, read } = {}) {
       // the flag, still: only a fresh start of the app can install (the software installer isn't needed for that)
       if (/must be setuid root/i.test(out)) return resolve({ ok: false, code, restart: true, error: "Close Calendar (also from its icon by the clock), open it again, then press Install." });
       resolve({ ok: false, code, error: (last || `The installer stopped (code ${code}).`).slice(0, 200) });
-    });
+    }
   });
 }
 
